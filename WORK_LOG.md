@@ -3,6 +3,10 @@
 Chronological record of merged PRs and closed issues, maintained by the Guide
 triage role. Entries are grouped by date, newest first.
 
+### 2026-11-30
+
+- **PR #329**: chore(loom): resync installed Loom to v0.20.59
+
 ### 2026-11-24
 
 - **PR #324**: test: merge test_drbg_formal_record.py into test_drbg_trng_formal_record.py
