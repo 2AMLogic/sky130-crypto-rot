@@ -254,6 +254,38 @@ def test_gate_level_is_not_on_ci_s_path():
     assert "--sim-only" in ci and "--negative-control" in ci
 
 
+@pytest.mark.parametrize("overrides, expected", [
+    ({}, {"TEST_NEG_CTRL": None}),
+    ({"defines": None}, {"TEST_NEG_CTRL": None}),
+    ({"defines": {"WIDTH": "8"}}, {"WIDTH": "8", "TEST_NEG_CTRL": None}),
+], ids=["omitted", "null", "existing-macro"])
+def test_gate_negctl_synthesizes_original_sources_with_native_define(tmp_path, overrides, expected):
+    base = json.loads((GATE_REQUESTS[0].parent / "synth-request.json").read_text())
+    sources = [tmp_path / "part.v", tmp_path / "core.v"]
+    for source in sources:
+        source.touch()
+    base.update(sources=["part.v", str(sources[1])], **overrides)
+    (tmp_path / "synth-request.json").write_text(json.dumps(base))
+    out = tmp_path / "build"
+    out.mkdir()
+    # Stop at the synthesis call so the request can be checked without a PDK.
+    done = subprocess.run(["bash", "-ec", '''
+        NAME=core
+        source "$1"
+        HERE="$2"
+        OUT="$3"
+        klt() {
+            [[ "$1" == synthesize && "$2" == "$OUT/gate-negctl/synth-request.json" ]]
+            exit 0
+        }
+        core_flow_gate_negctl TEST_NEG_CTRL testcase corrupt vector
+    ''', "bash", str(CORE_FLOW), str(tmp_path), str(out)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    request = json.loads((out / "gate-negctl/synth-request.json").read_text())
+    assert request == {**base, "sources": [str(s) for s in sources], "defines": expected}
+    assert not list((out / "gate-negctl").glob("*.v"))
+
+
 def test_gate_negctl_judges_where_klt_anchors_its_artifacts():
     """A stdin request makes klt anchor its artifacts to the working directory
     (pinned 0.8.0), so the gate-level control must run from ${OUT}/gate-negctl

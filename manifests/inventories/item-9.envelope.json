@@ -17,7 +17,7 @@
         "role": "testbench",
         "path": "flow/common/core_flow.sh",
         "passed": true,
-        "content_hash": "sha256:d1ac0860a4856de6f36c9ad5a03a9b98e0a267f2954502d264a217a02ea9a5f0"
+        "content_hash": "sha256:bd231f269e8955670e67e0f9404e90b9272753665bd8a963e0132cc9ea53900c"
       },
       {
         "check": "present",
