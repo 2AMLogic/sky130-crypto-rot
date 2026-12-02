@@ -123,7 +123,7 @@ from the RTL and byte-compares it (issue #88); locally:
 
 ```
 ./scripts/setup-env.sh --tools-only && ./scripts/ci-verify.sh   # what the verify job runs
-./verification/rtl/crypto_rot_top/netlist/check-fresh.sh   # exit 0 fresh, 3 stale
+./scripts/setup-env.sh && ./verification/rtl/crypto_rot_top/netlist/check-fresh.sh   # exit 0 fresh, 3 stale
 ```
 
 The PDK-heavy legs stay local (`./scripts/setup-env.sh` provisions `.venv`,

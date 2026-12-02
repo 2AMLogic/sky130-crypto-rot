@@ -103,7 +103,7 @@ def provision(tmp_path: Path, *args: str, corrupt: str | None = None,
     if sources_revision is not None:
         env["SETUP_TEST_SOURCES_REVISION"] = sources_revision
     proc = subprocess.run(
-        ["bash", str(root / "scripts" / "setup-env.sh"), f"--pdk-root={pdk_root}", *args],
+        ["bash", str(root / "scripts" / "setup-env.sh"), *args],
         env=env, capture_output=True, text=True,
     )
     return proc, pdk_root, ciel_log
