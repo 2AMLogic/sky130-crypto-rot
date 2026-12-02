@@ -278,21 +278,7 @@ def open_pdks_revision(pdk_root: Path) -> str:
     raise SystemExit(f"{pdk_root}/sky130A/SOURCES names no open_pdks revision")
 
 
-#: The klayout-tools issues for the two tool gaps the gate-level mode meets,
-#: linked from every gate-level record per this repo's friction protocol.
-#:
-#: #4196 -- a `klt synthesize` request cannot set a preprocessor define, so the
-#: negative control's `ifdef cannot be applied at synthesis through the
-#: request. Already filed and closed COMPLETED upstream (2026-10-27): later klt
-#: has a `defines` key, so this repo meets it only through its KLT_VERSION pin,
-#: and a pin bump retires the generated wrapper. Linked, not re-filed.
-#:
-#: #5684 -- `klt synthesize` and `klt functional-verification` do not compose:
-#: simulating a synthesis run's own netlist means hand-rendering a request
-#: around a per-run path, including the hash check that makes the verdict mean
-#: anything. Filed from this work (the gap is the tool's, described there
-#: without this design's detail).
-_KLT_DEFINES_GAP = "#4196"
+#: Upstream issue for chaining synthesis and functional verification.
 _KLT_CHAIN_GAP = "#5684"
 
 #: The Design-provenance text every sim+synth record shared verbatim before
@@ -369,24 +355,11 @@ def gate_level_bullets(gate: dict | None, pdk_root: Path, name: str) -> tuple[st
         f"--negative-control` synthesizes the corrupted build and runs the "
         f"bench on THAT netlist, and exits 0 only because the bench caught it "
         f"-- `klt` exited non-zero AND the cocotb results XML named the first "
-        f"failing vector, the two-part test of issue #151. The corruption is a "
-        f"`` `ifdef `` in the RTL and a netlist carries no preprocessor, so it "
-        f"has to be applied at synthesis -- and the pinned `klt synthesize` "
-        f"request has no `defines` key (the pin's allowed keys are schema, "
-        f"engine, sources, hdl_toplevel, pdk, constraints, structural, "
-        f"baseline, arithmetic, run_id, outputs, parameters). The flow "
-        f"therefore generates a wrapper that defines the macro and "
-        f"`` `include ``s the RTL, and uses it as that synthesis run's only "
-        f"source. Per this repo's friction protocol that tool gap is "
-        f"`2AMLogic/klayout-tools` {_KLT_DEFINES_GAP}, which is already filed "
-        f"and closed COMPLETED upstream: a `synthesize` `defines` key exists "
-        f"in later klt, so the wrapper is a consequence of the "
-        f"`KLT_VERSION` pin, not of an open gap, and a pin bump retires it. "
-        f"The second gap this mode meets -- that `klt synthesize` and `klt "
-        f"functional-verification` do not compose, so simulating a synthesis "
-        f"run's own netlist means hand-rendering a request around a per-run "
-        f"path, hash check included -- was not already filed and is "
-        f"`2AMLogic/klayout-tools` {_KLT_CHAIN_GAP}.\n")
+        f"failing vector, the two-part test of issue #151. The flow passes the "
+        f"fault macro through the native `defines` field of `klt synthesize` "
+        f"when reading the original RTL. It then builds a "
+        f"`klt functional-verification` request from the per-run netlist path "
+        f"and checks its hash (`2AMLogic/klayout-tools` {_KLT_CHAIN_GAP}).\n")
 
 
 # The sections inside which sby's parse_config() strips a trailing `#` comment
