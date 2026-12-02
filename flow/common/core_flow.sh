@@ -257,12 +257,13 @@ core_flow_synth() {
 _GATE_RENDER_PY='
 import hashlib, json, os, re, sys
 tpl, synth, out, testcase, bench_dir, models, repo = sys.argv[1:8]
+sys.path.insert(0, os.path.join(repo, "flow", "common"))
+from netlist_path import netlist_path
 d = json.load(open(synth))
 if d.get("status") != "ok":
     raise SystemExit(f"gate-level: {synth} reports status {d.get('status')!r}, "
                      "not ok -- refusing to simulate its netlist")
-nl = d["netlist_path"]
-nl = nl["path"] if isinstance(nl, dict) else nl
+nl = netlist_path(d, "gate-level")
 nl = nl if os.path.isabs(nl) else os.path.join(repo, nl)
 want = str(d["netlist_sha256"]).split(":")[-1]
 got = hashlib.sha256(open(nl, "rb").read()).hexdigest()
@@ -476,14 +477,12 @@ with open(out, "w") as fh:
 # evidence.
 core_flow_sta_request() {
   python3 -I -c 'import json, sys
+sys.path.insert(0, sys.argv[4] + "/flow/common")
+from netlist_path import netlist_path
 synth = json.load(open(sys.argv[1]))
-np = synth["netlist_path"]
-if isinstance(np, dict):
-    if np.get("scope") != "repo" or not np.get("path"):
-        sys.exit("sta: synthesis netlist_path is not repo-relative: " + json.dumps(np))
-    netlist = sys.argv[4] + "/" + np["path"]
-else:
-    netlist = np
+netlist = netlist_path(synth, "sta")
+if isinstance(synth["netlist_path"], dict):
+    netlist = sys.argv[4] + "/" + netlist
 doc = json.load(open(sys.argv[2]))
 doc["verilog"] = netlist
 with open(sys.argv[3], "w") as f:
@@ -533,8 +532,8 @@ core_flow_sta() {
 # determines THIS core's timing number -- each source resolved from
 # sta-synth-request.json's sources (relative entries resolve against HERE,
 # as klt resolves them), the committed sta-request.json and
-# sta-synth-request.json templates, this flow's run.sh, and core_flow.sh
-# itself (those four determine HOW the number was produced) -- it records
+# sta-synth-request.json templates, this flow's run.sh, and core_flow.sh and
+# netlist_path.py themselves (those five determine HOW the number was produced) -- it records
 # the repo-relative path and a content hash spelled the way
 # flow/common/record_lib.py's sha256() spells it, plus `git rev-parse HEAD`
 # as a diagnostic field. The record generator
@@ -575,6 +574,7 @@ inputs = [stamp(os.path.join(here, src)) for src in sources]
 for name in ("sta-synth-request.json", "sta-request.json", "run.sh"):
     inputs.append(stamp(os.path.join(here, name)))
 inputs.append(stamp(os.path.join(repo_root, "flow", "common", "core_flow.sh")))
+inputs.append(stamp(os.path.join(repo_root, "flow", "common", "netlist_path.py")))
 inputs.sort(key=lambda entry: entry["path"])
 with open(os.path.join(out, "sta-inputs.json"), "w") as f:
     json.dump({"head": head, "inputs": inputs}, f, indent=2)
