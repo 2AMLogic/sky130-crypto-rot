@@ -45,7 +45,7 @@
         "role": "testbench",
         "path": "verification/formal/make_record.py",
         "passed": true,
-        "content_hash": "sha256:4db86ea9f7e96d23205f679b0212bdfca2df6cd690d67325e67b699f4905477c"
+        "content_hash": "sha256:c8653c8359af520e75820399e46edb8086b33838479197d2da5cfb2ce425ab2a"
       },
       {
         "check": "present",
@@ -66,7 +66,7 @@
         "role": "testbench",
         "path": "verification/formal/run.sh",
         "passed": true,
-        "content_hash": "sha256:a32b35971ef4366bb317ca28494d2a8f137e0597f2996c7a790ff7bf28bc0a18"
+        "content_hash": "sha256:5caf1ebf9d1741ee1e16566bd59ae4f5f330b11aec74dcb6194bf22bb626f39c"
       },
       {
         "check": "present",

@@ -151,24 +151,24 @@ if [ "${NETLIST}" = 1 ]; then
   mkdir -p "${STAGE}"
   cp "${LIB}" "${STAGE}/sky130_fd_sc_hd.lib"
 
-  # 1. mutant RTL sources + the op_q probe bench (iverilog -E; klt synthesize
-  #    takes no defines and no parameter overrides, so the mutants are
-  #    source-mutated copies -- 2AMLogic/klayout-tools#4196/#4698).
-  python3 "${HERE}/gen_netlist.py" --stage "${STAGE}" --prepare --lib "${LIB}"
-
-  # 2. six syntheses: clean + interval-1 + three mutants (ctr_drbg), trng_if.
-  synth() {  # synth NAME TOPLEVEL SOURCE
+  # 1. Synthesize the five ctr_drbg variants and trng_if from their RTL.
+  synth() {  # synth NAME TOPLEVEL SOURCE [DEFINE [RESEED_INTERVAL]]
     local name="$1" top="$2" src="$3"
     local work="${STAGE}/synth_${name}"
     mkdir -p "${work}"
-    python3 - "${work}" "${top}" "${src}" <<'PY'
+    python3 - "${work}" "${top}" "${src}" "${4:-}" "${5:-}" <<'PY'
 import json, os, sys
-work, top, src = sys.argv[1], sys.argv[2], sys.argv[3]
-json.dump({"schema": "klt.synthesize.request/1", "engine": "yosys",
+work, top, src, define, interval = sys.argv[1:]
+request = {"schema": "klt.synthesize.request/1", "engine": "yosys",
            "sources": [os.path.relpath(src, work)], "hdl_toplevel": top,
            "pdk": {"cell_library": "sky130_fd_sc_hd", "corner": "tt_025C_1v80"},
-           "constraints": {"clock_period_ns": None}},
-          open(os.path.join(work, "synth-request.json"), "w"), indent=2)
+           "constraints": {"clock_period_ns": None}}
+if define:
+    request["defines"] = {define: None}
+if interval:
+    request["parameters"] = {"RESEED_INTERVAL": int(interval)}
+with open(os.path.join(work, "synth-request.json"), "w") as f:
+    json.dump(request, f, indent=2)
 PY
     (cd "${work}" && klt synthesize synth-request.json --pdk sky130A --pdk-root "${PDK_ROOT}" \
         --format json > synth.json)
@@ -178,14 +178,15 @@ PY
     echo "  synth ${name}: run ${rid}"
   }
   echo "-- synthesis (klt synthesize, tt_025C_1v80): clean + interval-1 + three mutants + trng_if --"
-  synth clean      ctr_drbg "${STAGE}/rtl_clean.v"
-  synth interval   ctr_drbg "${STAGE}/rtl_interval.v"
-  synth neg_interval ctr_drbg "${STAGE}/rtl_neg_interval.v"
-  synth neg_seeded ctr_drbg "${STAGE}/rtl_neg_seeded.v"
-  synth neg_zeroize ctr_drbg "${STAGE}/rtl_neg_zeroize.v"
+  drbg="${REPO_ROOT}/rtl/drbg/ctr_drbg.v"
+  synth clean        ctr_drbg "${drbg}"
+  synth interval     ctr_drbg "${drbg}" "" 1
+  synth neg_interval ctr_drbg "${drbg}" DRBG_NEG_INTERVAL 1
+  synth neg_seeded   ctr_drbg "${drbg}" DRBG_NEG_SEEDED
+  synth neg_zeroize  ctr_drbg "${drbg}" DRBG_NEG_ZEROIZE
   synth if_clean   trng_if  "${REPO_ROOT}/rtl/trng_if/trng_if.v"
 
-  # 3. splice the property text onto each netlist module (registers, literal
+  # 2. splice the property text onto each netlist module (registers, literal
   #    encodings and the op_q binding are derived and machine-checked there).
   python3 "${HERE}/gen_netlist.py" --stage "${STAGE}" --lib "${LIB}" \
     --netlist clean="${STAGE}/net_clean.v" \
@@ -195,7 +196,7 @@ PY
     --netlist neg_zeroize="${STAGE}/net_neg_zeroize.v" \
     --netlist if_clean="${STAGE}/net_if_clean.v"
 
-  # 4. netlist SymbiYosys tasks. NET_PROVE_DEPTH exists so the reached-depth
+  # 3. netlist SymbiYosys tasks. NET_PROVE_DEPTH exists so the reached-depth
   #    recording can be exercised at a truncated depth; the default is the
   #    depth the RTL proofs ran at. sby resolves the [files] list against its
   #    working directory, so the tasks run from the stage.
