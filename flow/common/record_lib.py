@@ -37,7 +37,8 @@ _WASM_HASH = ("import hashlib,os,yowasp_yosys as y;print('sha256:'+hashlib.sha25
 # own_inputs() -- see its docstring.
 RECORD_LIB = "flow/common/record_lib.py"
 CORE_FLOW = "flow/common/core_flow.sh"
-NETLIST_PATH = "flow/common/netlist_path.py"  # core_flow.sh imports it (issue #337)
+NETLIST_PATH = "flow/common/netlist_path.py"  # core_flow.sh and check-fresh.sh import it (issue #337)
+CHECK_FRESH = "verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
 SETUP_ENV = "scripts/setup-env.sh"
 
 _SOURCES_CORE_FLOW = re.compile(r"^[ \t]*(?:source|\.)[ \t]+\S*" + re.escape(CORE_FLOW), re.M)
@@ -186,16 +187,22 @@ def shared_inputs(inputs, generator=None) -> list:
     files OUTSIDE its directory -- the RTL sources, verification/model/*,
     verification/vectors/*, spec/*. record_lib.py and setup-env.sh are always
     added by name -- every generator imports the first, and tool_versions() reads
-    every pin it reports out of the second. core_flow.sh (and netlist_path.py, which it imports) is added when the flow's
-    own run.sh (one of the derived own-directory files) sources it, so the record
-    follows what the flow actually runs rather than a hand-copied line. Entries
+    every pin it reports out of the second. core_flow.sh is added when the flow's own run.sh (one of the derived
+    own-directory files) sources it, so the record follows what the flow actually
+    runs rather than a hand-copied line. netlist_path.py is added when core_flow.sh
+    is, and also when the check-fresh.sh freshness script is an input, since both import it. Entries
     already present are not duplicated, so the result is idempotent, and
     setup-env.sh lands last, after the derived own-directory files and the other
     shared helpers.
     """
     out = list(inputs)
     own = own_inputs(generator) if generator is not None else []
-    extra = [CORE_FLOW, NETLIST_PATH] if any(_runs_core_flow(p) for p in out + own) else []
+    effective = out + own
+    extra = [CORE_FLOW] if any(_runs_core_flow(p) for p in effective) else []
+    # The reader is imported by core_flow.sh and by the freshness script, so it is
+    # an input whenever either is (a freshness verdict can change with it).
+    if extra or CHECK_FRESH in effective:
+        extra.append(NETLIST_PATH)
     for path in own + extra + [RECORD_LIB, SETUP_ENV]:
         if path not in out:
             out.append(path)
