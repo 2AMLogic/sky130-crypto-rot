@@ -3,6 +3,13 @@
 Chronological record of merged PRs and closed issues, maintained by the Guide
 triage role. Entries are grouped by date, newest first.
 
+## Entries
+
+### 2026-12-02
+
+- **PR #339**: refactor: decode synthesis netlist_path through one shared reader that enforces repo scope
+- **Issue #337** (closed): Consolidate synthesis netlist path readers so gate simulation checks the reported scope
+
 ### 2026-11-30
 
 - **PR #329**: chore(loom): resync installed Loom to v0.20.59

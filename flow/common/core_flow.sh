@@ -242,9 +242,17 @@ core_flow_synth() {
 # The gate-level request renderer. `request.sources` is static JSON but the
 # netlist path is not: `klt synthesize` writes into a freshly-claimed per-run
 # directory (.klt/synthesize/run-<uuid>/), so the only honest source for the
-# path is the report that run just wrote. This reads it from <synth json>,
-# substitutes it into <template> along with the two cell-model paths, the bench
-# directory and the testcase, and validates the result as JSON.
+# path is the report that run just wrote. This derives the gate-level request
+# directly from <base request> (the core's RTL sim-request.json), keeping
+# schema, engine, hdl_toplevel, testbench.module, coverage, timescale and
+# random_seed identical by construction (same bench, same top) while replacing
+# sources with the PDK behavioural cell models ahead of the hash-verified
+# netlist (the netlist instantiates them), setting testbench.testcase and
+# testbench.search_path, setting options.defines to FUNCTIONAL (zero-delay
+# behavioural models instead of `specify` timing models, which Icarus cannot
+# simulate) + UNIT_DELAY "#1" (keeps each flop's output off the clock edge that
+# produced it), and omitting options.sdf (pre-layout netlist; klt rejects
+# options.sdf together with FUNCTIONAL; SDF post-route simulation is issue #82).
 #
 # It refuses rather than renders in three cases, each of which would otherwise
 # produce a gate-level PASS that means nothing:
@@ -253,10 +261,10 @@ core_flow_synth() {
 #     records, i.e. a stale netlist from an earlier run in a dirty
 #     flow/build/<core>/ (so AC4's netlist hash is a *verified* read, not an
 #     assumption, and a re-run cannot silently simulate yesterday's gates);
-#   - a placeholder survived substitution, or a source does not exist.
+#   - a source does not exist.
 _GATE_RENDER_PY='
-import hashlib, json, os, re, sys
-tpl, synth, out, testcase, bench_dir, models, repo = sys.argv[1:8]
+import hashlib, json, os, sys
+base_req, synth, out, testcase, bench_dir, models, repo = sys.argv[1:8]
 sys.path.insert(0, os.path.join(repo, "flow", "common"))
 from netlist_path import netlist_path
 d = json.load(open(synth))
@@ -270,19 +278,21 @@ got = hashlib.sha256(open(nl, "rb").read()).hexdigest()
 if got != want:
     raise SystemExit(f"gate-level: {nl}\n  hashes   {got}\n  but {synth} records "
                      f"{want}\n  -- a stale netlist, not this run\x27s; refusing")
-text = open(tpl).read()
-for key, val in (("@PRIMITIVES@", os.path.join(models, "primitives.v")),
-                 ("@CELL_LIB@", os.path.join(models, "sky130_fd_sc_hd.v")),
-                 ("@NETLIST@", nl), ("@BENCH_DIR@", bench_dir),
-                 ("@TESTCASE@", testcase)):
-    text = text.replace(key, val)
-left = re.findall(r"@[A-Z_]+@", text)
-if left:
-    raise SystemExit(f"gate-level: {tpl} has unsubstituted placeholder(s) {left}")
-req = json.loads(text)
-# The template documents itself in "_comment"; the rendered request is handed
-# to klt with the same key set as every other request in the repo.
-req = {k: v for k, v in req.items() if not k.startswith("_")}
+req = json.load(open(base_req))
+req["sources"] = [
+    os.path.join(models, "primitives.v"),
+    os.path.join(models, "sky130_fd_sc_hd.v"),
+    nl,
+]
+req["testbench"] = {
+    **req["testbench"],
+    "testcase": testcase,
+    "search_path": bench_dir,
+}
+opts = {**req.get("options", {})}
+opts["defines"] = {"FUNCTIONAL": None, "UNIT_DELAY": "#1"}
+opts.pop("sdf", None)
+req["options"] = opts
 missing = [p for p in req["sources"] if not os.path.isfile(p)]
 if missing:
     raise SystemExit(f"gate-level: request source(s) do not exist: {missing}")
@@ -292,7 +302,7 @@ with open(out, "w") as fh:
 print(f"netlist {os.path.relpath(nl, repo)} sha256:{got[:16]}... (verified)")
 '
 
-# core_flow_gate_render <template> <synth json> <out request> <testcase>
+# core_flow_gate_render <base request> <synth json> <out request> <testcase>
 core_flow_gate_render() {
   python3 -c "${_GATE_RENDER_PY}" "${1}" "${2}" "${3}" "${4}" \
     "${HERE}" "${CELL_MODEL_DIR}" "${REPO_ROOT}"
@@ -371,7 +381,7 @@ core_flow_gate() {
   : > "${OUT}/gate-testcases.txt"
   for tc in ${GATE_TESTCASES}; do
     req="${OUT}/gate-${tc}/request.json"
-    core_flow_gate_render "${HERE}/sim-gate-request.json.in" "${OUT}/synth.json" \
+    core_flow_gate_render "${HERE}/sim-request.json" "${OUT}/synth.json" \
       "${req}" "${tc}"
     klt functional-verification "${req}" --format json > "${OUT}/gate-${tc}.json"
     _json_line "${OUT}/gate-${tc}.json" \
@@ -455,7 +465,7 @@ with open(out, "w") as fh:
     --pdk-root "${PDK_ROOT}" --format json > "${OUT}/gate-negctl-synth.json"
   _json_line "${OUT}/gate-negctl-synth.json" \
     '"gate negctl synthesis:", d["status"], d["instance_count"], "instances"'
-  core_flow_gate_render "${HERE}/sim-gate-request.json.in" \
+  core_flow_gate_render "${HERE}/sim-request.json" \
     "${OUT}/gate-negctl-synth.json" "${OUT}/gate-negctl/request.json" "${2}"
   # klt anchors a stdin request's artifacts to the working directory (the
   # post-#175 helper shape -- see core_flow_negctl_one's header), so the control
