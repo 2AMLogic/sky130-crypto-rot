@@ -176,6 +176,18 @@ def test_shared_flow_helpers_are_effective_inputs(maker):
     assert record_lib.SETUP_ENV in effective
     sources = "flow/common/core_flow.sh" in (REPO / Path(maker).parent / "run.sh").read_text()
     assert (record_lib.CORE_FLOW in effective) is sources
+    # The reader follows core_flow.sh, and also the freshness script (both import it).
+    assert (record_lib.NETLIST_PATH in effective) is (sources or record_lib.CHECK_FRESH in effective)
+
+
+@pytest.mark.parametrize("maker", ["flow/pnr/crypto_rot_top/make_record.py",
+                                   "verification/formal/crypto_rot_top/make_record.py"])
+def test_netlist_reader_is_an_input_wherever_check_fresh_is(maker):
+    """Issue #337: check-fresh.sh imports netlist_path.py, so a record whose inputs
+    include the freshness script must hash and dirty-check the reader too."""
+    effective = _effective(maker)
+    assert record_lib.CHECK_FRESH in effective
+    assert record_lib.NETLIST_PATH in effective
 
 
 @pytest.mark.parametrize("maker", MAKERS)
@@ -184,6 +196,7 @@ def test_generator_does_not_hand_list_the_shared_helpers(maker):
     inputs = _load(maker).INPUTS
     assert record_lib.RECORD_LIB not in inputs
     assert record_lib.CORE_FLOW not in inputs
+    assert record_lib.NETLIST_PATH not in inputs
     assert record_lib.SETUP_ENV not in inputs
 
 
@@ -200,7 +213,7 @@ def test_generator_does_not_slice_its_inputs(maker):
 def test_shared_inputs_appends_the_helpers_and_is_idempotent():
     out = record_lib.shared_inputs(["verification/rtl/aes/run.sh"])
     assert out == ["verification/rtl/aes/run.sh", record_lib.CORE_FLOW,
-                   record_lib.RECORD_LIB, record_lib.SETUP_ENV]
+                   record_lib.NETLIST_PATH, record_lib.RECORD_LIB, record_lib.SETUP_ENV]
     assert record_lib.shared_inputs(out) == out
 
 

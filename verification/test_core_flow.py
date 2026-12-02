@@ -598,3 +598,105 @@ def test_timing_figures_are_labelled_pre_route_estimates():
     estimate = mod._timing_note({"worst_slack_ns": -1.25}, 20.0)
     assert "PRE-ROUTE ESTIMATE" in estimate
     assert "target, unmeasured" in estimate
+
+
+# --- one reader of the synthesis response's netlist_path (issue #337) --------
+#
+# The gate renderer, the timing request writer and the freshness check all
+# decode `netlist_path`; flow/common/netlist_path.py is the one place the
+# `{path, scope}` envelope is validated, so a scope the timing path refuses
+# cannot be accepted by the other two.
+
+FRESH = REPO / "verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
+
+
+def _sta_request(tmp_path, report: Path):
+    template = tmp_path / "sta-request.json"
+    template.write_text(json.dumps({"constraints": {"clock_period_ns": 20}}))
+    dest = tmp_path / "sta" / "out.json"
+    dest.parent.mkdir(exist_ok=True)
+    script = tmp_path / "sta.sh"
+    script.write_text(
+        "set -euo pipefail\n"
+        f'HERE="{REPO}/verification/rtl/aes"\nNAME=aes\nREPO_ROOT="{REPO}"\nsource "{CORE_FLOW}"\n'
+        f'core_flow_sta_request "{report}" "{template}" "{dest}"\n')
+    return subprocess.run(["bash", str(script)], capture_output=True, text=True), dest
+
+
+def _fresh_resolve(report: Path):
+    """The netlist-path resolver heredoc of check-fresh.sh, run on `report`."""
+    m = re.search(r"python3 - \"\$\{STAGE\}/synth.json\" \"\$\{REPO_ROOT\}\" <<'PY'\n(.*?)\nPY\n",
+                  FRESH.read_text(), re.S)
+    assert m, "check-fresh.sh no longer resolves the fresh netlist in a python heredoc"
+    return subprocess.run([sys.executable, "-c", m.group(1), str(report), str(REPO)],
+                          capture_output=True, text=True)
+
+
+def _envelope_report(tmp_path, netlist_path, name="synth.json"):
+    netlist = tmp_path / "core_synth.v"
+    netlist.write_text("module m; endmodule\n")
+    report = tmp_path / name
+    report.write_text(json.dumps({
+        "status": "ok", "netlist_path": netlist_path,
+        "netlist_sha256": hashlib.sha256(netlist.read_bytes()).hexdigest()}))
+    return report, netlist
+
+
+def test_all_three_readers_resolve_a_repo_scoped_path_to_the_same_file(tmp_path):
+    rel = "verification/rtl/crypto_rot_top/netlist/crypto_rot_top_synth.v"
+    report, _ = _envelope_report(tmp_path, {"path": rel, "scope": "repo"})
+    want = str(REPO / rel)
+
+    done, dest = _sta_request(tmp_path, report)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(dest.read_text())["verilog"] == want
+
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode == 0, fresh.stderr
+    assert fresh.stdout.strip() == want
+
+    # the renderer additionally hashes the file, so give it the real netlist's digest
+    real = REPO / rel
+    sha = hashlib.sha256(real.read_bytes()).hexdigest()
+    report.write_text(json.dumps({"status": "ok", "netlist_sha256": sha,
+                                  "netlist_path": {"path": rel, "scope": "repo"}}))
+    done, out = _render(tmp_path, report, TEMPLATES[0])
+    assert done.returncode == 0, done.stderr
+    assert json.loads(out.read_text())["sources"][-1] == want
+
+
+@pytest.mark.parametrize("bad", [{"path": "x.v", "scope": "other"},
+                                 {"path": "", "scope": "repo"},
+                                 {"scope": "repo"}],
+                         ids=["other-scope", "empty-path", "no-path"])
+def test_all_three_readers_refuse_an_unsupported_envelope_before_use(tmp_path, bad):
+    report, _ = _envelope_report(tmp_path, bad)
+
+    done, dest = _sta_request(tmp_path, report)
+    assert done.returncode != 0 and "not repo-relative" in done.stderr
+    assert not dest.exists()
+
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode != 0 and "not repo-relative" in fresh.stderr
+    assert fresh.stdout == ""
+
+    done, out = _render(tmp_path, report, TEMPLATES[0])
+    assert done.returncode != 0 and "not repo-relative" in done.stderr
+    assert not out.exists(), "an envelope the timing path refuses must not render a request"
+
+
+def test_a_legacy_string_netlist_path_still_resolves_in_every_reader(tmp_path):
+    report, netlist = _envelope_report(tmp_path, "placeholder")
+    report.write_text(json.dumps({**json.loads(report.read_text()),
+                                  "netlist_path": str(netlist)}))
+
+    done, dest = _sta_request(tmp_path, report)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(dest.read_text())["verilog"] == str(netlist)
+
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode == 0 and fresh.stdout.strip() == str(netlist)
+
+    done, out = _render(tmp_path, report, TEMPLATES[0])
+    assert done.returncode == 0, done.stderr
+    assert json.loads(out.read_text())["sources"][-1] == str(netlist)
