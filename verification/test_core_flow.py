@@ -180,6 +180,56 @@ def test_render_refuses_a_source_that_does_not_exist(tmp_path):
     assert done.returncode != 0
 
 
+def _gate_summary(tmp_path, netlist_path):
+    """Run just the writer, with the files left by one passing gate testcase."""
+    (tmp_path / "gate-testcases.txt").write_text("test_aes_core\n")
+    (tmp_path / "gate-test_aes_core.json").write_text(json.dumps({
+        "status": "pass", "passed_count": 1, "test_count": 1}))
+    case_dir = tmp_path / "gate-test_aes_core"
+    case_dir.mkdir()
+    (case_dir / "request.json").write_text(json.dumps({
+        "sources": ["primitives.v", "cells.v", "core.v"],
+        "options": {"defines": {"UNIT_DELAY": "#1"}},
+    }))
+    (tmp_path / "synth.json").write_text(json.dumps({
+        "netlist_path": netlist_path, "netlist_sha256": "a" * 64, "instance_count": 7,
+    }))
+    return subprocess.run(
+        ["bash", "-eu", "-c",
+         'NAME=aes; source "$1"; OUT="$PWD"; '
+         'GATE_EXCLUDED="test_scrub=uses an RTL signal"; core_flow_gate_summary',
+         "bash", str(CORE_FLOW)], cwd=tmp_path, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("netlist_path", [
+    {"scope": "repo", "path": "./build/core.v"}, "./build/core.v",
+], ids=["repo-envelope", "legacy-string"])
+def test_gate_summary_preserves_path_spelling_and_record_fields(tmp_path, netlist_path):
+    done = _gate_summary(tmp_path, netlist_path)
+    assert done.returncode == 0, done.stderr
+    assert json.loads((tmp_path / "gate.json").read_text()) == {
+        "netlist_path": "./build/core.v",
+        "netlist_sha256": "a" * 64,
+        "instance_count": 7,
+        "cell_models": ["primitives.v", "cells.v"],
+        "defines": {"UNIT_DELAY": "#1"},
+        "sdf": None,
+        "status": "pass",
+        "testcases": {"test_aes_core": {"status": "pass", "passed_count": 1, "test_count": 1}},
+        "excluded": {"test_scrub": "uses an RTL signal"},
+    }
+
+
+@pytest.mark.parametrize("bad", [
+    {"scope": "other", "path": "core.v"}, {"scope": "repo"}, {"scope": "repo", "path": ""},
+], ids=["other-scope", "missing-path", "empty-path"])
+def test_gate_summary_rejects_bad_envelope_before_writing(tmp_path, bad):
+    done = _gate_summary(tmp_path, bad)
+    assert done.returncode != 0
+    assert "gate-summary: synthesis netlist_path is not repo-relative" in done.stderr
+    assert not (tmp_path / "gate.json").exists()
+
+
 # --- option pairs that cannot mean anything ----------------------------------
 
 @pytest.mark.parametrize("core", ["aes", "sha256"])
