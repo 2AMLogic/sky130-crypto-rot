@@ -106,12 +106,7 @@ jobs:
         # engines call; the pinned YoWASP wheel has no standalone abc.
         run: sudo apt-get update && sudo apt-get install -y iverilog yosys
       - if: steps.changed.outputs.run == 'true'
-        uses: actions/cache@v4
-        with:
-          path: ~/.ciel
-          key: ciel-${{ hashFiles('scripts/setup-env.sh') }}
-      - if: steps.changed.outputs.run == 'true'
-        run: ./scripts/setup-env.sh
+        run: ./scripts/setup-env.sh --tools-only
       - if: steps.changed.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}

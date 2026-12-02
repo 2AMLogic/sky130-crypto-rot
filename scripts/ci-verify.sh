@@ -3,7 +3,7 @@
 # scripts/ci-verify.sh -- the cheapest subset of the local verification flows
 # that still trips every negative control (issue #85). CI runs exactly this.
 #
-#   ./scripts/setup-env.sh                  # once: .venv, pinned yosys, PDK
+#   ./scripts/setup-env.sh --tools-only      # once: .venv, pinned yosys; no PDK
 #   ./scripts/ci-verify.sh
 #
 # Covers sha256, aes, drbg, hmac, keyladder, crypto_rot_top and trng_if. Per core, both halves
@@ -29,7 +29,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ ! -x "${REPO_ROOT}/.venv/bin/klt" ]; then
-  echo "error: ${REPO_ROOT}/.venv is not provisioned; run ./scripts/setup-env.sh first." >&2
+  echo "error: ${REPO_ROOT}/.venv is not provisioned; run ./scripts/setup-env.sh --tools-only first." >&2
   exit 1
 fi
 export PATH="${REPO_ROOT}/.venv/bin:${PATH}"

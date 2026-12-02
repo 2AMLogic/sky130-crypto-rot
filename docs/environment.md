@@ -38,6 +38,14 @@ verifies it by content, fetches the pinned `sky130A` PDK via `ciel` into
 reported with an install pointer, never a traceback. It writes only into
 `.venv` and the PDK root (never `~/.local/*` or apt) and is safe to re-run.
 
+`./scripts/setup-env.sh --tools-only` stops after the pinned yosys and z3: the
+same venv, the same installs, the same digest checks, and no PDK fetch. It is
+for a caller that never synthesizes -- ci.yml's `verify` job, which runs
+`scripts/ci-verify.sh`. Every synthesis caller (ci.yml's `netlist-freshness`
+job, `scripts/cold-start-benches.sh`, the `klt synthesize` and `klt sta`
+flows) uses the no-argument form, which fetches the PDK and verifies its
+`SOURCES`.
+
 `yosys` is deliberately **not** taken from `$PATH`: the script exposes the
 pinned build as `.venv/bin/yosys`, and every flow driver puts `.venv/bin`
 first on `$PATH` -- `flow/common/core_flow.sh` (`core_flow_setup`, sourced by
