@@ -15,20 +15,26 @@
 #      exposes it as `.venv/bin/yosys`.
 #   3. Fetches the pinned `sky130A` PDK version via `ciel` into
 #      `${PDK_ROOT:-$HOME/.ciel}` and verifies the installed tree's open_pdks
-#      revision (its `SOURCES` file) matches the pin.
+#      revision (its `SOURCES` file) matches the pin. `--tools-only` skips
+#      this step and nothing else: every install and digest check above it
+#      still runs.
 #   4. Reports -- with an actionable message, never a Python traceback --
 #      which of `iverilog`, `openroad` are missing from `$PATH`.
 #
 # Exit codes:
-#   0  venv + klt + yosys + PDK provisioned. iverilog/openroad may still be
+#   0  venv + klt + yosys + PDK provisioned (no PDK under --tools-only).
+#      iverilog/openroad may still be
 #      individually reported missing (see the toolchain check) -- this is
 #      not itself a failure; see docs/environment.md.
 #   1  venv creation, klt install, pinned-yosys install/verification, or PDK
 #      fetch failed.
 #
 # Usage:
-#   ./scripts/setup-env.sh
+#   ./scripts/setup-env.sh                   # everything, the PDK included
 #   ./scripts/setup-env.sh --pdk-root=/custom/path
+#   ./scripts/setup-env.sh --tools-only      # the venv tools only, no PDK:
+#                                             # for a caller that never
+#                                             # synthesizes (ci.yml's verify)
 #
 # The resolved versions this script pins are recorded in
 # docs/environment.md -- update both together if you re-pin.
@@ -79,6 +85,7 @@ Z3_BIN_SHA256="c45e787b5d1a3d94079d1e83b98e23bbc884ccaf542ea38c3814f31ac2f79197"
 
 PDK_ROOT="${PDK_ROOT:-${HOME}/.ciel}"
 VENV_DIR="${REPO_ROOT}/.venv"
+TOOLS_ONLY=0
 
 for arg in "$@"; do
   case "${arg}" in
@@ -89,8 +96,11 @@ for arg in "$@"; do
     --pdk-root=*)
       PDK_ROOT="${arg#--pdk-root=}"
       ;;
+    --tools-only)
+      TOOLS_ONLY=1
+      ;;
     -h|--help)
-      sed -n '2,34p' "${BASH_SOURCE[0]}"
+      sed -n '2,40p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *)
@@ -309,8 +319,9 @@ fi
 
 echo
 echo "== 4/4 sky130A PDK (ciel ${CIEL_VERSION}, open_pdks ${CIEL_SKY130_VERSION:0:12}) =="
-mkdir -p "${PDK_ROOT}"
-if "${VENV_DIR}/bin/ciel" enable \
+if [ "${TOOLS_ONLY}" -eq 1 ]; then
+  echo "skipped (--tools-only): the venv tools above are provisioned, the PDK is not"
+elif mkdir -p "${PDK_ROOT}" && "${VENV_DIR}/bin/ciel" enable \
     --pdk-root "${PDK_ROOT}" --pdk-family "${CIEL_PDK_FAMILY}" \
     -l sky130_fd_pr -l sky130_fd_sc_hd "${CIEL_SKY130_VERSION}"; then
   # Verify the tree we will actually use IS the pinned open_pdks revision: its
@@ -400,9 +411,11 @@ else
 fi
 
 echo
-if [ "${status}" -eq 0 ]; then
-  echo "RESULT: environment provisioned (venv + klt + pinned yosys + sky130A)."
-else
+if [ "${status}" -ne 0 ]; then
   echo "RESULT: environment provisioning incomplete -- see FATAL messages above."
+elif [ "${TOOLS_ONLY}" -eq 1 ]; then
+  echo "RESULT: environment provisioned (venv + klt + pinned yosys; no PDK: --tools-only)."
+else
+  echo "RESULT: environment provisioned (venv + klt + pinned yosys + sky130A)."
 fi
 exit "${status}"

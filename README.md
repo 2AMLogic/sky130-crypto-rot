@@ -100,7 +100,9 @@ measurements/  silicon characterization (empty until tape-out)
 ## Reproduce
 
 CI (`.github/workflows/ci.yml`) needs no Docker. Both `verify` and
-`netlist-freshness` run the environment provisioner. Every job runs one command
+`netlist-freshness` run the environment provisioner: `verify` with
+`./scripts/setup-env.sh --tools-only` (nothing it runs synthesizes, so it
+restores no PDK), `netlist-freshness` with the full provisioner. Every job runs one command
 a developer can run unchanged -- the three `npm run` scripts below, and `./scripts/ci-verify.sh` for `verify`
 (there is no `npm run verify`). Python 3.13 and `pytest` for the model job:
 
@@ -120,8 +122,8 @@ On PRs that touch `rtl/` or `verification/`, the `verify` job also provisions
 from the RTL and byte-compares it (issue #88); locally:
 
 ```
-./scripts/setup-env.sh && ./scripts/ci-verify.sh
-./verification/rtl/crypto_rot_top/netlist/check-fresh.sh   # exit 0 fresh, 3 stale
+./scripts/setup-env.sh --tools-only && ./scripts/ci-verify.sh   # what the verify job runs
+./scripts/setup-env.sh && ./verification/rtl/crypto_rot_top/netlist/check-fresh.sh   # exit 0 fresh, 3 stale
 ```
 
 The PDK-heavy legs stay local (`./scripts/setup-env.sh` provisions `.venv`,
