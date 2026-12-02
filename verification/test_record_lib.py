@@ -511,10 +511,11 @@ def test_at_least_two_cores_have_a_gate_level_mode():
 
 
 @pytest.mark.parametrize("core", GATE_CORES)
-def test_gate_core_declares_a_request_template_and_no_static_request(core):
-    """The netlist path is per-run, so the request cannot be a committed constant."""
-    assert (REPO / core / "sim-gate-request.json.in").is_file()
+def test_gate_core_derives_from_rtl_request_with_no_static_or_template_gate_request(core):
+    """The netlist path is per-run and derived from sim-request.json at run time."""
+    assert (REPO / core / "sim-request.json").is_file()
     assert not (REPO / core / "sim-gate-request.json").exists()
+    assert not (REPO / core / "sim-gate-request.json.in").exists()
 
 
 @pytest.mark.parametrize("core", GATE_CORES)

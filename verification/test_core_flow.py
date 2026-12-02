@@ -39,7 +39,12 @@ REPO = Path(__file__).resolve().parents[1]
 CORE_FLOW = REPO / "flow/common/core_flow.sh"
 TEXT = CORE_FLOW.read_text()
 
-TEMPLATES = sorted((REPO / "verification/rtl").glob("*/sim-gate-request.json.in"))
+GATE_REQUESTS = sorted(
+    p.parent / "sim-request.json"
+    for p in (REPO / "verification/rtl").glob("*/run.sh")
+    if re.search(r"^GATE_TESTCASES=", p.read_text(), re.M)
+)
+assert {p.parent.name for p in GATE_REQUESTS} >= {"aes", "sha256"}
 
 
 def snippet(name: str) -> str:
@@ -121,34 +126,67 @@ def _synth_report(tmp_path, netlist: Path, sha: str | None = None) -> Path:
     return report
 
 
-def _render(tmp_path, report: Path, template: Path, testcase="test_aes_core"):
-    models = tmp_path / "models"
-    models.mkdir(exist_ok=True)
-    for name in ("primitives.v", "sky130_fd_sc_hd.v"):
-        (models / name).write_text("// model\n")
+def _render(tmp_path, report: Path, base_request: Path, testcase="test_aes_core",
+            *, models: Path | None = None):
+    if models is None:
+        models = tmp_path / "models"
+        models.mkdir(exist_ok=True)
+        for name in ("primitives.v", "sky130_fd_sc_hd.v"):
+            (models / name).write_text("// model\n")
     out = tmp_path / "gate" / "request.json"
-    return run_snippet("_GATE_RENDER_PY", str(template), str(report), str(out),
+    return run_snippet("_GATE_RENDER_PY", str(base_request), str(report), str(out),
                        testcase, str(tmp_path), str(models), str(REPO)), out
 
 
-@pytest.mark.parametrize("template", TEMPLATES, ids=lambda p: p.parent.name)
-def test_render_substitutes_every_placeholder_and_drops_the_comment(tmp_path, template):
+@pytest.mark.parametrize("base_request", GATE_REQUESTS, ids=lambda p: p.parent.name)
+def test_render_derives_gate_request_from_rtl_request(tmp_path, base_request):
     netlist = tmp_path / "core_synth.v"
     netlist.write_text("module m; endmodule\n")
-    testcase = json.loads(re.sub(r"@[A-Z_]+@", "x", template.read_text()))["testbench"]["module"]
-    done, out = _render(tmp_path, _synth_report(tmp_path, netlist), template, testcase)
+    rtl = json.loads(base_request.read_text())
+    testcase = "test_gate_override"
+    assert testcase != rtl["testbench"]["testcase"]
+    done, out = _render(tmp_path, _synth_report(tmp_path, netlist), base_request, testcase)
+    assert done.returncode == 0, done.stderr
+    models = tmp_path / "models"
+    expected = {
+        "schema": rtl["schema"],
+        "engine": rtl["engine"],
+        "sources": [
+            str(models / "primitives.v"),
+            str(models / "sky130_fd_sc_hd.v"),
+            str(netlist),
+        ],
+        "hdl_toplevel": rtl["hdl_toplevel"],
+        "testbench": {
+            "module": rtl["testbench"]["module"],
+            "testcase": testcase,
+            "search_path": str(tmp_path),
+        },
+        "options": {
+            "coverage": rtl["options"]["coverage"],
+            "timescale": rtl["options"]["timescale"],
+            "random_seed": rtl["options"]["random_seed"],
+            "defines": {"FUNCTIONAL": None, "UNIT_DELAY": "#1"},
+        },
+    }
+    req = json.loads(out.read_text())
+    assert req == expected
+    assert "sdf" not in req["options"], "pre-layout: there is nothing to annotate"
+    assert "verified" in done.stdout
+
+
+def test_render_drops_sdf_from_base_request(tmp_path):
+    netlist = tmp_path / "core_synth.v"
+    netlist.write_text("module m; endmodule\n")
+    base = json.loads(GATE_REQUESTS[0].read_text())
+    base["options"]["sdf"] = {"file": "stale.sdf", "corner": "max"}
+    base_path = tmp_path / "sim-request.json"
+    base_path.write_text(json.dumps(base))
+    done, out = _render(tmp_path, _synth_report(tmp_path, netlist), base_path, "test_gate_override")
     assert done.returncode == 0, done.stderr
     req = json.loads(out.read_text())
-    assert not re.search(r"@[A-Z_]+@", out.read_text())
-    assert "_comment" not in req, "the rendered request is the shape klt gets"
-    assert req["sources"][-1] == str(netlist), "cell models first, netlist last"
-    assert [Path(p).name for p in req["sources"][:2]] == ["primitives.v",
-                                                         "sky130_fd_sc_hd.v"]
+    assert "sdf" not in req["options"]
     assert req["options"]["defines"] == {"FUNCTIONAL": None, "UNIT_DELAY": "#1"}
-    assert "sdf" not in req["options"], "pre-layout: there is nothing to annotate"
-    assert req["testbench"]["testcase"] == testcase
-    assert req["testbench"]["search_path"] == str(tmp_path)
-    assert "verified" in done.stdout
 
 
 def test_render_refuses_a_netlist_that_is_not_the_one_the_report_names(tmp_path):
@@ -156,7 +194,7 @@ def test_render_refuses_a_netlist_that_is_not_the_one_the_report_names(tmp_path)
     netlist = tmp_path / "core_synth.v"
     netlist.write_text("module m; endmodule\n")
     report = _synth_report(tmp_path, netlist, sha="0" * 64)
-    done, out = _render(tmp_path, report, TEMPLATES[0])
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode != 0
     assert "stale netlist" in done.stderr
     assert not out.exists(), "no request is written when the netlist is not believed"
@@ -167,8 +205,9 @@ def test_render_refuses_a_synthesis_that_did_not_succeed(tmp_path):
     netlist.write_text("module m; endmodule\n")
     report = _synth_report(tmp_path, netlist)
     report.write_text(json.dumps({**json.loads(report.read_text()), "status": "error"}))
-    done, _ = _render(tmp_path, report, TEMPLATES[0])
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode != 0 and "not ok" in done.stderr
+    assert not out.exists()
 
 
 def test_render_refuses_a_source_that_does_not_exist(tmp_path):
@@ -176,8 +215,22 @@ def test_render_refuses_a_source_that_does_not_exist(tmp_path):
     missing.write_text("module m; endmodule\n")
     report = _synth_report(tmp_path, missing)
     missing.unlink()
-    done, _ = _render(tmp_path, report, TEMPLATES[0])
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode != 0
+    assert not out.exists()
+
+
+def test_render_refuses_a_missing_cell_model_even_when_netlist_hash_matches(tmp_path):
+    netlist = tmp_path / "core_synth.v"
+    netlist.write_text("module m; endmodule\n")
+    report = _synth_report(tmp_path, netlist)
+    models = tmp_path / "partial_models"
+    models.mkdir()
+    (models / "primitives.v").write_text("// primitives only\n")
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0], models=models)
+    assert done.returncode != 0
+    assert "do not exist" in done.stderr and "sky130_fd_sc_hd.v" in done.stderr
+    assert not out.exists()
 
 
 # --- option pairs that cannot mean anything ----------------------------------
@@ -218,20 +271,20 @@ def test_gate_negctl_judges_where_klt_anchors_its_artifacts():
     assert "request.json" in call.group(1), "a relative base request, resolved by the cd"
 
 
-@pytest.mark.parametrize("template", TEMPLATES, ids=lambda p: p.parent.name)
-def test_gate_template_runs_the_same_bench_and_toplevel_as_the_rtl_request(template):
-    """AC1 is "the SAME cocotb testbench against the netlist", so the gate request
-    may differ from the RTL one in its sources and delay model -- never in which
-    bench or which design it elaborates. core_flow_gate also derives the bench
-    file it coverage-checks from sim-request.json, so a drift here would check
-    the wrong file."""
-    gate = json.loads(re.sub(r"@[A-Z_]+@", "x", template.read_text()))
-    rtl = json.loads((template.parent / "sim-request.json").read_text())
-    assert gate["hdl_toplevel"] == rtl["hdl_toplevel"]
-    assert gate["testbench"]["module"] == rtl["testbench"]["module"]
-    assert gate["engine"] == rtl["engine"] == "icarus"
-    assert gate["options"]["random_seed"] == rtl["options"]["random_seed"]
-    assert gate["options"]["timescale"] == rtl["options"]["timescale"]
+def test_gate_and_gate_negctl_derive_requests_from_sim_request():
+    """Both gate-level paths derive from sim-request.json into their per-run destinations."""
+    gate_body = re.search(r"^core_flow_gate\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
+    negctl_body = re.search(r"^core_flow_gate_negctl\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
+    assert "sim-gate-request.json.in" not in TEXT
+    assert re.search(
+        r'core_flow_gate_render "\$\{HERE\}/sim-request\.json" "\$\{OUT\}/synth\.json"\s*\\\s*"\$\{req\}" "\$\{tc\}"',
+        gate_body,
+    )
+    assert 'req="${OUT}/gate-${tc}/request.json"' in gate_body
+    assert re.search(
+        r'core_flow_gate_render "\$\{HERE\}/sim-request\.json"\s*\\\s*"\$\{OUT\}/gate-negctl-synth\.json" "\$\{OUT\}/gate-negctl/request\.json" "\$\{2\}"',
+        negctl_body,
+    )
 
 
 def test_an_empty_run_list_refuses_the_run():
@@ -660,7 +713,7 @@ def test_all_three_readers_resolve_a_repo_scoped_path_to_the_same_file(tmp_path)
     sha = hashlib.sha256(real.read_bytes()).hexdigest()
     report.write_text(json.dumps({"status": "ok", "netlist_sha256": sha,
                                   "netlist_path": {"path": rel, "scope": "repo"}}))
-    done, out = _render(tmp_path, report, TEMPLATES[0])
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode == 0, done.stderr
     assert json.loads(out.read_text())["sources"][-1] == want
 
@@ -680,7 +733,7 @@ def test_all_three_readers_refuse_an_unsupported_envelope_before_use(tmp_path, b
     assert fresh.returncode != 0 and "not repo-relative" in fresh.stderr
     assert fresh.stdout == ""
 
-    done, out = _render(tmp_path, report, TEMPLATES[0])
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode != 0 and "not repo-relative" in done.stderr
     assert not out.exists(), "an envelope the timing path refuses must not render a request"
 
@@ -697,6 +750,6 @@ def test_a_legacy_string_netlist_path_still_resolves_in_every_reader(tmp_path):
     fresh = _fresh_resolve(report)
     assert fresh.returncode == 0 and fresh.stdout.strip() == str(netlist)
 
-    done, out = _render(tmp_path, report, TEMPLATES[0])
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode == 0, done.stderr
     assert json.loads(out.read_text())["sources"][-1] == str(netlist)
