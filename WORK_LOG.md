@@ -7,6 +7,12 @@ triage role. Entries are grouped by date, newest first.
 
 ### 2026-12-02
 
+- **PR #351**: refactor: pass gate-level negative controls through synthesis defines
+- **Issue #343** (closed): Retire the gate-level negative-control Verilog wrapper: pinned klt 0.9.2 supports synthesize defines natively
+- **PR #344**: ci: skip the sky130A PDK restore in the RTL-only verify job
+- **Issue #342** (closed): Skip the sky130A PDK download and cache restore in RTL-only CI verification
+- **PR #346**: refactor: derive gate-level sim requests from sim-request.json
+- **Issue #345** (closed): Remove sim-gate-request.json.in templates: derive gate-level requests from sim-request.json
 - **PR #339**: refactor: decode synthesis netlist_path through one shared reader that enforces repo scope
 - **Issue #337** (closed): Consolidate synthesis netlist path readers so gate simulation checks the reported scope
 
