@@ -178,8 +178,7 @@ fi
 echo "== negative control: mutant RTL with a key-to-output path (fresh synthesis) =="
 # TOP_NEG_P12: dat_o XORs hmac_key bits into the read data -- a path from the
 # slot registers to an output port that goes through NO result window. The
-# edit is a source-mutated copy (klt synthesize takes no defines and no
-# parameter overrides; the same pattern as verification/formal/gen_netlist.py).
+# edit needs a source copy because the RTL has no define for this control.
 sed 's/^    assign dat_o = viol ? 32'"'"'d0 : rdata;$/    assign dat_o = viol ? 32'"'"'d0 : (rdata ^ hmac_key[31:0]);/' \
   "${REPO_ROOT}/rtl/crypto_rot_top.v" > "${STAGE}/rtl_neg_p12.v"
 MUT_LINES="$(grep -c 'rdata ^ hmac_key\[31:0\]' "${STAGE}/rtl_neg_p12.v")"
