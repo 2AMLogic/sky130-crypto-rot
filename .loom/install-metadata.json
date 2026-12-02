@@ -1,7 +1,7 @@
 {
-  "loom_version": "0.20.59",
-  "loom_commit": "5ac7fd58d7cb4a88f0f072fbf730f9153c293310",
-  "requires_daemon": "0.20.58",
+  "loom_version": "0.20.69",
+  "loom_commit": "c0b8082bb33c2b7b6b0ec485f4501c1d19cc4a19",
+  "requires_daemon": "0.20.62",
   "install_date": "2026-10-17",
   "loom_source_remote": "git@github.com:rjwalters/loom.git",
   "installed_files": [
@@ -353,7 +353,6 @@
     ".loom/scripts/lib/worktree-race-rescue.sh",
     ".loom/scripts/lib/worktree-removal-log.sh",
     ".loom/scripts/lib/worktree-root.sh",
-    ".loom/scripts/merge-admission-telemetry.sh",
     ".loom/scripts/merge-pr.sh",
     ".loom/scripts/post-comment.sh",
     ".loom/scripts/post-verdict.sh",
@@ -576,7 +575,6 @@
     ".loom/scripts/tests/test-mcp-config.sh",
     ".loom/scripts/tests/test-mcp-pnpm-selfrepair.sh",
     ".loom/scripts/tests/test-memory-budget.sh",
-    ".loom/scripts/tests/test-merge-admission-telemetry.sh",
     ".loom/scripts/tests/test-merge-pr-app-permission-fallback.sh",
     ".loom/scripts/tests/test-merge-pr-daemon-version-floor.sh",
     ".loom/scripts/tests/test-merge-pr-defaults-version-bump-collision.sh",
@@ -841,7 +839,25 @@
     ".agents/skills/loom-builder-worktree/SKILL.md",
     ".agents/skills/loom-hermit-patterns/SKILL.md",
     ".loom/hooks/tests/test-guard-installed-file-writes.sh",
-    ".loom/hooks/tests/test-skill-router.sh"
+    ".loom/hooks/tests/test-skill-router.sh",
+    ".agents/skills/loom-judge-docs-only-fast-path/SKILL.md",
+    ".agents/skills/loom-resync-pr-upstream-defects/SKILL.md",
+    ".claude/commands/loom/champion-docs-only-fast-path.md",
+    ".claude/commands/loom/judge-docs-only-fast-path.md",
+    ".claude/commands/loom/resync-pr-upstream-defects.md",
+    ".loom/roles/judge-docs-only-fast-path.md",
+    ".loom/roles/resync-pr-upstream-defects.md",
+    ".loom/scripts/tests/test-builder-tracker-marker-skip.sh",
+    ".loom/scripts/tests/test-champion-stack-root-notice.sh",
+    ".loom/scripts/tests/test-ci-result-gate.sh",
+    ".loom/scripts/tests/test-guide-stack-roots.sh",
+    ".loom/scripts/tests/test-guide-work-plan-inventory-read-guard.sh",
+    ".loom/scripts/tests/test-merge-pr-no-daemon-reconcile.sh",
+    ".loom/scripts/tests/test-resolve-config-checked.sh",
+    ".loom/scripts/tests/test-resync-conflict-union-gate.sh",
+    ".loom/scripts/tests/test-resync-pr-upstream-defects.sh",
+    ".loom/scripts/tests/test-spawn-agy-daemon-floor.sh",
+    ".loom/scripts/tests/test-spawn-worker-opencode-seat.sh"
   ],
-  "last_resync": "2026-11-29"
+  "last_resync": "2026-12-02"
 }
