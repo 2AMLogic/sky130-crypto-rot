@@ -554,11 +554,14 @@ def _copy_setup_env(repo: Path) -> None:
     shutil.copyfile(REPO / record_lib.SETUP_ENV, repo / record_lib.SETUP_ENV)
 
 
-def _record(tmp_path: Path, monkeypatch, wasm: bytes | None) -> list:
+def _record(tmp_path: Path, monkeypatch, wasm: bytes | None, files=(), contexts=None) -> list:
     """record_lib.main() for a passing sim+synth run of `aes`, against the fake
     venv; returns what write_record() was given -- nothing, when the run
     refused before it. require_clean_inputs() alone is stubbed: the scratch
-    REPO is not a git checkout, and the guard is not what is under test."""
+    REPO is not a git checkout, and the guard is not what is under test.
+    `files` are extra JSON documents written into the run's out directory first
+    (a gate.json, a power-up.json, ...); `contexts`, when a list, collects the
+    ctx each body call received."""
     repo = _fake_venv(tmp_path, monkeypatch, wasm)
     _copy_setup_env(repo)
     out_dir = tmp_path / "out"
@@ -571,15 +574,22 @@ def _record(tmp_path: Path, monkeypatch, wasm: bytes | None) -> list:
         "provenance": {"klt_version": "1.2.3", "pdk": {"name": "sky130A", "version": "v"},
                        "deck": {"name": "tt", "content_hash": "sha256:d"},
                        "input": {"content_hash": "sha256:i"}}}))
+    for name, doc in files:
+        (out_dir / name).write_text(json.dumps(doc))
     pdk_root = tmp_path / "pdk"
     (pdk_root / "sky130A").mkdir(parents=True)
     (pdk_root / "sky130A/SOURCES").write_text("open_pdks " + record_lib.pin("CIEL_SKY130_VERSION") + "\n")
     writes = []
     monkeypatch.setattr(record_lib, "require_clean_inputs", lambda *_a, **_k: "0" * 40)
     monkeypatch.setattr(record_lib, "write_record", lambda *a, **_k: writes.append(a))
+
+    def body(ctx):
+        if contexts is not None:
+            contexts.append(ctx)
+        return "- **Claim**: x\n"
+
     record_lib.main(name="aes", experiment="exp", inputs=[],
-                    generator=REPO / "verification/rtl/aes/make_record.py", author="test",
-                    body=lambda ctx: "- **Claim**: x\n",
+                    generator=REPO / "verification/rtl/aes/make_record.py", author="test", body=body,
                     argv=["--out-dir", str(out_dir), "--pdk-root", str(pdk_root)])
     return writes
 
@@ -702,6 +712,124 @@ def test_gate_bullet_links_the_klayout_tools_tool_gap(tmp_path):
     assert "native `defines` field" in bullet
     assert "#4196" not in bullet
     assert record_lib._KLT_CHAIN_GAP in bullet
+
+
+# --- the power-up mode (issue #187) -------------------------------------------
+
+POWER_JSON = {
+    "netlist_path": "verification/rtl/aes/.klt/synthesize/run-abc/aes_core_synth.v",
+    "netlist_sha256": "f8e48e9b", "instance_count": 30204,
+    "cell_models": [], "defines": {"FUNCTIONAL": None, "UNIT_DELAY": "#1"}, "sdf": None,
+    "mode": "random", "seeds": [1, 2], "clock": "clk", "state_elements": 559, "d_nets": 559,
+    "status": "pass",
+    "testcases": {"test_aes_core": {
+        "status": "pass", "passed_count": 2, "failed_count": 0, "test_count": 2,
+        "tests": [{"name": "test_aes_core", "status": "pass", "sim_time_ns": 74850.0, "initial_state_seed": s}
+                  for s in (1, 2)],
+        "runs": [{"seed": s, "status": "pass",
+                  "results_xml": {"path": f"flow/build/aes/power-up-test_aes_core/.klt/x{s}.xml",
+                                  "scope": "repo", "sha256": f"sha256:{s}"},
+                  "power_up": f"zeroize_at=50.0ns checked_at=70.0ns rk_q=0x{s}"}
+                 for s in (1, 2)]}},
+    "excluded": {},
+}
+CONTROL_JSON = {
+    "define": "AES_NEG_PWRUP", "mutation": "omits the rk_q zeroize assignment",
+    "mode": "random", "seeds": [1, 2], "clock": "clk", "state_elements": 559, "d_nets": 559,
+    "netlist_sha256": "b" * 64,
+    "detecting": [{"seed": 1, "assertion": "startup zeroize: rk_q=0x3f (expected 0)"}],
+    "not_detecting": [2], "failed_elsewhere": [], "enable_flops": 128, "plain_flops": 431,
+    "status": "caught",
+}
+
+
+def _power(tmp_path, **over):
+    power = {**POWER_JSON, **over}
+    if not power["cell_models"]:
+        power["cell_models"] = _gate(tmp_path)["cell_models"]
+    return power
+
+
+def test_an_ordinary_record_carries_no_power_up_section(tmp_path, monkeypatch):
+    """A plain or gate-level run must never imply seeded power-up states."""
+    contexts = []
+    writes = _record(tmp_path, monkeypatch, WASM_BYTES,
+                     files=[("gate.json", _gate(tmp_path))], contexts=contexts)
+    assert len(writes) == 1 and contexts[0].power_up is None and contexts[0].power_up_control is None
+    assert "power_up" not in writes[0][3]
+
+
+def test_power_up_record_carries_the_seeds_klt_ran_and_the_control_that_bit(tmp_path, monkeypatch):
+    """AC4: mode, seeds, per-seed verdicts, netlist hash, no SDF, and the paired control."""
+    contexts = []
+    writes = _record(tmp_path, monkeypatch, WASM_BYTES,
+                     files=[("gate.json", _gate(tmp_path)), ("power-up.json", _power(tmp_path)),
+                            ("powerup-negctl.json", CONTROL_JSON)], contexts=contexts)
+    assert len(writes) == 1
+    assert contexts[0].power_up == _power(tmp_path) and contexts[0].power_up_control == CONTROL_JSON
+    meta = writes[0][3]["power_up"]
+    assert (meta["mode"], meta["seeds"], meta["clock"]) == ("random", [1, 2], "clk")
+    assert (meta["state_elements"], meta["d_nets"], meta["netlist_sha256"], meta["sdf"]) == (
+        559, 559, "f8e48e9b", None)
+    assert [(r["seed"], r["status"], r["results_xml"]["sha256"]) for r in meta["runs"]] == [
+        (1, "pass", "sha256:1"), (2, "pass", "sha256:2")]
+    assert meta["negative_control"] == CONTROL_JSON
+
+
+@pytest.mark.parametrize("power_over, control, verdict", [
+    ({"status": "fail"}, CONTROL_JSON, "power-up=fail control=caught"),
+    ({}, None, "power-up=pass control=missing"),
+    ({}, {**CONTROL_JSON, "status": "missed", "detecting": []}, "power-up=pass control=missed"),
+], ids=["seed-failed", "no-control", "control-missed"])
+def test_power_up_record_refuses_without_passing_seeds_and_a_caught_control(
+        tmp_path, monkeypatch, capsys, power_over, control, verdict):
+    """A startup check whose control did not bite is not evidence; neither is a
+    seeded run that failed on a seed."""
+    files = [("power-up.json", _power(tmp_path, **power_over))]
+    if control is not None:
+        files.append(("powerup-negctl.json", control))
+    assert _record(tmp_path, monkeypatch, WASM_BYTES, files=files) == []
+    assert f"simulation=pass {verdict} synthesis=ok latches=0 -> FAIL" in capsys.readouterr().out
+
+
+def _aes_maker():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("aes_make_record", REPO / "verification/rtl/aes/make_record.py")
+    maker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(maker)
+    return maker
+
+
+def test_aes_power_up_bullets_state_what_was_seeded_checked_and_caught(tmp_path):
+    """The AES record's power-up bullets, read from the two documents above."""
+    maker = _aes_maker()
+    assert maker.powerup_bullets(None, None) == "", "no power-up run, no power-up text"
+    text = maker.powerup_bullets(_power(tmp_path), CONTROL_JSON)
+    assert text.startswith("- **Power-up zeroize (seeded gate-level, issue #187)**:")
+    assert "mode `random`, seeds [1, 2], capture clock `clk`" in text
+    assert "`state_elements` 559 and `d_nets` 559, so every flop drew its own bit" in text
+    assert "296 of the 559 are flops Yosys derived" in text and "263 architectural register bits" in text
+    assert "`zeroize` asserted at t = 50.0ns" in text and "read at the settled falling edge t = 70.0ns" in text
+    assert "seed 1 PASS (at the zeroize edge: rk_q=0x1); seed 2 PASS (at the zeroize edge: rk_q=0x2)" in text
+    assert "passed on every seed (test_aes_core: 2/2 passed)" in text
+    assert "`options.sdf` is `null`" in text and "NO timing claim" in text
+    assert "- **Power-up negative control**:" in text and "built with `AES_NEG_PWRUP`" in text
+    assert "names the fault: 1; the first of them read `rk_q=0x3f` in `rk_q`" in text
+    assert "the register held a seeded value that zeroize did not clear" in text
+    assert "Seeds not detecting it: 2" in text
+    assert "a later vector failure is not accepted as this evidence" in text
+    assert "- **Why AES alone**:" in text and "`rst_n`" in text
+    assert "None" not in text
+
+
+def test_power_up_bullet_explains_an_unknown_control_register_from_the_netlist(tmp_path):
+    """The control build maps the omitted register to enable flops; the record says so."""
+    control = {**CONTROL_JSON,
+               "detecting": [{"seed": 1, "assertion": "startup zeroize: rk_q=" + "X" * 128 + " (expected 0)"}]}
+    text = _aes_maker().powerup_bullets(_power(tmp_path), control)
+    assert "read `rk_q = 128 unknown bits` in `rk_q` -- the register powered up unknown, not seeded" in text
+    assert "128 of its flops are enable flops (`edfxtp`" in text and "the other 431 are plain `dfxtp`" in text
+    assert "the shim forces only D" in text
 
 
 def test_at_least_two_cores_have_a_gate_level_mode():

@@ -15,10 +15,23 @@
 # core_flow_finish then runs them between synthesis and the verdict, because the
 # netlist they simulate is the one synthesis just produced. A core that never
 # sets GATE_LEVEL is unaffected -- it defaults to 0 everywhere it is read.
+#
+# A core with a power-up mode (issue #187) sets POWER_UP=1 from its own option,
+# which makes it a gate-level run too (the seeded flops are the netlist's), and
+# declares the seeds in POWER_UP_SEEDS and the capture clock in POWER_UP_CLOCK.
+# core_flow_finish then runs the bench once per seed over the seeded power-up
+# states, followed by that mode's own negative control: the verdict is worth
+# nothing unless the startup check is shown to bite on a netlist with one clear
+# omitted. Both results are read back from the klt reports, never from a file
+# an earlier run left behind.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${REPO_ROOT}/flow/build/${NAME}"
 PDK_ROOT="${PDK_ROOT:-${HOME}/.ciel}"
+# The power-up mode's paired control (issue #187): a core's run.sh fills this
+# with <define> <testcase> <what is omitted> <noun> when it sets POWER_UP=1; a
+# core that never does leaves it empty, and core_flow_finish never reads it.
+POWER_UP_NEGCTL=()
 
 # The sky130_fd_sc_hd behavioural cell models a gate-level run elaborates ahead
 # of the netlist, and the delay model it selects. Both come from the PDK install
@@ -74,6 +87,11 @@ core_flow_parse_opts() {
         exit 2 ;;
     esac
   done
+  # A power-up run seeds the netlist's flops, so it is a gate-level run: the
+  # same testcase coverage check applies and --sim-only refuses it the same way.
+  if [ "${POWER_UP:-0}" = 1 ]; then
+    GATE_LEVEL=1
+  fi
   core_flow_check_opts "${SIM_ONLY}" "${RECORD}" "${GATE_LEVEL:-0}"
 }
 _json_line() {  # _json_line <file> <python print expression over d>
@@ -262,15 +280,23 @@ core_flow_synth() {
 #     flow/build/<core>/ (so AC4's netlist hash is a *verified* read, not an
 #     assumption, and a re-run cannot silently simulate yesterday's gates);
 #   - a source does not exist.
-# core_flow_gate_render <base request> <synth json> <out request> <testcase>
+# core_flow_gate_render <base request> <synth json> <out request> <testcase> [seeds] [clock]
+#
+# [seeds] (a space-separated list of integers) renders the power-up mode instead
+# (issue #187): options.initial_state is added with mode "random", those seeds,
+# [clock] as the capture clock and the same hash-verified netlist as its
+# `netlist`, so klt derives the flops from the very file the bench simulates.
+# klt builds once and runs the bench once per seed. Without [seeds] the option
+# is absent, and an ordinary run can never inherit a seeded one's evidence.
+#
 # The program is a quoted heredoc, which Bash hands to Python verbatim. In a
 # single-quoted shell string it consumed the quotes in d.get('status') and the
 # failed-synthesis refusal died on a NameError instead of naming the status.
 core_flow_gate_render() {
-  python3 - "${1}" "${2}" "${3}" "${4}" \
+  python3 - "${1}" "${2}" "${3}" "${4}" "${5:-}" "${6:-}" \
     "${HERE}" "${CELL_MODEL_DIR}" "${REPO_ROOT}" <<'PY'
 import hashlib, json, os, sys
-base_req, synth, out, testcase, bench_dir, models, repo = sys.argv[1:8]
+base_req, synth, out, testcase, seeds, clock, bench_dir, models, repo = sys.argv[1:10]
 sys.path.insert(0, os.path.join(repo, "flow", "common"))
 from netlist_path import netlist_path
 d = json.load(open(synth))
@@ -298,6 +324,17 @@ req["testbench"] = {
 opts = {**req.get("options", {})}
 opts["defines"] = {"FUNCTIONAL": None, "UNIT_DELAY": "#1"}
 opts.pop("sdf", None)
+opts.pop("initial_state", None)
+if seeds:
+    try:
+        seed_list = [int(s) for s in seeds.split()]
+    except ValueError:
+        raise SystemExit(f"gate-level: POWER_UP_SEEDS {seeds!r} is not a list of integers")
+    if not seed_list or not clock:
+        raise SystemExit("gate-level: the power-up mode needs at least one seed and a clock net")
+    if len(set(seed_list)) != len(seed_list):
+        raise SystemExit(f"gate-level: POWER_UP_SEEDS {seeds!r} repeats a seed")
+    opts["initial_state"] = {"mode": "random", "seeds": seed_list, "netlist": nl, "clock": clock}
 req["options"] = opts
 missing = [p for p in req["sources"] if not os.path.isfile(p)]
 if missing:
@@ -305,7 +342,8 @@ if missing:
 os.makedirs(os.path.dirname(out), exist_ok=True)
 with open(out, "w") as fh:
     json.dump(req, fh, indent=2)
-print(f"netlist {os.path.relpath(nl, repo)} sha256:{got[:16]}... (verified)")
+suffix = f" seeds {seed_list}" if seeds else ""
+print(f"netlist {os.path.relpath(nl, repo)} sha256:{got[:16]}... (verified){suffix}")
 PY
 }
 
@@ -417,11 +455,23 @@ json.dump({"netlist_path": nl,
 ' "${OUT}" "${OUT}/synth.json" "${GATE_EXCLUDED:-}" "${REPO_ROOT}"
 }
 
-# core_flow_gate_negctl <define> <testcase> <what is corrupted> <noun>
+# core_flow_gate_negctl <define> <testcase> <what is corrupted> <noun> [where]
 #
 # Pass the RTL fault macro in the synthesis request so the mapped gates carry
 # the fault. core_flow_negctl_one checks that the bench catches it (#151).
+# [where] names the scratch (under ${OUT}); it defaults to gate-negctl.
+#
+# With POWER_UP_SEEDS set this is the power-up control (issue #187): the
+# request is rendered with the same options.initial_state as the positive run,
+# so every committed seed powers the faulted netlist up the same way, and
+# core_flow_negctl_seeded judges it -- from each seed's OWN results XML, on
+# the startup assertion alone. The ordinary pattern ("first failing vector")
+# would accept a later scrub check that also trips over an omitted clear, and
+# the ordinary evidence path (results_icarus.xml) is a file a seeded run never
+# writes, so a control judged that way either passes for the wrong reason or
+# fails for none. Exits 0 only when the bench caught the fault.
 core_flow_gate_negctl() {
+  local where="${5:-gate-negctl}"
   echo "== gate-level negative control: ${3}, synthesized; the bench must fail =="
   # The derived request lives under OUT, so resolve sources against the original.
   python3 -c '
@@ -441,25 +491,268 @@ req["defines"][define] = None
 os.makedirs(os.path.dirname(out), exist_ok=True)
 with open(out, "w") as fh:
     json.dump(req, fh, indent=2)
-' "${HERE}/synth-request.json" "${1}" "${OUT}/gate-negctl/synth-request.json"
-  klt synthesize "${OUT}/gate-negctl/synth-request.json" --pdk sky130A \
-    --pdk-root "${PDK_ROOT}" --format json > "${OUT}/gate-negctl-synth.json"
-  _json_line "${OUT}/gate-negctl-synth.json" \
+' "${HERE}/synth-request.json" "${1}" "${OUT}/${where}/synth-request.json"
+  klt synthesize "${OUT}/${where}/synth-request.json" --pdk sky130A \
+    --pdk-root "${PDK_ROOT}" --format json > "${OUT}/${where}-synth.json"
+  _json_line "${OUT}/${where}-synth.json" \
     '"gate negctl synthesis:", d["status"], d["instance_count"], "instances"'
   core_flow_gate_render "${HERE}/sim-request.json" \
-    "${OUT}/gate-negctl-synth.json" "${OUT}/gate-negctl/request.json" "${2}"
+    "${OUT}/${where}-synth.json" "${OUT}/${where}/request.json" "${2}" \
+    "${POWER_UP_SEEDS:-}" "${POWER_UP_CLOCK:-}"
   # klt anchors a stdin request's artifacts to the working directory (the
   # post-#175 helper shape -- see core_flow_negctl_one's header), so the control
-  # runs from ${OUT}/gate-negctl: what klt writes and the helper's CWD-default
+  # runs from ${OUT}/${where}: what klt writes and the helper's CWD-default
   # evidence path then name the same place, and the RTL run's log under
   # verification/rtl/<core>/ -- which record_lib reads the SUMMARY line out of
   # -- stays untouched. The rendered request's sources are absolute, so the cd
   # cannot re-anchor them.
-  cd "${OUT}/gate-negctl"
-  core_flow_negctl_one request.json "" gate-negctl.json \
-    "gate-level negative control:" 'first failing vector: [^&]*' \
-    "a corrupted ${4} in the netlist"
+  cd "${OUT}/${where}"
+  if [ -n "${POWER_UP_SEEDS:-}" ]; then
+    core_flow_negctl_seeded request.json "${OUT}/${where}.json" "${OUT}/${where}-synth.json" \
+      "${OUT}/powerup-negctl.json" "gate-level negative control:" 'startup zeroize: [^&]*' \
+      "${3}" "${1}"
+  else
+    core_flow_negctl_one request.json "" "${where}.json" \
+      "gate-level negative control:" 'first failing vector: [^&]*' \
+      "a corrupted ${4} in the netlist"
+  fi
   exit 0
+}
+
+# The seeded control's judge, as one Python block so verification/test_core_flow.py
+# can run it on fixture reports the way it runs _GATE_COVERAGE_PY.
+#
+#   report   klt's JSON for the seeded control run
+#   synth    the control's own synthesis report (its netlist is a different file
+#            from the positive run's, so its hash is read from its own report)
+#   seeds    the requested seeds, as POWER_UP_SEEDS spells them
+#   pattern  the startup assertion, as it must appear in a failing seed's XML
+#   out      the verdict file written for the record
+#   mutation what the fault does to the RTL, and define the fault macro
+#   repo     the repo root, against which klt's repo-scoped paths resolve
+#
+# Every seed must appear in environment.initial_state.seeds and in .runs, each
+# run's results XML must exist and hash to what the report recorded for it --
+# a file klt hashed right after that seed's own simulation, so a leftover from
+# an earlier run cannot pass -- and at least one FAILING seed's XML must match
+# the pattern. A seed that fails without it is reported, never counted: that
+# is a vector failure, which a scrub check later in the bench produces too.
+# A seed that passes is reported as well; the criterion is "at least one", but
+# a record must be able to say which seeds carried it.
+_POWER_UP_NEGCTL_PY='
+import hashlib, json, os, re, sys
+report, synth, seeds, pattern, out, mutation, define, repo = sys.argv[1:9]
+def refuse(msg):
+    raise SystemExit(f"gate-level negative control: a netlist that {mutation}: {msg}")
+want = sorted(int(s) for s in seeds.split())
+d = json.load(open(report))
+env = d.get("environment", {}).get("initial_state")
+if env is None:
+    refuse(f"{report} carries no environment.initial_state -- the seeded control never ran")
+ran = sorted(int(s) for s in env["seeds"])
+runs = {int(r["seed"]): r for r in env["runs"]}
+if ran != want or sorted(runs) != want:
+    refuse(f"ran seeds {ran} with run entries {sorted(runs)}, not the requested {want}")
+rx = re.compile(pattern)
+synth_doc = json.load(open(synth))
+verdict = {"define": define, "mutation": mutation, "mode": env["mode"], "seeds": env["seeds"],
+           "clock": env["clock"], "state_elements": env["state_elements"],
+           "d_nets": env["d_nets"],
+           "netlist_sha256": synth_doc.get("netlist_sha256"),
+           "detecting": [], "not_detecting": [], "failed_elsewhere": []}
+# Flops with a data enable in the control netlist. Without a zeroize mux the
+# next state of a register is a pure hold-or-update, which maps to one; the
+# shim forces only D, and an enable that depends on state still being seeded on
+# the same capture edge is unknown there, so such a flop holds unknown through
+# the window instead of the drawn value. Counted so a record can say so.
+np = synth_doc.get("netlist_path")
+if isinstance(np, dict):
+    if np.get("scope") != "repo":
+        refuse(f"the control netlist path of {synth} is not repo-relative: {np}")
+    np = np.get("path")
+if not isinstance(np, str) or not os.path.isfile(os.path.join(repo, np)):
+    refuse(f"the control netlist {np!r} of {synth} is not a repo-relative file")
+with open(os.path.join(repo, np), encoding="utf-8", errors="replace") as fh:
+    cells = re.findall(r"^\s*sky130_fd_sc_hd__(\w+)\s+\S+\s*\(\s*$", fh.read(), re.M)
+verdict["enable_flops"] = sum("edf" in c for c in cells)
+verdict["plain_flops"] = sum(c.startswith("df") for c in cells)
+for seed in env["seeds"]:
+    run = runs[seed]
+    xml = run["results_xml"]
+    if xml.get("scope") != "repo" or not xml.get("path"):
+        refuse(f"seed {seed}: its results XML is not inside the repo: {xml}")
+    path = os.path.join(repo, xml["path"])
+    if not os.path.isfile(path):
+        refuse(f"seed {seed}: results XML {path} is missing -- no evidence for this seed")
+    with open(path, "rb") as fh:
+        digest = "sha256:" + hashlib.sha256(fh.read()).hexdigest()
+    recorded = xml.get("sha256")
+    if digest != recorded:
+        refuse(f"seed {seed}: {path} hashes {digest} but the report recorded "
+               f"{recorded} -- not this run\x27s evidence")
+    if run["status"] != "fail":
+        verdict["not_detecting"].append(seed)
+        continue
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        found = rx.search(fh.read())
+    if found:
+        verdict["detecting"].append({"seed": seed, "assertion": found.group(0)})
+    else:
+        verdict["failed_elsewhere"].append(seed)
+verdict["status"] = "caught" if verdict["detecting"] else "missed"
+with open(out, "w") as fh:
+    json.dump(verdict, fh, indent=2)
+detecting, elsewhere = verdict["detecting"], verdict["failed_elsewhere"]
+if not detecting:
+    if elsewhere:
+        refuse(f"seed(s) {elsewhere} failed but named no {pattern!r} in their own "
+               "results XML -- a later vector failure is not the startup check")
+    refuse("every seed passed the startup check")
+for hit in detecting:
+    seed_hit, assertion = hit["seed"], hit["assertion"]
+    print(f"caught: seed {seed_hit}: {assertion}")
+'
+
+# core_flow_negctl_seeded <request> <report> <synth report> <verdict json>
+#                        <result label> <grep pattern> <what the define omits> <define>
+#
+# core_flow_negctl_one's discipline for a seeded run: `klt` must exit non-zero
+# AND the evidence must name the failure -- here in a failing seed's own
+# results XML, judged by _POWER_UP_NEGCTL_PY. Run from where klt anchors the
+# request's artifacts (core_flow_gate_negctl has cd-ed there). The per-seed
+# XMLs are removed first: klt clears each requested seed's file itself, but a
+# file from an earlier run under another seed list must not linger either.
+core_flow_negctl_seeded() {
+  rm -f .klt/functional-verification/results_*_init_seed*.xml
+  if klt functional-verification "${1}" --format json > "${2}"; then
+    echo "FAIL: the bench passed on a netlist that ${7}" >&2
+    exit 1
+  fi
+  python3 -c "${_POWER_UP_NEGCTL_PY}" "${2}" "${3}" "${POWER_UP_SEEDS}" "${6}" \
+    "${4}" "${7}" "${8}" "${REPO_ROOT}"
+  _json_line "${2}" '"'"${5}"'", d["status"], "(expected fail)"'
+}
+
+# core_flow_powerup -- the seeded positive runs (issue #187): every testcase in
+# GATE_TESTCASES, once per committed seed, against the netlist synthesis just
+# wrote, with options.initial_state at mode "random". One rendered request per
+# testcase carries the whole seed list, so klt builds once and runs the bench
+# once per seed, each run with its own results XML and log. Writes
+# ${OUT}/power-up.json through core_flow_powerup_summary, which the verdict
+# and the record read; core_flow_finish removes it first, as it does gate.json.
+core_flow_powerup() {
+  local tc req
+  if [ -z "${POWER_UP_SEEDS:-}" ] || [ -z "${POWER_UP_CLOCK:-}" ]; then
+    echo "error: POWER_UP=1 but POWER_UP_SEEDS or POWER_UP_CLOCK is empty." >&2
+    echo "  A core's run.sh sets both: the committed seeds and the capture clock." >&2
+    exit 2
+  fi
+  echo "== power-up simulation (same bench, sky130_fd_sc_hd netlist with every flop seeded: options.initial_state random, seeds ${POWER_UP_SEEDS}, clock ${POWER_UP_CLOCK}, FUNCTIONAL + UNIT_DELAY #1, no SDF) =="
+  : > "${OUT}/power-up-testcases.txt"
+  for tc in ${GATE_TESTCASES}; do
+    req="${OUT}/power-up-${tc}/request.json"
+    core_flow_gate_render "${HERE}/sim-request.json" "${OUT}/synth.json" \
+      "${req}" "${tc}" "${POWER_UP_SEEDS}" "${POWER_UP_CLOCK}"
+    rm -f "${OUT}/power-up-${tc}/.klt/functional-verification/"results_*_init_seed*.xml \
+      "${OUT}/power-up-${tc}/.klt/functional-verification/"test_*_init_seed*.log
+    klt functional-verification "${req}" --format json > "${OUT}/power-up-${tc}.json"
+    _json_line "${OUT}/power-up-${tc}.json" \
+      '"'"power-up ${tc}:"'", d["status"], d["passed_count"], "/", d["test_count"], "tests"'
+    echo "${tc}" >> "${OUT}/power-up-testcases.txt"
+  done
+  core_flow_powerup_summary
+}
+
+# core_flow_powerup_summary -- ${OUT}/power-up.json from the per-testcase klt
+# reports: the netlist facts gate.json carries, what klt reports about the
+# seeding (mode, seeds, clock, state_elements, d_nets) and, per testcase, one
+# entry per seed with its verdict, the klt-hashed identity of its results XML
+# and the power-up state the bench logged before zeroize. Each report must
+# have run exactly the requested seeds; anything else refuses, because a record
+# must not state a seed nobody ran -- and the seeds are read back from klt, not
+# copied from POWER_UP_SEEDS, so a run klt truncated cannot record as complete.
+core_flow_powerup_summary() {
+  python3 - "${OUT}" "${OUT}/synth.json" "${POWER_UP_SEEDS}" "${GATE_EXCLUDED:-}" "${REPO_ROOT}" <<'PY'
+import json, os, re, sys
+out, synth, seeds, excluded, repo = sys.argv[1:6]
+sys.path.insert(0, repo + "/flow/common")
+from netlist_path import netlist_path
+want = [int(s) for s in seeds.split()]
+names = [n for n in open(f"{out}/power-up-testcases.txt").read().split() if n]
+if not names:
+    raise SystemExit("power-up: no testcase ran -- a seeded run with no testcase "
+                     "in it proves nothing about the netlist")
+reports = {n: json.load(open(f"{out}/power-up-{n}.json")) for n in names}
+skip = dict(e.strip().split("=", 1) for e in excluded.split("\n") if e.strip())
+d = json.load(open(synth))
+nl = netlist_path(d, "power-up-summary")
+req = json.load(open(f"{out}/power-up-{names[0]}/request.json"))
+init = req["options"]["initial_state"]
+testcases, state_elements, d_nets = {}, None, None
+for name, report in reports.items():
+    env = report.get("environment", {}).get("initial_state")
+    if env is None:
+        raise SystemExit(f"power-up: {out}/power-up-{name}.json carries no "
+                         "environment.initial_state -- that testcase was not seeded")
+    ran = [r["seed"] for r in env["runs"]]
+    if env["seeds"] != want or ran != want:
+        raise SystemExit(f"power-up: {name} ran seeds {env['seeds']} with run entries "
+                         f"{ran}, not the requested {want}")
+    if (state_elements, d_nets) == (None, None):
+        state_elements, d_nets = env["state_elements"], env["d_nets"]
+    elif (state_elements, d_nets) != (env["state_elements"], env["d_nets"]):
+        raise SystemExit("power-up: the testcases disagree on the netlist's flops")
+    runs = []
+    for run in env["runs"]:
+        xml = run["results_xml"]
+        if xml.get("scope") != "repo" or not xml.get("path"):
+            raise SystemExit(f"power-up: seed {run['seed']}: its results XML is not inside the repo: {xml}")
+        results = os.path.join(repo, xml["path"])
+        log = os.path.join(os.path.dirname(results),
+                           os.path.basename(results).replace("results_", "test_", 1)[:-4] + ".log")
+        entry = {"seed": run["seed"], "status": run["status"], "results_xml": xml}
+        if os.path.isfile(log):
+            with open(log, encoding="utf-8", errors="replace") as fh:
+                found = re.search(r"POWER-UP seed=%d (.*)" % run["seed"], fh.read())
+            if found:
+                entry["power_up"] = found.group(1)
+        runs.append(entry)
+    tests = [{k: t[k] for k in ("name", "status", "sim_time_ns", "initial_state_seed")}
+             for t in report["tests"]]
+    testcases[name] = {"status": report["status"], "passed_count": report["passed_count"],
+                       "failed_count": report["failed_count"], "test_count": report["test_count"],
+                       "tests": tests, "runs": runs}
+json.dump({"netlist_path": nl,
+           "netlist_sha256": d["netlist_sha256"],
+           "instance_count": d["instance_count"],
+           "cell_models": [s for s in req["sources"][:-1]],
+           "defines": req["options"]["defines"],
+           "sdf": req["options"].get("sdf"),
+           "mode": init["mode"],
+           "seeds": want,
+           "clock": init["clock"],
+           "state_elements": state_elements,
+           "d_nets": d_nets,
+           "status": "pass" if all(t["status"] == "pass" for t in testcases.values()) else "fail",
+           "testcases": testcases,
+           "excluded": {k.strip(): v.strip() for k, v in skip.items()}},
+          open(f"{out}/power-up.json", "w"), indent=2)
+print(f"power-up: mode {init['mode']}, seeds {want}, clock {init['clock']}, "
+      f"{state_elements} state elements, {d_nets} independent D nets")
+PY
+}
+
+# core_flow_powerup_negctl <define> <testcase> <what is omitted> <noun>
+#
+# The power-up mode's paired control: the committed seeds and the seeded judge
+# of core_flow_gate_negctl, on a separately synthesized netlist with one zeroize
+# assignment omitted, judged on the startup assertion alone. It runs inside
+# every power-up flow, so the record carries the seeds that detected the fault
+# from the same invocation as the positive runs; ${OUT}/powerup-negctl.json is
+# its verdict file. A subshell: core_flow_gate_negctl exits 0 (its standalone
+# callers rely on that) and its cd must not move the flow for the verdict.
+core_flow_powerup_negctl() {
+  ( core_flow_gate_negctl "${1}" "${2}" "${3}" "${4}" powerup-negctl )
 }
 
 # core_flow_sta_request <synth response> <sta request template> <destination> --
@@ -600,15 +893,31 @@ core_flow_verdict() {
 # verdict has to see their result. ${OUT}/gate.json is removed first, so a
 # record can never pick up a previous run's gate result -- the same reason the
 # sha256 flow removes million.json before deciding whether to write it.
+#
+# POWER_UP=1 (issue #187; it implies GATE_LEVEL) adds the seeded runs after
+# those, then the paired negative control, whose POWER_UP_NEGCTL entry the
+# core's run.sh declares as <define> <testcase> <what is omitted> <noun>. Both
+# result files are removed first for the same reason as gate.json: an ordinary
+# run must never inherit a seeded one's evidence, nor a control's verdict.
 core_flow_finish() {
   if [ "${1}" = 1 ]; then
     echo "== --sim-only: stopping before synthesis; no verdict, no record =="
     return 0
   fi
-  rm -f "${OUT}/gate.json"
+  rm -f "${OUT}/gate.json" "${OUT}/power-up.json" "${OUT}/powerup-negctl.json"
   core_flow_synth "${3:-}"
   if [ "${GATE_LEVEL:-0}" = 1 ]; then
     core_flow_gate
+  fi
+  if [ "${POWER_UP:-0}" = 1 ]; then
+    core_flow_powerup
+    if [ "${#POWER_UP_NEGCTL[@]}" -ne 4 ]; then
+      echo "error: POWER_UP=1 but POWER_UP_NEGCTL is not <define> <testcase> <what is omitted> <noun>." >&2
+      echo "  The power-up mode runs its own control: a netlist with one zeroize" >&2
+      echo "  assignment omitted must fail the startup assertion on some seed." >&2
+      exit 2
+    fi
+    core_flow_powerup_negctl "${POWER_UP_NEGCTL[@]}"
   fi
   core_flow_verdict "${2}"
 }

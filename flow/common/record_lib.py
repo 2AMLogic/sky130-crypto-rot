@@ -584,7 +584,12 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
                  ctx.gate_provenance, the Design-provenance sentence, which
                  still reads "No gate-level simulation was run." when there
                  was none; and ctx.gate_level, the Gate-level-simulation
-                 bullet, which is the empty string when there was none
+                 bullet, which is the empty string when there was none. For
+                 the power-up mode (issue #187) it carries ctx.power_up (the
+                 parsed flow/build/<core>/power-up.json) and
+                 ctx.power_up_control (the paired control's verdict file);
+                 both None on an ordinary run, and a body must say nothing
+                 about seeded power-up states when they are
     extra_check: optional callable(out_dir) -> (ok, verdict_text, data); the
                  verdict text is appended to the PASS/FAIL line and data is
                  exposed to body as ctx.extra
@@ -608,9 +613,26 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
     gate = json.loads(gate_path.read_text()) if gate_path.exists() else None
     gate_txt = "" if gate is None else f" gate-level={gate['status']}"
     ok = ok and (gate is None or gate["status"] == "pass")
+    # power-up.json exists only when run.sh --power-up ran; core_flow_finish
+    # removes it (and the control's verdict) first, so both are always this
+    # run's. A seeded run that failed on any seed fails the verdict, and so
+    # does a missing or missed paired control: the startup check's evidence is
+    # the control, and a power-up record without it would claim an untested
+    # check. An ordinary run has neither file and is judged as before.
+    power_path = args.out_dir / "power-up.json"
+    power = json.loads(power_path.read_text()) if power_path.exists() else None
+    ctrl_path = args.out_dir / "powerup-negctl.json"
+    power_ctrl = json.loads(ctrl_path.read_text()) if ctrl_path.exists() else None
+    if power is not None:
+        power_ok = power["status"] == "pass" and power_ctrl is not None and power_ctrl["status"] == "caught"
+        power_txt = (f" power-up={power['status']}"
+                     + (f" control={power_ctrl['status']}" if power_ctrl is not None else " control=missing"))
+        ok = ok and power_ok
+    else:
+        power_txt = ""
     extra_ok, extra_txt, extra = extra_check(args.out_dir) if extra_check else (True, "", None)
     ok = ok and extra_ok
-    print(f"{name}: simulation={sim['status']}{extra_txt}{gate_txt} synthesis={syn['status']} "
+    print(f"{name}: simulation={sim['status']}{extra_txt}{gate_txt}{power_txt} synthesis={syn['status']} "
           f"latches={st['latches']} -> {'PASS' if ok else 'FAIL'}")
     if not ok:
         return 1
@@ -652,12 +674,28 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
             "testcases_run": sorted(gate["testcases"]),
             "testcases_not_run": gate["excluded"],
         }
+    if power is not None:
+        meta_extra["power_up"] = {
+            "mode": power["mode"],
+            "seeds": power["seeds"],
+            "clock": power["clock"],
+            "state_elements": power["state_elements"],
+            "d_nets": power["d_nets"],
+            "netlist_sha256": power["netlist_sha256"],
+            "sdf": power["sdf"],
+            "status": power["status"],
+            "runs": [{"testcase": tc, "seed": run["seed"], "status": run["status"],
+                      "results_xml": run["results_xml"]}
+                     for tc, case in sorted(power["testcases"].items()) for run in case["runs"]],
+            "negative_control": power_ctrl,
+        }
     log = REPO / f"verification/rtl/{name}/.klt/functional-verification/test_icarus.log"
     m = re.search(r"SUMMARY (.*)", log.read_text()) if log.exists() else None
     gate_provenance, gate_bullet = gate_level_bullets(gate, args.pdk_root, name)
     ctx = SimpleNamespace(args=args, sim=sim, syn=syn, prov=prov, versions=versions,
                           klt_provenance=klt_provenance_bullet(prov, versions), extra=extra,
                           gate=gate, gate_provenance=gate_provenance, gate_level=gate_bullet,
+                          power_up=power, power_up_control=power_ctrl,
                           summary=m.group(1).strip() if m else "see sim.json")
     tail = f"- **Timestamp / author**: {{timestamp}}, {author}.\n"
     write_record(experiment, rev, inputs, meta_extra, body(ctx) + tail, generator)

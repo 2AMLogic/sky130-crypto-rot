@@ -28,6 +28,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -126,7 +128,7 @@ def _synth_report(tmp_path, netlist: Path, sha: str | None = None) -> Path:
 
 
 def _render(tmp_path, report: Path, base_request: Path, testcase="test_aes_core",
-            *, models: Path | None = None):
+            *, models: Path | None = None, seeds: str = "", clock: str = ""):
     if models is None:
         models = tmp_path / "models"
         models.mkdir(exist_ok=True)
@@ -136,9 +138,9 @@ def _render(tmp_path, report: Path, base_request: Path, testcase="test_aes_core"
     done = subprocess.run(
         ["bash", "-eu", "-c",
          'NAME=aes; source "$1"; HERE="$2"; CELL_MODEL_DIR="$3"; '
-         'core_flow_gate_render "$4" "$5" "$6" "$7"',
+         'core_flow_gate_render "$4" "$5" "$6" "$7" "$8" "$9"',
          "bash", str(CORE_FLOW), str(tmp_path), str(models),
-         str(base_request), str(report), str(out), testcase],
+         str(base_request), str(report), str(out), testcase, seeds, clock],
         capture_output=True, text=True)
     return done, out
 
@@ -345,25 +347,29 @@ def test_gate_negctl_synthesizes_original_sources_with_native_define(tmp_path, o
 
 def test_gate_negctl_judges_where_klt_anchors_its_artifacts():
     """A stdin request makes klt anchor its artifacts to the working directory
-    (pinned 0.8.0), so the gate-level control must run from ${OUT}/gate-negctl
+    (pinned 0.8.0), so the gate-level control must run from ${OUT}/<where>
     and judge the helper's CWD-default evidence path. A carried-over absolute
     path greps a file klt never wrote, the control fails closed, and AC3 cannot
     pass -- which is exactly what carrying the pre-#175 evidence argument across
     the #175 merge did."""
     body = re.search(r"^core_flow_gate_negctl\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
-    cd = re.search(r'^\s*cd "\$\{OUT\}/gate-negctl"$', body, re.M)
-    call = re.search(r"core_flow_negctl_one (.*?)(?=\n\s*exit 0)", body, re.S)
-    assert cd and call, "the control must judge via core_flow_negctl_one from ${OUT}/gate-negctl"
+    cd = re.search(r'^\s*cd "\$\{OUT\}/\$\{where\}"$', body, re.M)
+    call = re.search(r"core_flow_negctl_one (.*?)(?=\n\s*fi)", body, re.S)
+    assert cd and call, "the control must judge via core_flow_negctl_one from ${OUT}/<where>"
     assert cd.start() < call.start(), "the cd comes before the helper call"
     assert "results_icarus.xml" not in call.group(1), \
         "no evidence argument: the helper's CWD default names where klt writes"
     assert "request.json" in call.group(1), "a relative base request, resolved by the cd"
+    seeded = re.search(r"^\s*core_flow_negctl_seeded request\.json", body, re.M)
+    assert seeded and cd.start() < seeded.start(), \
+        "the seeded judge reads the per-seed XMLs klt wrote where the cd put it"
 
 
 def test_gate_and_gate_negctl_derive_requests_from_sim_request():
     """Both gate-level paths derive from sim-request.json into their per-run destinations."""
     gate_body = re.search(r"^core_flow_gate\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
     negctl_body = re.search(r"^core_flow_gate_negctl\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
+    power_body = re.search(r"^core_flow_powerup\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
     assert "sim-gate-request.json.in" not in TEXT
     assert re.search(
         r'core_flow_gate_render "\$\{HERE\}/sim-request\.json" "\$\{OUT\}/synth\.json"\s*\\\s*"\$\{req\}" "\$\{tc\}"',
@@ -371,8 +377,12 @@ def test_gate_and_gate_negctl_derive_requests_from_sim_request():
     )
     assert 'req="${OUT}/gate-${tc}/request.json"' in gate_body
     assert re.search(
-        r'core_flow_gate_render "\$\{HERE\}/sim-request\.json"\s*\\\s*"\$\{OUT\}/gate-negctl-synth\.json" "\$\{OUT\}/gate-negctl/request\.json" "\$\{2\}"',
+        r'core_flow_gate_render "\$\{HERE\}/sim-request\.json"\s*\\\s*"\$\{OUT\}/\$\{where\}-synth\.json" "\$\{OUT\}/\$\{where\}/request\.json" "\$\{2\}"',
         negctl_body,
+    )
+    assert re.search(
+        r'core_flow_gate_render "\$\{HERE\}/sim-request\.json" "\$\{OUT\}/synth\.json"\s*\\\s*"\$\{req\}" "\$\{tc\}" "\$\{POWER_UP_SEEDS\}" "\$\{POWER_UP_CLOCK\}"',
+        power_body,
     )
 
 
@@ -495,3 +505,433 @@ def test_a_legacy_string_netlist_path_still_resolves_in_every_reader(tmp_path):
     done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode == 0, done.stderr
     assert json.loads(out.read_text())["sources"][-1] == str(netlist)
+
+
+# --- the power-up mode (issue #187) -------------------------------------------
+#
+# The seeded gate-level run is judged by what klt reports about the seeding and
+# by each seed's OWN results XML, never by a file an earlier run left behind.
+# The three refusals below exist because each one would otherwise read as a
+# PASS (or as a caught fault) while proving nothing:
+#
+#   * an ordinary render carrying options.initial_state would seed a run nobody
+#     asked for, and a seeded control judged on the ordinary "first failing
+#     vector" pattern would pass on a scrub check that trips over the omitted
+#     clear later in the bench;
+#   * a control whose failing seed's XML is missing, stale, or names no startup
+#     assertion has not shown that the STARTUP check bites;
+#   * a summary that copies the requested seeds instead of reading klt's run
+#     entries would record a seed nobody ran.
+
+AES_RUN = REPO / "verification/rtl/aes/run.sh"
+STARTUP = "startup zeroize: "
+VECTORS = "first failing vector: "
+
+
+def _netlist(tmp_path) -> Path:
+    netlist = tmp_path / "core_synth.v"
+    netlist.write_text("module m; endmodule\n")
+    return netlist
+
+
+def test_render_adds_initial_state_only_for_the_power_up_mode(tmp_path):
+    """AC1: the same hash-checked netlist is both a source and the shim's input."""
+    netlist = _netlist(tmp_path)
+    report = _synth_report(tmp_path, netlist)
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0])
+    assert done.returncode == 0, done.stderr
+    assert "initial_state" not in json.loads(out.read_text())["options"]
+    done, out = _render(tmp_path, report, GATE_REQUESTS[0], seeds="1 2 3 4", clock="clk")
+    assert done.returncode == 0, done.stderr
+    req = json.loads(out.read_text())
+    assert req["options"]["initial_state"] == {
+        "mode": "random", "seeds": [1, 2, 3, 4], "netlist": str(netlist), "clock": "clk"}
+    assert req["sources"][-1] == str(netlist), "the shim derives flops from the simulated file"
+    assert req["options"]["defines"] == {"FUNCTIONAL": None, "UNIT_DELAY": "#1"}
+    assert "sdf" not in req["options"]
+    assert "seeds [1, 2, 3, 4]" in done.stdout
+
+
+def test_render_strips_a_seeded_base_request_outside_the_power_up_mode(tmp_path):
+    """An ordinary run can never inherit seeded evidence, not even by a base request."""
+    netlist = _netlist(tmp_path)
+    base = json.loads(GATE_REQUESTS[0].read_text())
+    base["options"]["initial_state"] = {"mode": "random", "seeds": [7], "netlist": "x.v", "clock": "clk"}
+    base_path = tmp_path / "sim-request.json"
+    base_path.write_text(json.dumps(base))
+    done, out = _render(tmp_path, _synth_report(tmp_path, netlist), base_path)
+    assert done.returncode == 0, done.stderr
+    assert "initial_state" not in json.loads(out.read_text())["options"]
+
+
+@pytest.mark.parametrize("seeds, clock, reason", [
+    ("1 2 1", "clk", "repeats a seed"),
+    ("1 two", "clk", "not a list of integers"),
+    ("1 2", "", "needs at least one seed and a clock net"),
+], ids=["repeated", "non-integer", "no-clock"])
+def test_render_refuses_a_seed_list_klt_would_refuse(tmp_path, seeds, clock, reason):
+    netlist = _netlist(tmp_path)
+    done, out = _render(tmp_path, _synth_report(tmp_path, netlist), GATE_REQUESTS[0],
+                        seeds=seeds, clock=clock)
+    assert done.returncode != 0
+    assert reason in done.stderr and "Traceback" not in done.stderr
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("args, complaint", [
+    (["--sim-only", "--power-up"], "--sim-only and --gate-level are mutually exclusive"),
+    (["--timing", "--power-up"], "--timing runs neither the simulations"),
+], ids=["sim-only", "timing"])
+def test_run_sh_rejects_power_up_alongside_modes_that_never_synthesize(args, complaint):
+    """--power-up seeds the netlist's flops, so it needs the synthesis --sim-only
+    skips and conflicts with --timing; both are refused before a bench runs, and
+    the --sim-only message names --gate-level because the mode implies it."""
+    done = subprocess.run([str(AES_RUN), *args], capture_output=True, text=True)
+    assert done.returncode == 2, done.stdout
+    assert complaint in done.stderr
+
+
+def test_run_sh_declares_the_control_against_the_rtl_it_mutates():
+    """AC3: the paired control names a define that really guards a zeroize assignment."""
+    text = AES_RUN.read_text()
+    define, testcase, what, _ = shlex.split(
+        re.search(r"^POWER_UP_NEGCTL=\((.*)\)$", text, re.M).group(1))
+    assert testcase in core_config("aes")[0].split()
+    rtl = (REPO / "rtl/aes/aes_core.v").read_text()
+    guarded = re.search(rf"`ifndef {define}\n\s+(\w+)\s+<= [^;]+;\n`endif", rtl)
+    assert guarded, f"{define} must guard exactly one assignment"
+    register = guarded.group(1)
+    zeroize_branch = rtl[rtl.index("if (zeroize) begin"):rtl.index("end else begin", rtl.index("if (zeroize) begin"))]
+    assert guarded.group(0) in zeroize_branch, "the guarded assignment is a zeroize clear"
+    assert register in what, "the control's description names the register"
+    seeds = re.search(r'^POWER_UP_SEEDS="(.*)"$', text, re.M).group(1).split()
+    assert seeds and all(s.isdigit() for s in seeds) and len(set(seeds)) == len(seeds)
+    assert re.search(r'^POWER_UP_CLOCK="clk"$', text, re.M), "aes_core has one clock, clk"
+
+
+def test_bench_seeds_only_when_klt_passes_a_seed_and_asserts_the_control_s_pattern():
+    """The bench's power-up path keys on klt's own plusarg; its assertion prefix is
+    the one string the control's judge accepts as startup evidence."""
+    bench = (REPO / "verification/rtl/aes/test_aes_core.py").read_text()
+    assert 'SEED_PLUSARG = "klt_init_seed"' in bench and "cocotb.plusargs.get(SEED_PLUSARG)" in bench
+    assert f'STARTUP_ASSERT = "{STARTUP.strip()}"' in bench
+    body = re.search(r"^core_flow_gate_negctl\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
+    assert "'startup zeroize: [^&]*'" in body, "the control's evidence grep is the bench's assertion prefix"
+    seeded = body.split("core_flow_negctl_seeded")[1].split("else")[0]
+    assert "first failing vector" not in seeded, \
+        "the seeded judge must not accept the ordinary vector-failure pattern"
+
+
+def test_the_ordinary_idle_sequence_is_untouched_by_the_power_up_path():
+    """The RTL, plain gate-level and their controls keep the bench they were recorded with."""
+    bench = (REPO / "verification/rtl/aes/test_aes_core.py").read_text()
+    idle = re.search(r"async def idle\(self\):(.*?)\n    async def power_up", bench, re.S).group(1)
+    assert "await FallingEdge(d.clk)\n        d.zeroize.value = 1\n        await RisingEdge(d.clk)" in idle
+    test = re.search(r"async def test_aes_core\(dut\):(.*?)\n    first_fail", bench, re.S).group(1)
+    assert "if seed is None:\n        await bench.idle()\n    else:\n        await bench.power_up(seed)" in test
+
+
+# --- the seeded control's judge -----------------------------------------------
+
+def _digest(path: Path) -> str:
+    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _seeded_control(tmp_path, outcomes, *, ran=None, listed=None, synth_netlist=True):
+    """What klt leaves for a seeded control: `outcomes` is {seed: (status, text)}
+    for each seed's results XML; `ran` overrides the seeds the report echoes and
+    `listed` the run entries it carries. Returns the judge's completed process."""
+    out = tmp_path / "build"
+    (out / "gate-negctl").mkdir(parents=True)
+    runs = []
+    for seed, (status, text) in outcomes.items():
+        xml = out / "gate-negctl" / f"results_icarus_init_seed{seed}.xml"
+        xml.write_text(f'<testcase><failure message="{text}&#10;assert ..." '
+                       f'type="AssertionError">Traceback</failure></testcase>' if status == "fail"
+                       else '<testcase/>')
+        runs.append({"seed": seed, "status": status,
+                     "results_xml": {"path": str(xml.relative_to(tmp_path)), "scope": "repo",
+                                     "sha256": _digest(xml)}})
+    env = {"mode": "random", "seeds": ran or sorted(outcomes), "clock": "clk",
+           "state_elements": 559, "d_nets": 559, "runs": listed if listed is not None else runs}
+    report = out / "powerup-negctl.json"
+    report.write_text(json.dumps({"status": "fail", "environment": {"initial_state": env}}))
+    if synth_netlist:
+        (tmp_path / "nl.v").write_text(
+            "  sky130_fd_sc_hd__dfxtp_1 _1_ (\n    .CLK(clk)\n  );\n"
+            "  sky130_fd_sc_hd__edfxtp_1 _2_ (\n    .CLK(clk)\n  );\n" * 2)
+    (out / "synth.json").write_text(json.dumps({
+        "netlist_sha256": "b" * 64,
+        "netlist_path": {"path": "nl.v" if synth_netlist else "gone.v", "scope": "repo"}}))
+    verdict = out / "verdict.json"
+    done = subprocess.run(
+        ["bash", "-eu", "-c", 'NAME=aes; source "$1"; REPO_ROOT="$2"; '
+         'POWER_UP_SEEDS="$3"; python3 -c "${_POWER_UP_NEGCTL_PY}" "$4" "$5" "$3" '
+         '"startup zeroize: [^&]*" "$6" "omits the rk_q zeroize assignment" '
+         '"AES_NEG_PWRUP" "$2"',
+         "bash", str(CORE_FLOW), str(tmp_path), " ".join(str(s) for s in sorted(outcomes)),
+         str(report), str(out / "synth.json"), str(verdict)],
+        capture_output=True, text=True)
+    return done, verdict, out / "gate-negctl"
+
+
+def test_judge_counts_a_failing_seed_whose_own_xml_names_the_startup_assertion(tmp_path):
+    done, verdict, _ = _seeded_control(tmp_path, {
+        1: ("fail", STARTUP + "rk_q=0x3f (expected 0)"),
+        2: ("fail", STARTUP + "rk_q = 128 unknown bits (expected 0)"),
+        3: ("fail", STARTUP + "state_q=0x11 (expected 0); rk_q=0x22 (expected 0)"),
+    })
+    assert done.returncode == 0, done.stderr
+    assert json.loads(verdict.read_text()) == {
+        "define": "AES_NEG_PWRUP", "mutation": "omits the rk_q zeroize assignment",
+        "mode": "random", "seeds": [1, 2, 3], "clock": "clk",
+        "state_elements": 559, "d_nets": 559, "netlist_sha256": "b" * 64,
+        "detecting": [{"seed": 1, "assertion": STARTUP + "rk_q=0x3f (expected 0)"},
+                      {"seed": 2, "assertion": STARTUP + "rk_q = 128 unknown bits (expected 0)"},
+                      {"seed": 3, "assertion": STARTUP + "state_q=0x11 (expected 0); rk_q=0x22 (expected 0)"}],
+        "not_detecting": [], "failed_elsewhere": [],
+        "enable_flops": 2, "plain_flops": 2, "status": "caught"}
+    assert "caught: seed 1: " + STARTUP + "rk_q=0x3f (expected 0)" in done.stdout
+
+
+def test_judge_reports_seeds_that_pass_or_fail_later_without_counting_them(tmp_path):
+    """AC3 asks for at least one seed; the record still has to name the others."""
+    done, verdict, _ = _seeded_control(tmp_path, {
+        1: ("fail", STARTUP + "rk_q=0x3f (expected 0)"),
+        2: ("fail", VECTORS + "zeroize mid-block (decrypt=False): registers (0, 5, 0)"),
+        3: ("pass", ""),
+    })
+    assert done.returncode == 0, done.stderr
+    v = json.loads(verdict.read_text())
+    assert [h["seed"] for h in v["detecting"]] == [1]
+    assert v["not_detecting"] == [3] and v["failed_elsewhere"] == [2]
+
+
+def test_judge_refuses_a_later_vector_failure_alone(tmp_path):
+    """The mid-block scrub check trips over an omitted clear too; that is not the startup check."""
+    done, verdict, _ = _seeded_control(tmp_path, {
+        1: ("fail", VECTORS + "zeroize mid-block (decrypt=False): registers (0, 5, 0)"),
+        2: ("pass", ""),
+    })
+    assert done.returncode != 0
+    assert "seed(s) [1] failed but named no" in done.stderr
+    assert "a later vector failure is not the startup check" in done.stderr
+    assert json.loads(verdict.read_text())["status"] == "missed"
+
+
+def test_judge_refuses_when_no_seed_fails(tmp_path):
+    done, _, _ = _seeded_control(tmp_path, {1: ("pass", ""), 2: ("pass", "")})
+    assert done.returncode != 0 and "every seed passed the startup check" in done.stderr
+
+
+def test_judge_refuses_a_missing_results_xml(tmp_path):
+    """A leftover file must never stand in for a seed this run never produced."""
+    outcomes = {1: ("fail", STARTUP + "rk_q=0x3f (expected 0)"), 2: ("fail", STARTUP + "rk_q=0x1 (expected 0)")}
+    _, _, negctl = _seeded_control(tmp_path, outcomes)
+    (negctl / "results_icarus_init_seed2.xml").unlink()
+    done, _, _ = _rerun_judge(tmp_path, outcomes)
+    assert done.returncode != 0 and "seed 2: results XML" in done.stderr and "is missing" in done.stderr
+
+
+def test_judge_refuses_a_results_xml_that_is_not_the_one_klt_hashed(tmp_path):
+    """Stale or edited evidence: the hash in the report is klt's, taken after that seed's run."""
+    outcomes = {1: ("fail", STARTUP + "rk_q=0x3f (expected 0)")}
+    _seeded_control(tmp_path, outcomes)
+    stale = tmp_path / "build" / "gate-negctl" / "results_icarus_init_seed1.xml"
+    stale.write_text('<testcase><failure message="startup zeroize: rk_q=0x9 (expected 0)"/></testcase>')
+    done, _, _ = _rerun_judge(tmp_path, outcomes)
+    assert done.returncode != 0
+    assert "hashes sha256:" in done.stderr and "not this run's evidence" in done.stderr
+
+
+def _rerun_judge(tmp_path, outcomes):
+    out = tmp_path / "build"
+    return (subprocess.run(
+        ["bash", "-eu", "-c", 'NAME=aes; source "$1"; REPO_ROOT="$2"; '
+         'python3 -c "${_POWER_UP_NEGCTL_PY}" "$4" "$5" "$3" "startup zeroize: [^&]*" "$6" '
+         '"omits the rk_q zeroize assignment" "AES_NEG_PWRUP" "$2"',
+         "bash", str(CORE_FLOW), str(tmp_path), " ".join(str(s) for s in sorted(outcomes)),
+         str(out / "powerup-negctl.json"), str(out / "synth.json"), str(out / "verdict.json")],
+        capture_output=True, text=True), None, None)
+
+
+def test_judge_refuses_a_report_that_was_never_seeded(tmp_path):
+    """An elaboration error leaves no seeded run; klt's non-zero exit alone is not evidence."""
+    out = tmp_path / "build"
+    out.mkdir()
+    (out / "report.json").write_text(json.dumps({"status": "error"}))
+    (out / "synth.json").write_text(json.dumps({"netlist_sha256": "b" * 64, "netlist_path": "nl.v"}))
+    (tmp_path / "nl.v").write_text("module m; endmodule\n")
+    done = subprocess.run(
+        ["bash", "-eu", "-c", 'NAME=aes; source "$1"; python3 -c "${_POWER_UP_NEGCTL_PY}" '
+         '"$2" "$3" "1 2" "startup zeroize: [^&]*" "$4" "a corrupted clear" "AES_NEG_PWRUP" "$5"',
+         "bash", str(CORE_FLOW), str(out / "report.json"), str(out / "synth.json"),
+         str(out / "verdict.json"), str(tmp_path)], capture_output=True, text=True)
+    assert done.returncode != 0
+    assert "carries no environment.initial_state -- the seeded control never ran" in done.stderr
+    assert not (out / "verdict.json").exists()
+
+
+@pytest.mark.parametrize("kwargs, complaint", [
+    ({"ran": [1, 2, 9]}, "ran seeds [1, 2, 9] with run entries [1, 2], not the requested [1, 2]"),
+    ({"listed": [{"seed": 1, "status": "fail", "results_xml": {}}]}, "run entries [1], not the requested [1, 2]"),
+], ids=["other-seeds", "truncated-runs"])
+def test_judge_refuses_a_run_that_did_not_execute_the_requested_seeds(tmp_path, kwargs, complaint):
+    outcomes = {1: ("fail", STARTUP + "rk_q=0x3f (expected 0)"), 2: ("fail", STARTUP + "rk_q=0x1 (expected 0)")}
+    done, _, _ = _seeded_control(tmp_path, outcomes, **kwargs)
+    assert done.returncode != 0 and complaint in done.stderr
+
+
+def test_judge_refuses_a_results_xml_outside_the_repo(tmp_path):
+    outcomes = {1: ("fail", STARTUP + "rk_q=0x3f (expected 0)")}
+    _seeded_control(tmp_path, outcomes)
+    report = tmp_path / "build" / "powerup-negctl.json"
+    doc = json.loads(report.read_text())
+    doc["environment"]["initial_state"]["runs"][0]["results_xml"] = {"path": None, "scope": "external"}
+    report.write_text(json.dumps(doc))
+    done, _, _ = _rerun_judge(tmp_path, outcomes)
+    assert done.returncode != 0 and "is not inside the repo" in done.stderr
+
+
+def test_judge_refuses_when_the_control_netlist_is_gone(tmp_path):
+    done, _, _ = _seeded_control(tmp_path, {1: ("fail", STARTUP + "rk_q=0x3f (expected 0)")},
+                                 synth_netlist=False)
+    assert done.returncode != 0 and "is not a repo-relative file" in done.stderr
+
+
+# --- the seeded positive run's summary ----------------------------------------
+
+def _powerup(tmp_path, seeds=(1, 2), *, ran=None, listed=None, statuses=None, xml=True):
+    """What klt leaves for a seeded positive run, under a scratch repo that holds
+    a copy of netlist_path.py so the summary can be run against it."""
+    (tmp_path / "flow" / "common").mkdir(parents=True)
+    shutil.copyfile(CORE_FLOW.parent / "netlist_path.py", tmp_path / "flow" / "common" / "netlist_path.py")
+    out = tmp_path / "build"
+    klt_dir = out / "power-up-test_aes_core" / ".klt" / "functional-verification"
+    klt_dir.mkdir(parents=True)
+    (out / "power-up-testcases.txt").write_text("test_aes_core\n")
+    runs, tests = [], []
+    for seed in seeds:
+        status = (statuses or {}).get(seed, "pass")
+        log = klt_dir / f"test_icarus_init_seed{seed}.log"
+        log.write_text(f"… POWER-UP seed={seed} zeroize_at=50.0ns checked_at=70.0ns "
+                       f"state_q=0x{seed:02x} rk_q=0X{'f' * 32} rnd_q=0x1 phase_q=0x2 done_q=0x1\n")
+        envelope = {"path": None, "scope": "external", "sha256": None}
+        if xml:
+            results = klt_dir / f"results_icarus_init_seed{seed}.xml"
+            results.write_text('<testcase name="test_aes_core"/>')
+            envelope = {"path": str(results.relative_to(tmp_path)), "scope": "repo", "sha256": _digest(results)}
+        runs.append({"seed": seed, "status": status, "results_xml": envelope})
+        tests.append({"name": "test_aes_core", "status": status, "sim_time_ns": 74850.0 * seed,
+                      "initial_state_seed": seed})
+    (out / "power-up-test_aes_core.json").write_text(json.dumps({
+        "status": "pass" if all(t["status"] == "pass" for t in tests) else "fail",
+        "passed_count": len(tests), "failed_count": 0, "test_count": len(tests), "tests": tests,
+        "environment": {"initial_state": {
+            "mode": "random", "seeds": ran or list(seeds), "clock": "clk",
+            "state_elements": 559, "d_nets": 559, "runs": listed if listed is not None else runs}}}))
+    (out / "power-up-test_aes_core" / "request.json").write_text(json.dumps({
+        "sources": ["a/primitives.v", "a/sky130_fd_sc_hd.v", str(tmp_path / "nl.v")],
+        "options": {"defines": {"FUNCTIONAL": None, "UNIT_DELAY": "#1"},
+                    "initial_state": {"mode": "random", "seeds": list(seeds), "clock": "clk",
+                                      "netlist": str(tmp_path / "nl.v")}}}))
+    (out / "synth.json").write_text(json.dumps({
+        "netlist_path": "nl.v", "netlist_sha256": "f" * 64, "instance_count": 30204}))
+    done = subprocess.run(
+        ["bash", "-eu", "-c",
+         'NAME=aes; source "$1"; REPO_ROOT="$2"; OUT="$2/build"; POWER_UP_SEEDS="$3"; '
+         'GATE_EXCLUDED=""; core_flow_powerup_summary',
+         "bash", str(CORE_FLOW), str(tmp_path), " ".join(str(s) for s in seeds)], capture_output=True, text=True)
+    return done, out / "power-up.json"
+
+
+def test_summary_reads_the_seeds_and_the_power_up_states_back_from_klt(tmp_path):
+    done, summary = _powerup(tmp_path)
+    assert done.returncode == 0, done.stderr
+    doc = json.loads(summary.read_text())
+    assert (doc["mode"], doc["seeds"], doc["clock"]) == ("random", [1, 2], "clk")
+    assert (doc["state_elements"], doc["d_nets"], doc["status"]) == (559, 559, "pass")
+    assert (doc["netlist_sha256"], doc["sdf"], doc["defines"]) == ("f" * 64, None, {"FUNCTIONAL": None, "UNIT_DELAY": "#1"})
+    assert doc["cell_models"] == ["a/primitives.v", "a/sky130_fd_sc_hd.v"]
+    case = doc["testcases"]["test_aes_core"]
+    assert [t["initial_state_seed"] for t in case["tests"]] == [1, 2]
+    assert [r["seed"] for r in case["runs"]] == [1, 2]
+    assert case["runs"][0]["power_up"] == (
+        "zeroize_at=50.0ns checked_at=70.0ns state_q=0x01 rk_q=0Xffffffffffffffffffffffffffffffff rnd_q=0x1 phase_q=0x2 done_q=0x1")
+    assert case["runs"][1]["results_xml"]["sha256"] == _digest(
+        tmp_path / case["runs"][1]["results_xml"]["path"])
+    assert "seeds [1, 2], clock clk, 559 state elements, 559 independent D nets" in done.stdout
+
+
+def test_summary_marks_a_failed_seed_and_fails_the_run(tmp_path):
+    _, summary = _powerup(tmp_path, statuses={2: "fail"})
+    doc = json.loads(summary.read_text())
+    assert doc["status"] == "fail"
+    assert [r["status"] for r in doc["testcases"]["test_aes_core"]["runs"]] == ["pass", "fail"]
+
+
+@pytest.mark.parametrize("kwargs, complaint", [
+    ({"ran": [1, 2, 3]}, "ran seeds [1, 2, 3] with run entries [1, 2], not the requested [1, 2]"),
+    ({"listed": [{"seed": 1, "status": "pass", "results_xml": {}}]}, "run entries [1], not the requested [1, 2]"),
+], ids=["other-seeds", "truncated-runs"])
+def test_summary_refuses_a_run_that_did_not_execute_the_requested_seeds(tmp_path, kwargs, complaint):
+    done, summary = _powerup(tmp_path, **kwargs)
+    assert done.returncode != 0 and complaint in done.stderr
+    assert not summary.exists()
+
+
+def test_summary_refuses_a_testcase_klt_did_not_seed(tmp_path):
+    _, _ = _powerup(tmp_path)
+    report = tmp_path / "build" / "power-up-test_aes_core.json"
+    doc = json.loads(report.read_text())
+    del doc["environment"]["initial_state"]
+    report.write_text(json.dumps(doc))
+    done, _ = _powerup_rerun(tmp_path)
+    assert done.returncode != 0
+    assert "carries no environment.initial_state -- that testcase was not seeded" in done.stderr
+
+
+def _powerup_rerun(tmp_path):
+    out = tmp_path / "build"
+    done = subprocess.run(
+        ["bash", "-eu", "-c",
+         'NAME=aes; source "$1"; REPO_ROOT="$2"; OUT="$2/build"; POWER_UP_SEEDS="1 2"; '
+         'GATE_EXCLUDED=""; core_flow_powerup_summary',
+         "bash", str(CORE_FLOW), str(tmp_path)], capture_output=True, text=True)
+    return done, out / "power-up.json"
+
+
+def test_summary_refuses_a_results_xml_outside_the_repo(tmp_path):
+    done, _ = _powerup(tmp_path, xml=False)
+    assert done.returncode != 0 and "is not inside the repo" in done.stderr
+
+
+def test_seeded_evidence_is_cleared_before_any_run_and_the_control_precedes_the_verdict():
+    """Ordinary runs must not inherit a seeded run's files; a power-up record must
+    carry its own control's verdict, so the control runs before the verdict."""
+    body = re.search(r"^core_flow_finish\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
+    clear = re.search(r'^\s*rm -f "\$\{OUT\}/gate\.json" "\$\{OUT\}/power-up\.json" "\$\{OUT\}/powerup-negctl\.json"$', body, re.M)
+    assert clear, "power-up.json and the control's verdict are cleared with gate.json"
+    assert clear.start() < body.index("core_flow_synth"), "cleared before anything is synthesized"
+    order = re.search(r"core_flow_gate\n\s*fi\n\s*if \[ \"\$\{POWER_UP:-0\}\" = 1 \]; then\n\s*core_flow_powerup\n"
+                      r"(?:.*\n)*?\s*core_flow_powerup_negctl \"\$\{POWER_UP_NEGCTL\[@\]\}\"\n\s*fi\n"
+                      r"\s*core_flow_verdict", body)
+    assert order, "seeded runs, then the paired control, then the verdict"
+    assert 'if [ "${#POWER_UP_NEGCTL[@]}" -ne 4 ]' in body
+
+
+def test_power_up_without_a_declared_control_refuses_before_klt_runs(tmp_path):
+    """A power-up flow whose core declared no control must say so, not run uncontrolled."""
+    out = tmp_path / "build"
+    out.mkdir()
+    done = subprocess.run(
+        ["bash", "-ec", 'NAME=aes; source "$1"; OUT="$2"; GATE_LEVEL=0; POWER_UP=1; klt() { exit 99; }; '
+         'core_flow_synth() { :; }; core_flow_verdict() { exit 98; }; core_flow_powerup() { :; }; '
+         'core_flow_finish 0 0', "bash", str(CORE_FLOW), str(out)], capture_output=True, text=True)
+    assert done.returncode == 2, done.stdout
+    assert "POWER_UP_NEGCTL is not <define> <testcase> <what is omitted> <noun>" in done.stderr
+
+
+def test_paired_control_runs_in_a_subshell_so_the_flow_continues():
+    body = re.search(r"^core_flow_powerup_negctl\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
+    assert re.search(r"^\s*\( core_flow_gate_negctl \"\$\{1\}\" \"\$\{2\}\" \"\$\{3\}\" \"\$\{4\}\" powerup-negctl \)$", body, re.M)
