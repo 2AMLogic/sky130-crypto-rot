@@ -272,6 +272,88 @@ def test_count_def_components_reads_the_components_section(tmp_path):
         mod.count_def_components(d)
 
 
+def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
+    """#368: the metadata's DEF digest and instance count are the prose's.
+
+    The committed CTS DEF carries 134,465 components. Reading it once per
+    representation bought a second whole-file hash and scan, and a second
+    chance for klt's scratch file to change between two readings of one
+    measurement. Everything but the DEF reading is stubbed: the real digest
+    and parser are wrapped, not replaced.
+    """
+    mod = _pnr_record_module()
+    monkeypatch.setattr(mod, "REPO", tmp_path)
+    cts_def = tmp_path / "flow/build/pnr/crypto_rot_top/.klt/top.cts.def"
+    cts_def.parent.mkdir(parents=True)
+    cts_def.write_text("COMPONENTS 2 ;\n- a sky130_fd_sc_hd__buf_1 ;\n"
+                       "- b sky130_fd_sc_hd__dfxtp_1 ;\nEND COMPONENTS\n")
+    (tmp_path / "layout").mkdir()
+    (tmp_path / "layout/place-and-route.json").write_text(json.dumps(
+        {"floorplan": {"utilization_pct": 40},
+         "constraints": {"clock_period_ns": 20}}))
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec/target-spec.md").write_text("| Area budget | x |\n")
+    fixture = tmp_path / "run"
+    fixture.mkdir()
+    (fixture / "freshness.txt").write_text("check-fresh: fresh (stub)\n")
+    (fixture / "pnr.json").write_text(json.dumps({
+        "status": "ok", "stage_reached": "cts", "hdl_toplevel": "crypto_rot_top",
+        "engine": "openroad", "engine_version": "stub", "seed": 20261123,
+        "die_area_um2": 1.25, "core_area_um2": 1.0, "utilization_pct": 41.7,
+        "worst_slack_ns": None, "warnings": [],
+        "unrouted_def_path": {"scope": "repo",
+                              "path": str(cts_def.relative_to(tmp_path))},
+        "power": {"placed": {"status": "complete", "tapcells": 40,
+                             "endcaps": 30, "special_nets": 2, "missing": []}},
+        "provenance": {
+            "klt_version": "0.8.0-stub",
+            "pdk": {"name": "sky130A", "version": "stub"},
+            "deck": {"name": "sky130_fd_sc_hd__tt_025C_1v80",
+                     "content_hash": "sha256:" + "0" * 64},
+            "input": {"content_hash": "sha256:" + "1" * 64},
+        },
+    }))
+
+    def spy(seen, real):
+        def wrapped(path):
+            seen.append(path)
+            return real(path)
+        return wrapped
+
+    hashed, counted, written = [], [], {}
+
+    def fake_write_record(experiment, rev, inputs, meta_extra, body, generator):
+        written.update(meta=meta_extra, body=body)
+
+    monkeypatch.setattr(mod, "sha256_file", spy(hashed, mod.sha256_file))
+    monkeypatch.setattr(mod, "count_def_components",
+                        spy(counted, mod.count_def_components))
+    monkeypatch.setattr(mod, "_netlist_meta", lambda pnr: {
+        "path": mod.NETLIST, "content_hash": "sha256:" + "1" * 64})
+    monkeypatch.setattr(mod.rc, "tool_versions", lambda: {
+        "klt_pin": "0.8.0", "yowasp_yosys": "stub", "yosys_wasm": "stub",
+        "ciel": "stub", "python": "stub"})
+    monkeypatch.setattr(mod.rc, "check_pdk", lambda root: None)
+    monkeypatch.setattr(mod.rc, "require_clean_inputs",
+                        lambda inputs, generator: "0" * 40)
+    monkeypatch.setattr(mod.rc, "write_record", fake_write_record)
+    monkeypatch.setattr(sys, "argv", [
+        "make_record.py", "--out-dir", str(fixture),
+        "--pdk-root", str(tmp_path / "pdk")])
+
+    assert mod.main() == 0
+    assert hashed.count(cts_def) == 1, "the DEF is hashed once, not once per representation"
+    assert counted == [cts_def], "its components are counted once"
+    cts = written["meta"]["cts_def"]
+    assert cts == {"path": str(cts_def.relative_to(tmp_path)),
+                   "content_hash": "sha256:" + hashlib.sha256(cts_def.read_bytes()).hexdigest(),
+                   "placed_instances": 2}
+    assert f"(`{cts['path']}`, {cts['content_hash']})" in written["body"], \
+        "the prose names the metadata's DEF and digest"
+    assert f"{cts['placed_instances']} placed instances" in written["body"], \
+        "and reports the metadata's count"
+
+
 def test_the_record_refuses_a_run_that_stopped_short_of_cts(tmp_path, capsys):
     mod = _pnr_record_module()
     (tmp_path / "freshness.txt").write_text(
