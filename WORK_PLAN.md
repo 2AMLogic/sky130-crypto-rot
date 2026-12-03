@@ -4,12 +4,12 @@ This snapshot records GitHub labels at the time shown below. The Guide regenerat
 the region between the markers. For project milestones, see the [roadmap](docs/roadmap.md).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-03T03:11:00Z (snapshot; compare against live labels)_
+_Generated: 2026-12-03T09:43:15Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#335**: chore(loom): resync installed Loom to v0.20.70 *(held: champion merge-risk hold)*
+- **#361**: chore(loom): resync installed Loom to v0.20.78 *(held: champion merge-risk hold)*
 
 ## Very Important
 
@@ -52,7 +52,7 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#335**: chore(loom): resync installed Loom to v0.20.70 *(held: champion merge-risk hold)*
+- **#361**: chore(loom): resync installed Loom to v0.20.78 *(held: champion merge-risk hold)*
 
 ## Proposed
 
