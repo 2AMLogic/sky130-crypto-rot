@@ -262,7 +262,13 @@ core_flow_synth() {
 #     flow/build/<core>/ (so AC4's netlist hash is a *verified* read, not an
 #     assumption, and a re-run cannot silently simulate yesterday's gates);
 #   - a source does not exist.
-_GATE_RENDER_PY='
+# core_flow_gate_render <base request> <synth json> <out request> <testcase>
+# The program is a quoted heredoc, which Bash hands to Python verbatim. In a
+# single-quoted shell string it consumed the quotes in d.get('status') and the
+# failed-synthesis refusal died on a NameError instead of naming the status.
+core_flow_gate_render() {
+  python3 - "${1}" "${2}" "${3}" "${4}" \
+    "${HERE}" "${CELL_MODEL_DIR}" "${REPO_ROOT}" <<'PY'
 import hashlib, json, os, sys
 base_req, synth, out, testcase, bench_dir, models, repo = sys.argv[1:8]
 sys.path.insert(0, os.path.join(repo, "flow", "common"))
@@ -300,12 +306,7 @@ os.makedirs(os.path.dirname(out), exist_ok=True)
 with open(out, "w") as fh:
     json.dump(req, fh, indent=2)
 print(f"netlist {os.path.relpath(nl, repo)} sha256:{got[:16]}... (verified)")
-'
-
-# core_flow_gate_render <base request> <synth json> <out request> <testcase>
-core_flow_gate_render() {
-  python3 -c "${_GATE_RENDER_PY}" "${1}" "${2}" "${3}" "${4}" \
-    "${HERE}" "${CELL_MODEL_DIR}" "${REPO_ROOT}"
+PY
 }
 
 # AC5 of issue #179, as a gate rather than a promise. The acceptance criterion
