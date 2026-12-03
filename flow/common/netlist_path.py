@@ -1,13 +1,9 @@
 """The one reader of a `klt synthesize` response's `netlist_path` envelope.
 
 `netlist_path` is either a bare string (legacy) or a `{path, scope}` object
-(klayout-tools schema_version 2). Three consumers decode it -- the gate-level
-request renderer and the timing request writer in flow/common/core_flow.sh, and
-the committed-netlist freshness check -- and they must not disagree about which
-envelopes they accept. This module decodes the object form; the string form is
-returned unchanged, because each caller anchors a bare string against its own
-base (the renderer joins it to the repo root only when it is relative, the
-other two use it as written).
+(klayout-tools schema_version 2). The reader preserves the path spelling in
+both forms. The gate summary records that spelling, while callers that need
+to open the netlist resolve the path against their own base.
 
 An object is accepted only when `scope` is "repo" and `path` is a nonempty
 string; anything else raises SystemExit naming `who`, before any caller reads

@@ -388,16 +388,22 @@ core_flow_gate() {
       '"'"gate ${tc}:"'", d["status"], d["passed_count"], "/", d["test_count"], "tests"'
     echo "${tc}" >> "${OUT}/gate-testcases.txt"
   done
-  python3 -c '
+  core_flow_gate_summary
+}
+
+core_flow_gate_summary() {
+  python3 -I -c '
 import json, sys
-out, synth, excluded = sys.argv[1:4]
+out, synth, excluded, repo = sys.argv[1:]
+sys.path.insert(0, repo + "/flow/common")
+from netlist_path import netlist_path
 names = [n for n in open(f"{out}/gate-testcases.txt").read().split() if n]
 runs = {n: json.load(open(f"{out}/gate-{n}.json")) for n in names}
 skip = dict(e.strip().split("=", 1) for e in excluded.split("\n") if e.strip())
 d = json.load(open(synth))
-nl = d["netlist_path"]
+nl = netlist_path(d, "gate-summary")
 req = json.load(open(f"{out}/gate-{names[0]}/request.json"))
-json.dump({"netlist_path": nl["path"] if isinstance(nl, dict) else nl,
+json.dump({"netlist_path": nl,
            "netlist_sha256": d["netlist_sha256"],
            "instance_count": d["instance_count"],
            "cell_models": [s for s in req["sources"][:-1]],
@@ -407,7 +413,7 @@ json.dump({"netlist_path": nl["path"] if isinstance(nl, dict) else nl,
            "testcases": runs,
            "excluded": {k.strip(): v.strip() for k, v in skip.items()}},
           open(f"{out}/gate.json", "w"), indent=2)
-' "${OUT}" "${OUT}/synth.json" "${GATE_EXCLUDED:-}"
+' "${OUT}" "${OUT}/synth.json" "${GATE_EXCLUDED:-}" "${REPO_ROOT}"
 }
 
 # core_flow_gate_negctl <define> <testcase> <what is corrupted> <noun>
