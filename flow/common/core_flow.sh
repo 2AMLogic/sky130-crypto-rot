@@ -509,7 +509,7 @@ with open(out, "w") as fh:
   cd "${OUT}/${where}"
   if [ -n "${POWER_UP_SEEDS:-}" ]; then
     core_flow_negctl_seeded request.json "${OUT}/${where}.json" "${OUT}/${where}-synth.json" \
-      "${OUT}/powerup-negctl.json" "gate-level negative control:" 'startup zeroize: [^&]*' \
+      "${OUT}/powerup-negctl-verdict.json" "gate-level negative control:" 'startup zeroize: [^&]*' \
       "${3}" "${1}"
   else
     core_flow_negctl_one request.json "" "${where}.json" \
@@ -748,8 +748,10 @@ PY
 # of core_flow_gate_negctl, on a separately synthesized netlist with one zeroize
 # assignment omitted, judged on the startup assertion alone. It runs inside
 # every power-up flow, so the record carries the seeds that detected the fault
-# from the same invocation as the positive runs; ${OUT}/powerup-negctl.json is
-# its verdict file. A subshell: core_flow_gate_negctl exits 0 (its standalone
+# from the same invocation as the positive runs; ${OUT}/powerup-negctl-verdict.json
+# is its verdict file, kept apart from the control's own klt report
+# (${OUT}/powerup-negctl.json) that the judge hashed the evidence against.
+# A subshell: core_flow_gate_negctl exits 0 (its standalone
 # callers rely on that) and its cd must not move the flow for the verdict.
 core_flow_powerup_negctl() {
   ( core_flow_gate_negctl "${1}" "${2}" "${3}" "${4}" powerup-negctl )
@@ -904,7 +906,8 @@ core_flow_finish() {
     echo "== --sim-only: stopping before synthesis; no verdict, no record =="
     return 0
   fi
-  rm -f "${OUT}/gate.json" "${OUT}/power-up.json" "${OUT}/powerup-negctl.json"
+  rm -f "${OUT}/gate.json" "${OUT}/power-up.json" \
+    "${OUT}/powerup-negctl-verdict.json"
   core_flow_synth "${3:-}"
   if [ "${GATE_LEVEL:-0}" = 1 ]; then
     core_flow_gate

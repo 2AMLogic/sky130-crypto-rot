@@ -621,7 +621,7 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
     # check. An ordinary run has neither file and is judged as before.
     power_path = args.out_dir / "power-up.json"
     power = json.loads(power_path.read_text()) if power_path.exists() else None
-    ctrl_path = args.out_dir / "powerup-negctl.json"
+    ctrl_path = args.out_dir / "powerup-negctl-verdict.json"
     power_ctrl = json.loads(ctrl_path.read_text()) if ctrl_path.exists() else None
     if power is not None:
         power_ok = power["status"] == "pass" and power_ctrl is not None and power_ctrl["status"] == "caught"

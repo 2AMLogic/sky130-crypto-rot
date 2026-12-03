@@ -910,9 +910,11 @@ def test_seeded_evidence_is_cleared_before_any_run_and_the_control_precedes_the_
     """Ordinary runs must not inherit a seeded run's files; a power-up record must
     carry its own control's verdict, so the control runs before the verdict."""
     body = re.search(r"^core_flow_finish\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
-    clear = re.search(r'^\s*rm -f "\$\{OUT\}/gate\.json" "\$\{OUT\}/power-up\.json" "\$\{OUT\}/powerup-negctl\.json"$', body, re.M)
-    assert clear, "power-up.json and the control's verdict are cleared with gate.json"
-    assert clear.start() < body.index("core_flow_synth"), "cleared before anything is synthesized"
+    cleared = ('rm -f "${OUT}/gate.json" "${OUT}/power-up.json" \\\n'
+               '    "${OUT}/powerup-negctl-verdict.json"\n')
+    assert cleared in body, "power-up.json and the control's verdict are cleared with gate.json"
+    clear = body.index(cleared)
+    assert clear < body.index("core_flow_synth"), "cleared before anything is synthesized"
     order = re.search(r"core_flow_gate\n\s*fi\n\s*if \[ \"\$\{POWER_UP:-0\}\" = 1 \]; then\n\s*core_flow_powerup\n"
                       r"(?:.*\n)*?\s*core_flow_powerup_negctl \"\$\{POWER_UP_NEGCTL\[@\]\}\"\n\s*fi\n"
                       r"\s*core_flow_verdict", body)
@@ -935,3 +937,13 @@ def test_power_up_without_a_declared_control_refuses_before_klt_runs(tmp_path):
 def test_paired_control_runs_in_a_subshell_so_the_flow_continues():
     body = re.search(r"^core_flow_powerup_negctl\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
     assert re.search(r"^\s*\( core_flow_gate_negctl \"\$\{1\}\" \"\$\{2\}\" \"\$\{3\}\" \"\$\{4\}\" powerup-negctl \)$", body, re.M)
+
+
+def test_the_control_verdict_is_not_written_over_the_control_report():
+    """The judge hashes each seed's XML against the control's klt report; a verdict
+    file written onto that report would destroy the evidence it was judged on."""
+    body = re.search(r"^core_flow_gate_negctl\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
+    seeded = body.split("core_flow_negctl_seeded")[1].split("else")[0]
+    assert seeded.startswith(' request.json "${OUT}/${where}.json" "${OUT}/${where}-synth.json"'), \
+        "the klt report is ${OUT}/<where>.json"
+    assert '"${OUT}/powerup-negctl-verdict.json"' in seeded, "the verdict is a different file"

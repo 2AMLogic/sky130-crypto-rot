@@ -764,7 +764,7 @@ def test_power_up_record_carries_the_seeds_klt_ran_and_the_control_that_bit(tmp_
     contexts = []
     writes = _record(tmp_path, monkeypatch, WASM_BYTES,
                      files=[("gate.json", _gate(tmp_path)), ("power-up.json", _power(tmp_path)),
-                            ("powerup-negctl.json", CONTROL_JSON)], contexts=contexts)
+                            ("powerup-negctl-verdict.json", CONTROL_JSON)], contexts=contexts)
     assert len(writes) == 1
     assert contexts[0].power_up == _power(tmp_path) and contexts[0].power_up_control == CONTROL_JSON
     meta = writes[0][3]["power_up"]
@@ -787,7 +787,7 @@ def test_power_up_record_refuses_without_passing_seeds_and_a_caught_control(
     seeded run that failed on a seed."""
     files = [("power-up.json", _power(tmp_path, **power_over))]
     if control is not None:
-        files.append(("powerup-negctl.json", control))
+        files.append(("powerup-negctl-verdict.json", control))
     assert _record(tmp_path, monkeypatch, WASM_BYTES, files=files) == []
     assert f"simulation=pass {verdict} synthesis=ok latches=0 -> FAIL" in capsys.readouterr().out
 
