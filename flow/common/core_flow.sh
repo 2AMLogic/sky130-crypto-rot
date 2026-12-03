@@ -461,7 +461,7 @@ json.dump({"netlist_path": nl,
 # the fault. core_flow_negctl_one checks that the bench catches it (#151).
 # [where] names the scratch (under ${OUT}); it defaults to gate-negctl.
 #
-# With POWER_UP_SEEDS set this is the power-up control (issue #187): the
+# With [where] = powerup-negctl this is the power-up control (issue #187): the
 # request is rendered with the same options.initial_state as the positive run,
 # so every committed seed powers the faulted netlist up the same way, and
 # core_flow_negctl_seeded judges it -- from each seed's OWN results XML, on
@@ -471,7 +471,11 @@ json.dump({"netlist_path": nl,
 # writes, so a control judged that way either passes for the wrong reason or
 # fails for none. Exits 0 only when the bench caught the fault.
 core_flow_gate_negctl() {
-  local where="${5:-gate-negctl}"
+  local where="${5:-gate-negctl}" seeds=""
+  # Only the power-up control is seeded. POWER_UP_SEEDS is set by the core's
+  # run.sh on every invocation, so it cannot select the control: the S-box
+  # control (--gate-level --negative-control) must keep running unseeded.
+  if [ "${where}" = powerup-negctl ]; then seeds="${POWER_UP_SEEDS:-}"; fi
   echo "== gate-level negative control: ${3}, synthesized; the bench must fail =="
   # The derived request lives under OUT, so resolve sources against the original.
   python3 -c '
@@ -498,7 +502,7 @@ with open(out, "w") as fh:
     '"gate negctl synthesis:", d["status"], d["instance_count"], "instances"'
   core_flow_gate_render "${HERE}/sim-request.json" \
     "${OUT}/${where}-synth.json" "${OUT}/${where}/request.json" "${2}" \
-    "${POWER_UP_SEEDS:-}" "${POWER_UP_CLOCK:-}"
+    "${seeds}" "${seeds:+${POWER_UP_CLOCK:-}}"
   # klt anchors a stdin request's artifacts to the working directory (the
   # post-#175 helper shape -- see core_flow_negctl_one's header), so the control
   # runs from ${OUT}/${where}: what klt writes and the helper's CWD-default
@@ -507,7 +511,7 @@ with open(out, "w") as fh:
   # -- stays untouched. The rendered request's sources are absolute, so the cd
   # cannot re-anchor them.
   cd "${OUT}/${where}"
-  if [ -n "${POWER_UP_SEEDS:-}" ]; then
+  if [ -n "${seeds}" ]; then
     core_flow_negctl_seeded request.json "${OUT}/${where}.json" "${OUT}/${where}-synth.json" \
       "${OUT}/powerup-negctl-verdict.json" "gate-level negative control:" 'startup zeroize: [^&]*' \
       "${3}" "${1}"
@@ -711,11 +715,15 @@ for name, report in reports.items():
         log = os.path.join(os.path.dirname(results),
                            os.path.basename(results).replace("results_", "test_", 1)[:-4] + ".log")
         entry = {"seed": run["seed"], "status": run["status"], "results_xml": xml}
-        if os.path.isfile(log):
-            with open(log, encoding="utf-8", errors="replace") as fh:
-                found = re.search(r"POWER-UP seed=%d (.*)" % run["seed"], fh.read())
-            if found:
-                entry["power_up"] = found.group(1)
+        if not os.path.isfile(log):
+            raise SystemExit(f"power-up: {name}: seed {run['seed']}: its log {log} is missing, "
+                             "so the state sampled at the zeroize edge was not read")
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            found = re.search(r"POWER-UP seed=%d (.*)" % run["seed"], fh.read())
+        if not found:
+            raise SystemExit(f"power-up: {name}: seed {run['seed']}: its log {log} has no "
+                             "POWER-UP line, so the state sampled at the zeroize edge was not read")
+        entry["power_up"] = found.group(1)
         runs.append(entry)
     tests = [{k: t[k] for k in ("name", "status", "sim_time_ns", "initial_state_seed")}
              for t in report["tests"]]

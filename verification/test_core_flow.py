@@ -947,3 +947,97 @@ def test_the_control_verdict_is_not_written_over_the_control_report():
     assert seeded.startswith(' request.json "${OUT}/${where}.json" "${OUT}/${where}-synth.json"'), \
         "the klt report is ${OUT}/<where>.json"
     assert '"${OUT}/powerup-negctl-verdict.json"' in seeded, "the verdict is a different file"
+
+
+# --- review of #371: control selection, per-seed evidence, register aliases ---
+
+def _gate_negctl_driver(tmp_path, *, where=None, seeds="1 2"):
+    """Run core_flow_gate_negctl with POWER_UP_SEEDS exported the way aes's run.sh
+    always does, the renderer and judges stubbed to print what they were given."""
+    (tmp_path / "synth-request.json").write_text(json.dumps({"sources": ["part.v"]}))
+    (tmp_path / "part.v").touch()
+    out = tmp_path / "build"
+    out.mkdir(exist_ok=True)
+    done = subprocess.run(["bash", "-ec", '''
+        NAME=core; source "$1"; HERE="$2"; OUT="$3"
+        POWER_UP_SEEDS="$4"; POWER_UP_CLOCK=clk
+        klt() { :; }
+        _json_line() { :; }
+        core_flow_gate_render() { echo "render seeds=[${5:-}] clock=[${6:-}]"; }
+        core_flow_negctl_one() { echo "judge ordinary"; }
+        core_flow_negctl_seeded() { echo "judge seeded"; }
+        core_flow_gate_negctl DEFN testcase corrupt vector "${@:5}"
+    ''', "bash", str(CORE_FLOW), str(tmp_path), str(out), seeds, *([where] if where else [])],
+        capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_the_s_box_control_stays_unseeded_although_the_driver_declares_seeds(tmp_path):
+    """--gate-level --negative-control takes the default scratch; POWER_UP_SEEDS is
+    set on every run.sh invocation and must not turn it into the seeded control."""
+    out = _gate_negctl_driver(tmp_path)
+    assert "render seeds=[] clock=[]" in out and "judge ordinary" in out
+    assert "judge seeded" not in out
+
+
+def test_the_power_up_control_is_seeded(tmp_path):
+    out = _gate_negctl_driver(tmp_path, where="powerup-negctl")
+    assert "render seeds=[1 2] clock=[clk]" in out and "judge seeded" in out
+    assert "judge ordinary" not in out
+
+
+@pytest.mark.parametrize("breakage", ["no-log", "no-line"])
+def test_summary_refuses_a_seed_whose_sampled_state_was_not_logged(tmp_path, breakage):
+    _powerup(tmp_path)
+    log = tmp_path / "build/power-up-test_aes_core/.klt/functional-verification/test_icarus_init_seed2.log"
+    if breakage == "no-log":
+        log.unlink()
+    else:
+        log.write_text("no sampled state here\n")
+    done, _ = _powerup_rerun(tmp_path)
+    assert done.returncode != 0
+    assert "seed 2" in done.stderr and "was not read" in done.stderr
+
+
+def _aes_maker():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("aes_make_record", REPO / "verification/rtl/aes/make_record.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _powerup_doc(power_up_by_seed):
+    runs = [{"seed": s, "status": "pass", "power_up": line} for s, line in power_up_by_seed.items()]
+    return {"testcases": {"test_aes_core": {"runs": runs, "passed_count": 1, "test_count": 1}},
+            "netlist_sha256": "f" * 64, "mode": "random", "seeds": list(power_up_by_seed), "clock": "clk",
+            "state_elements": 559, "d_nets": 559, "sdf": None}
+
+
+_CONTROL = {"detecting": [], "not_detecting": [], "failed_elsewhere": [], "netlist_sha256": "e" * 64,
+            "define": "AES_NEG_PWRUP", "mutation": "omits rk_q", "seeds": [1], "state_elements": 559,
+            "d_nets": 559, "enable_flops": 1, "plain_flops": 1}
+
+
+def test_record_writer_reads_the_netlist_alias_fields_the_bench_emits(tmp_path):
+    """A netlist that drops phase_q/done_q makes the bench log the busy/done aliases;
+    its field names must survive the record writer's whitespace parse."""
+    sys.path.insert(0, str(REPO / "verification/rtl/aes"))
+    bench_src = (REPO / "verification/rtl/aes/test_aes_core.py").read_text()
+    assert 'f"{name}_as_{alias}"' in bench_src
+    line = ("zeroize_at=50.0ns checked_at=70.0ns state_q=0x0 rk_q=0x0 rnd_q=0x0 "
+            "phase_q_as_busy=0x0 done_q_as_done=0x0")
+    text = _aes_maker().powerup_bullets(_powerup_doc({1: line}), _CONTROL)
+    assert "phase_q_as_busy=0x0" in text and "done_q_as_done=0x0" in text
+
+
+@pytest.mark.parametrize("line, complaint", [
+    ("", "no zeroize_at, checked_at"),
+    ("zeroize_at=50.0ns state_q=0x0", "no checked_at"),
+    ("zeroize_at=50.0ns checked_at=70.0ns phase_q (as busy)=0x0", "unparseable"),
+])
+def test_record_writer_refuses_a_seed_without_its_zeroize_edge(line, complaint):
+    with pytest.raises(SystemExit, match=complaint) as err:
+        _aes_maker().powerup_bullets(_powerup_doc({1: line}), _CONTROL)
+    assert "seed 1" in str(err.value)

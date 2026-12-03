@@ -69,10 +69,21 @@ def powerup_bullets(p, c) -> str:
     if p is None:
         return ""
     runs = [r for case in p["testcases"].values() for r in case["runs"]]
-    states = {r["seed"]: dict(tok.split("=", 1) for tok in r.get("power_up", "").split())
-              for r in runs}
-    zeroize_at = sorted({s.get("zeroize_at", "unreadable") for s in states.values()})
-    checked_at = sorted({s.get("checked_at", "unreadable") for s in states.values()})
+    states = {}
+    for r in runs:
+        tokens = r.get("power_up", "").split()
+        bad = [t for t in tokens if "=" not in t]
+        if bad:
+            raise SystemExit(f"power-up record: seed {r['seed']}: unparseable field(s) {bad} "
+                             "in its POWER-UP line")
+        state = dict(t.split("=", 1) for t in tokens)
+        missing = [k for k in ("zeroize_at", "checked_at") if k not in state]
+        if missing:
+            raise SystemExit(f"power-up record: seed {r['seed']}: its POWER-UP line has no "
+                             f"{', '.join(missing)}, so the zeroize edge it sampled is unknown")
+        states[r["seed"]] = state
+    zeroize_at = sorted({s["zeroize_at"] for s in states.values()})
+    checked_at = sorted({s["checked_at"] for s in states.values()})
     per_seed = "; ".join(
         f"seed {r['seed']} {r['status'].upper()} (at the zeroize edge: "
         + ", ".join(_compact(k, v) for k, v in states[r["seed"]].items()

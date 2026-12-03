@@ -71,7 +71,7 @@ class Dut:
             try:
                 out.append((name, getattr(d, name)))
             except AttributeError:
-                out.append((f"{name} (as {alias})", getattr(d, alias)))
+                out.append((f"{name}_as_{alias}", getattr(d, alias)))
         return out
 
     async def idle(self):
