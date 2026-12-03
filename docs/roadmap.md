@@ -122,10 +122,6 @@ gate-level simulation) that the top level will need anyway.
 ## Blocked and waiting
 
 - The register map (#89) landed, so nothing down the T1 chain waits on it; #87 and #88 are closed.
-- Three scope-reduction proposals wait on a maintainer decision: #121 (drop the vendored tiers doc),
-  #129 (unify the two formal harnesses), #134 (drop the three vendored `sky130-modexp` workaround
-  files). #129 and #134 touch the formal and gate-level paths that Now items 5 and 7 use; whichever
-  lands second rebases.
 
 ## Not planned
 
