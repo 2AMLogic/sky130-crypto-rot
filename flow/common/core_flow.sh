@@ -120,7 +120,7 @@ json.dump(doc, sys.stdout, indent=2)' "${1}" "${2}"
 # Derives <base request> + <define> (above) and feeds it to `klt` on stdin, so
 # the corrupted request is never a file in the tree. Relative `sources` paths
 # in a stdin request resolve against the working directory and `klt` writes its
-# artifacts there too -- verified against the pinned klayout-tools 0.8.0 -- and
+# artifacts there too -- verified against klayout-tools 0.8.0 -- and
 # core_flow_setup has already `cd`-ed to the bench's own directory, which is
 # what the tracked request files resolved against. A caller that runs these
 # steps from anywhere else must pass <base request> and <evidence file> to
@@ -467,7 +467,7 @@ with open(out, "w") as fh:
 # carry: the netlist to time. `klt synthesize` writes its netlist into a
 # per-run scratch directory, so the path is read from the synthesis response's
 # netlist_path -- a `{path, scope}` envelope -- rather than hardcoded
-# (verified on the pinned klayout-tools 0.8.0, schema_version 2). scope
+# (verified on klayout-tools 0.8.0, schema_version 2). scope
 # "repo" resolves against REPO_ROOT; anything else refuses rather than feed
 # `klt sta` a path that was never resolved. The derived document is written
 # to ${OUT}: build scratch like the negative-control request, not tracked
