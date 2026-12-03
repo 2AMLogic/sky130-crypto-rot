@@ -52,7 +52,10 @@ first on `$PATH` -- `flow/common/core_flow.sh` (`core_flow_setup`, sourced by
 every `verification/rtl/*/run.sh`), `scripts/ci-verify.sh`,
 `verification/formal/run.sh` and `verification/formal/keyladder/run.sh`.
 `yosys -V` names only the Yosys version, not the embedded ABC mapper, so the
-pin is checked by the sha256 of `yowasp_yosys/yosys.wasm`.
+pin is checked by the sha256 of `yowasp_yosys/yosys.wasm`, read by
+`flow/common/yowasp_digest.py` -- the one reader every record's `yosys_wasm`
+field comes from too, run under the venv's interpreter; a module it cannot
+measure fails the provision rather than passing for a digest (issue #356).
 
 If the system Python lacks `venv`/`ensurepip` (Debian/Ubuntu without
 `python3-venv`), the script falls back to `uv venv --seed`; without either it

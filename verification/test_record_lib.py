@@ -1,7 +1,9 @@
 import ast
+import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -104,6 +106,19 @@ def test_dirty_input_guard_exempts_setup_env_by_name(tmp_path, monkeypatch):
         record_lib.require_clean_inputs(["a.txt"])
 
 
+def test_dirty_input_guard_guards_the_digest_reader(tmp_path, monkeypatch):
+    """The reader decides every record's `yosys_wasm` (issue #356), so an uncommitted
+    edit to it refuses the record; only setup-env.sh is exempt, by name."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    monkeypatch.setattr(record_lib, "REPO", tmp_path)
+    (tmp_path / "flow/common").mkdir(parents=True)
+    (tmp_path / record_lib.YOWASP_DIGEST).write_text("x")
+    with pytest.raises(SystemExit, match="yowasp_digest.py"):
+        record_lib.require_clean_inputs([])
+
+
 def _load(maker: str):
     """The make_record.py at repo-relative `maker`, imported under a unique name."""
     spec = importlib.util.spec_from_file_location(maker.replace("/", "_")[:-3], REPO / maker)
@@ -170,9 +185,11 @@ def test_shared_flow_helpers_are_effective_inputs(maker):
 
     Issue #124 for the first two helpers, #138 for setup-env.sh: every generator
     reports tool pins read out of that file, so every record must hash it.
+    Issue #356 for the digest reader: every record's `yosys_wasm` is read through it.
     """
     effective = _effective(maker)
     assert record_lib.RECORD_LIB in effective
+    assert record_lib.YOWASP_DIGEST in effective
     assert record_lib.SETUP_ENV in effective
     sources = "flow/common/core_flow.sh" in (REPO / Path(maker).parent / "run.sh").read_text()
     assert (record_lib.CORE_FLOW in effective) is sources
@@ -197,6 +214,7 @@ def test_generator_does_not_hand_list_the_shared_helpers(maker):
     assert record_lib.RECORD_LIB not in inputs
     assert record_lib.CORE_FLOW not in inputs
     assert record_lib.NETLIST_PATH not in inputs
+    assert record_lib.YOWASP_DIGEST not in inputs
     assert record_lib.SETUP_ENV not in inputs
 
 
@@ -213,13 +231,15 @@ def test_generator_does_not_slice_its_inputs(maker):
 def test_shared_inputs_appends_the_helpers_and_is_idempotent():
     out = record_lib.shared_inputs(["verification/rtl/aes/run.sh"])
     assert out == ["verification/rtl/aes/run.sh", record_lib.CORE_FLOW,
-                   record_lib.NETLIST_PATH, record_lib.RECORD_LIB, record_lib.SETUP_ENV]
+                   record_lib.NETLIST_PATH, record_lib.RECORD_LIB,
+                   record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
     assert record_lib.shared_inputs(out) == out
 
 
 def test_shared_inputs_omits_core_flow_when_the_flow_does_not_source_it():
     out = record_lib.shared_inputs(["verification/formal/run.sh"])
-    assert out == ["verification/formal/run.sh", record_lib.RECORD_LIB, record_lib.SETUP_ENV]
+    assert out == ["verification/formal/run.sh", record_lib.RECORD_LIB,
+                   record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
 
 
 def test_shared_inputs_derives_core_flow_from_the_derived_run_sh():
@@ -316,6 +336,7 @@ def temp_repo(tmp_path, monkeypatch):
     """A throwaway REPO holding the shared inputs shared_inputs() always adds."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     for rel, text in ((record_lib.RECORD_LIB, "# stand-in for the real record_lib.py\n"),
+                      (record_lib.YOWASP_DIGEST, "# stand-in for the real yowasp_digest.py\n"),
                       (record_lib.SETUP_ENV, "# stand-in for the real setup-env.sh\n")):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text)
@@ -398,6 +419,183 @@ def test_generator_does_not_hand_write_the_klt_provenance_bullet(maker):
     """Five byte-identical copies is what issue #141 found; main() builds it once."""
     text = (REPO / maker).read_text()
     assert "- **klt provenance**: klt `{prov[" not in text
+
+
+# --- the yosys.wasm digest reader (issue #356) -------------------------------
+#
+# flow/common/yowasp_digest.py is exercised as both of its callers run it: as a
+# script, under an interpreter, against a yowasp_yosys package on PYTHONPATH --
+# never imported, because the one-line-plus-exit-status contract is what
+# setup-env.sh and wasm_hash() consume. The interpreter is this test's own run
+# with -S, so whatever the host has installed can stand in neither for the
+# fixture package nor for its absence. The fixture bytes are the ones
+# verification/test_setup_env.py seeds the provisioner's pin with.
+
+READER = REPO / record_lib.YOWASP_DIGEST
+WASM_BYTES = bytes(range(256)) * 6000  # larger than the reader's 1 MiB chunk
+WASM_DIGEST = "sha256:" + hashlib.sha256(WASM_BYTES).hexdigest()
+
+
+def test_record_lib_holds_no_second_wasm_probe():
+    """The embedded command string is gone; the reader is the only measurement."""
+    src = (REPO / record_lib.RECORD_LIB).read_text()
+    assert "import yowasp_yosys" not in src
+    assert record_lib.YOWASP_DIGEST in src
+
+
+def _site(tmp_path: Path, wasm: bytes | None) -> Path:
+    """A PYTHONPATH directory holding a yowasp_yosys package whose module is
+    `wasm`, or one that ships no module when `wasm` is None."""
+    site = tmp_path / "site"
+    (site / "yowasp_yosys").mkdir(parents=True)
+    (site / "yowasp_yosys" / "__init__.py").write_text("")
+    if wasm is not None:
+        (site / "yowasp_yosys" / "yosys.wasm").write_bytes(wasm)
+    return site
+
+
+def _reader(monkeypatch, site: Path, *args: str) -> subprocess.CompletedProcess:
+    monkeypatch.setenv("PYTHONPATH", str(site))
+    return subprocess.run([sys.executable, "-S", str(READER), *args],
+                          capture_output=True, text=True)
+
+
+def test_reader_prints_the_digest_of_the_installed_module(tmp_path, monkeypatch):
+    """Fixture bytes through the real reader: one line, `sha256:<hex>`, exit 0."""
+    proc = _reader(monkeypatch, _site(tmp_path, WASM_BYTES))
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, WASM_DIGEST + "\n", "")
+
+
+def test_reader_refuses_a_package_without_its_module(tmp_path, monkeypatch):
+    """The committed record's failure mode: the module file is gone. One line on
+    stderr naming the path, exit 1, and nothing on stdout to pass for a digest."""
+    site = _site(tmp_path, None)
+    proc = _reader(monkeypatch, site)
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert proc.stderr.strip() == (
+        f"no yosys.wasm at {site / 'yowasp_yosys/yosys.wasm'}; the yowasp_yosys install"
+        " is incomplete -- remove .venv and re-run scripts/setup-env.sh")
+
+
+def test_reader_refuses_when_the_wheel_is_not_installed_for_the_interpreter(tmp_path, monkeypatch):
+    """The compatibility risk issue #356 names: the wheel is installed only in the
+    project venv, so a host Python cannot see it. The reason names that interpreter."""
+    (tmp_path / "empty").mkdir()
+    proc = _reader(monkeypatch, tmp_path / "empty")
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert len(proc.stderr.strip().splitlines()) == 1
+    assert proc.stderr.strip().startswith(f"yowasp_yosys is not installed for {sys.executable};")
+
+
+def test_reader_takes_no_arguments(tmp_path, monkeypatch):
+    proc = _reader(monkeypatch, _site(tmp_path, WASM_BYTES), "--path")
+    assert proc.returncode == 2
+    assert proc.stdout == ""
+    assert proc.stderr.startswith("usage: yowasp_digest.py")
+
+
+def _fake_venv(tmp_path: Path, monkeypatch, wasm: bytes | None) -> Path:
+    """A REPO whose `.venv/bin/python3` runs the real digest reader.
+
+    That interpreter is this test's own with -S, and logs its argv so a test
+    can pin what wasm_hash() ran. Returns the REPO."""
+    repo = tmp_path / "repo"
+    reader = repo / record_lib.YOWASP_DIGEST
+    reader.parent.mkdir(parents=True)
+    shutil.copyfile(READER, reader)
+    python = repo / ".venv/bin/python3"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/argv.log"\n'
+                      f'exec "{sys.executable}" -S "$@"\n')
+    python.chmod(0o755)
+    monkeypatch.setenv("PYTHONPATH", str(_site(tmp_path, wasm)))
+    monkeypatch.setattr(record_lib, "REPO", repo)
+    return repo
+
+
+def test_wasm_hash_is_the_readers_digest_under_the_venv_interpreter(tmp_path, monkeypatch):
+    repo = _fake_venv(tmp_path, monkeypatch, WASM_BYTES)
+    assert record_lib.wasm_hash() == WASM_DIGEST
+    assert (tmp_path / "argv.log").read_text().splitlines() == [str(repo / record_lib.YOWASP_DIGEST)]
+
+
+def test_wasm_hash_refuses_a_module_that_cannot_be_measured(tmp_path, monkeypatch):
+    _fake_venv(tmp_path, monkeypatch, None)
+    with pytest.raises(SystemExit, match=r"refusing to record: no yosys\.wasm at .*/yosys\.wasm"):
+        record_lib.wasm_hash()
+
+
+def test_wasm_hash_refuses_without_a_venv_interpreter(tmp_path, monkeypatch):
+    monkeypatch.setattr(record_lib, "REPO", tmp_path)
+    with pytest.raises(SystemExit, match=r"cannot run .* to read the yosys\.wasm digest, refusing to record"):
+        record_lib.wasm_hash()
+
+
+def test_wasm_hash_refuses_anything_but_a_measured_digest(tmp_path, monkeypatch):
+    """The committed record's exact symptom: the child's first output line was
+    taken as the identity whatever its exit status. Now a non-zero exit refuses
+    even when the output looks like a digest, and a zero exit refuses unless the
+    output is exactly one `sha256:<hex>` line."""
+    reader = _fake_venv(tmp_path, monkeypatch, WASM_BYTES) / record_lib.YOWASP_DIGEST
+    for script in (
+        'import sys; print("Traceback (most recent call last):"); sys.exit(1)\n',
+        'print("Traceback (most recent call last):")\n',
+        'print("sha256:" + "0" * 64); print("sha256:" + "1" * 64)\n',
+    ):
+        reader.write_text(script)
+        with pytest.raises(SystemExit, match="cannot measure the pinned yosys.wasm identity, refusing to record"):
+            record_lib.wasm_hash()
+
+
+def _copy_setup_env(repo: Path) -> None:
+    (repo / "scripts").mkdir()
+    shutil.copyfile(REPO / record_lib.SETUP_ENV, repo / record_lib.SETUP_ENV)
+
+
+def _record(tmp_path: Path, monkeypatch, wasm: bytes | None) -> list:
+    """record_lib.main() for a passing sim+synth run of `aes`, against the fake
+    venv; returns what write_record() was given -- nothing, when the run
+    refused before it. require_clean_inputs() alone is stubbed: the scratch
+    REPO is not a git checkout, and the guard is not what is under test."""
+    repo = _fake_venv(tmp_path, monkeypatch, wasm)
+    _copy_setup_env(repo)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "sim.json").write_text(json.dumps({
+        "status": "pass", "environment": {"engine_version": "13.0", "cocotb_version": "2.1.0"}}))
+    (out_dir / "synth.json").write_text(json.dumps({
+        "status": "ok", "engine_version": "0.68",
+        "structural": {"latches": 0, "comb_loops": 0, "multi_driven": 0},
+        "provenance": {"klt_version": "1.2.3", "pdk": {"name": "sky130A", "version": "v"},
+                       "deck": {"name": "tt", "content_hash": "sha256:d"},
+                       "input": {"content_hash": "sha256:i"}}}))
+    pdk_root = tmp_path / "pdk"
+    (pdk_root / "sky130A").mkdir(parents=True)
+    (pdk_root / "sky130A/SOURCES").write_text("open_pdks " + record_lib.pin("CIEL_SKY130_VERSION") + "\n")
+    writes = []
+    monkeypatch.setattr(record_lib, "require_clean_inputs", lambda *_a, **_k: "0" * 40)
+    monkeypatch.setattr(record_lib, "write_record", lambda *a, **_k: writes.append(a))
+    record_lib.main(name="aes", experiment="exp", inputs=[],
+                    generator=REPO / "verification/rtl/aes/make_record.py", author="test",
+                    body=lambda ctx: "- **Claim**: x\n",
+                    argv=["--out-dir", str(out_dir), "--pdk-root", str(pdk_root)])
+    return writes
+
+
+def test_record_carries_the_digest_the_reader_measured(tmp_path, monkeypatch):
+    writes = _record(tmp_path, monkeypatch, WASM_BYTES)
+    assert len(writes) == 1
+    assert writes[0][3]["tool_versions"]["yosys_wasm"] == WASM_DIGEST
+
+
+def test_failed_digest_measurement_stops_the_record_before_the_write(tmp_path, monkeypatch):
+    """Issue #356's acceptance: an unmeasurable module refuses before write_record(),
+    with the reader's reason -- never a placeholder standing in for the identity."""
+    with pytest.raises(SystemExit, match=r"refusing to record: no yosys\.wasm at"):
+        _record(tmp_path, monkeypatch, None)
+    assert not (tmp_path / "repo/verification").exists()
 
 
 # ---------------------------------------------------------------------------

@@ -221,48 +221,24 @@ if ! "${VENV_PIP}" install --quiet "yowasp-yosys==${YOWASP_YOSYS_VERSION}"; then
   exit 1
 fi
 
-WASM_INFO="$("${VENV_PY}" - <<'PY'
-import hashlib
-import os
-import sys
+# The digest comes from the one reader of that identity,
+# flow/common/yowasp_digest.py -- the same read every record generator puts in
+# its `yosys_wasm` field (issue #356) -- under the venv's interpreter, the only
+# one the wheel is installed for. It prints the digest and nothing else on
+# success; a module it cannot measure is a non-zero exit with the reason on
+# stderr, captured below as the FATAL detail. So nothing that is not a
+# measured `sha256:<hex>` ever reaches the comparison with the pin.
+if ! WASM_SHA="$("${VENV_PY}" "${REPO_ROOT}/flow/common/yowasp_digest.py" 2>&1)"; then
+  echo "FATAL: could not measure the installed YoWASP Yosys WebAssembly module."
+  echo "  detail: ${WASM_SHA}"
+  echo "  -> remove ${VENV_DIR} and re-run this script."
+  exit 1
+fi
 
-try:
-    import yowasp_yosys
-except Exception as exc:  # pragma: no cover - reported, never raised at user
-    print(f"ERROR\t{exc}")
-    sys.exit(0)
-
-path = os.path.join(os.path.dirname(yowasp_yosys.__file__), "yosys.wasm")
-if not os.path.isfile(path):
-    print(f"ERROR\tno yosys.wasm at {path}")
-    sys.exit(0)
-
-digest = hashlib.sha256()
-with open(path, "rb") as handle:
-    for chunk in iter(lambda: handle.read(1 << 20), b""):
-        digest.update(chunk)
-print(f"OK\t{path}\t{digest.hexdigest()}")
-PY
-)"
-
-case "${WASM_INFO}" in
-  OK*)
-    WASM_PATH="$(printf '%s' "${WASM_INFO}" | cut -f2)"
-    WASM_SHA="$(printf '%s' "${WASM_INFO}" | cut -f3)"
-    ;;
-  *)
-    echo "FATAL: could not locate the installed YoWASP Yosys WebAssembly module."
-    echo "  detail: $(printf '%s' "${WASM_INFO}" | cut -f2-)"
-    echo "  -> remove ${VENV_DIR} and re-run this script."
-    exit 1
-    ;;
-esac
-
-if [ "${WASM_SHA}" != "${YOWASP_YOSYS_WASM_SHA256}" ]; then
+if [ "${WASM_SHA}" != "sha256:${YOWASP_YOSYS_WASM_SHA256}" ]; then
   echo "FATAL: pinned Yosys/ABC build identity does NOT match."
-  echo "  module:   ${WASM_PATH}"
   echo "  expected: sha256:${YOWASP_YOSYS_WASM_SHA256}"
-  echo "  actual:   sha256:${WASM_SHA}"
+  echo "  actual:   ${WASM_SHA}"
   echo "  -> this is exactly the failure the pin exists to catch: a different"
   echo "     mapper build maps the same RTL to a different instance count and"
   echo "     can move a timing-closure verdict across the threshold. On the"
@@ -275,7 +251,7 @@ if [ "${WASM_SHA}" != "${YOWASP_YOSYS_WASM_SHA256}" ]; then
   echo "     docs/environment.md together), or remove ${VENV_DIR} and re-run."
   exit 1
 fi
-echo "yosys.wasm: sha256:${WASM_SHA} (matches pin)"
+echo "yosys.wasm: ${WASM_SHA} (matches pin)"
 
 # Expose the pinned build under the plain name `yosys`: klt shells out to
 # `yosys` by name (klayout_tools/synthesize.py runs `["yosys", "-s", script]`),
