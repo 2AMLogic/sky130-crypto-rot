@@ -7,6 +7,8 @@ triage role. Entries are grouped by date, newest first.
 
 ### 2026-12-03
 
+- **PR #363**: fix: pass the gate renderer's program through a quoted heredoc
+- **Issue #362** (closed): Run gate renderer tests through Bash so failed synthesis reports its status
 - **PR #359**: fix: read the yosys.wasm digest through one shared reader that refuses an unmeasurable module
 - **Issue #356** (closed): Share the YoWASP digest reader so a traceback cannot become the recorded mapper identity
 - **PR #358**: docs(roadmap): remove the expired rebase note for #121, #129, #134
