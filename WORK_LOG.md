@@ -5,8 +5,21 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-03
+
+- **PR #359**: fix: read the yosys.wasm digest through one shared reader that refuses an unmeasurable module
+- **Issue #356** (closed): Share the YoWASP digest reader so a traceback cannot become the recorded mapper identity
+- **PR #358**: docs(roadmap): remove the expired rebase note for #121, #129, #134
+- **Issue #357** (closed): Drop the roadmap rebase instruction for three closed proposals
+- **PR #354**: test: move place-and-route checks into their own pytest module
+- **Issue #352** (closed): Isolate place-and-route tests from gate-level bench discovery
+- **PR #349**: fix: validate netlist paths before writing gate summaries
+- **Issue #340** (closed): Use the shared netlist path reader in the gate.json summary writer
+
 ### 2026-12-02
 
+- **PR #353**: refactor(formal): synthesize netlist variants with native klt options
+- **Issue #350** (closed): Retire pre-0.9.2 iverilog -E and source-mutation synthesis workarounds in formal flows
 - **PR #351**: refactor: pass gate-level negative controls through synthesis defines
 - **Issue #343** (closed): Retire the gate-level negative-control Verilog wrapper: pinned klt 0.9.2 supports synthesize defines natively
 - **PR #344**: ci: skip the sky130A PDK restore in the RTL-only verify job
