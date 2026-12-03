@@ -14,10 +14,13 @@ exists because the failure it prevents would otherwise read as a PASS:
 
 They are tested here rather than left to the real runs because the real runs
 take half an hour and are off CI's path, so nothing else would notice if a
-refusal stopped refusing. The two Python snippets are extracted from the shell
-file by name and run exactly as the shell runs them, so the test cannot drift
-from the code: if the snippet is renamed, extraction fails rather than silently
-testing nothing. Standard library plus pytest only.
+refusal stopped refusing. The coverage snippet is extracted from the shell file
+by name and run as Python; the renderer is called through its shell entry point
+so Bash handles the embedded program exactly as a real run does -- extracting
+that one hid a quoting bug the shell hit on every failed synthesis (issue #362).
+Either way the test cannot drift from the code: a renamed or removed snippet
+fails the test rather than silently testing nothing. Standard library plus
+pytest only.
 """
 
 from __future__ import annotations
@@ -130,8 +133,14 @@ def _render(tmp_path, report: Path, base_request: Path, testcase="test_aes_core"
         for name in ("primitives.v", "sky130_fd_sc_hd.v"):
             (models / name).write_text("// model\n")
     out = tmp_path / "gate" / "request.json"
-    return run_snippet("_GATE_RENDER_PY", str(base_request), str(report), str(out),
-                       testcase, str(tmp_path), str(models), str(REPO)), out
+    done = subprocess.run(
+        ["bash", "-eu", "-c",
+         'NAME=aes; source "$1"; HERE="$2"; CELL_MODEL_DIR="$3"; '
+         'core_flow_gate_render "$4" "$5" "$6" "$7"',
+         "bash", str(CORE_FLOW), str(tmp_path), str(models),
+         str(base_request), str(report), str(out), testcase],
+        capture_output=True, text=True)
+    return done, out
 
 
 @pytest.mark.parametrize("base_request", GATE_REQUESTS, ids=lambda p: p.parent.name)
@@ -202,7 +211,9 @@ def test_render_refuses_a_synthesis_that_did_not_succeed(tmp_path):
     report = _synth_report(tmp_path, netlist)
     report.write_text(json.dumps({**json.loads(report.read_text()), "status": "error"}))
     done, out = _render(tmp_path, report, GATE_REQUESTS[0])
-    assert done.returncode != 0 and "not ok" in done.stderr
+    assert done.returncode != 0
+    assert "reports status 'error', not ok" in done.stderr
+    assert "Traceback" not in done.stderr
     assert not out.exists()
 
 
