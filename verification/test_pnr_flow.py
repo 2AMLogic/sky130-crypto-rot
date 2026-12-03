@@ -27,7 +27,10 @@ _KLT_STUB = """#!%(python)s
 # Answers as `klt place-and-route` would for the request it was handed: the
 # stage comes from the request document itself and the input hash from the
 # netlist that document resolves -- so a derived request that stopped
-# resolving the committed netlist fails here, visibly.
+# resolving the committed netlist fails here, visibly. STUB_RESPONSE_PATCH
+# (a JSON object) is merged over that answer, so a refusal case -- an error
+# status, a run that stopped at another stage, incomplete power delivery --
+# is one environment variable away.
 import hashlib, json, os, sys
 with open(os.environ["STUB_LOG"], "a") as fh:
     fh.write("klt " + " ".join(sys.argv[1:]) + "\\n")
@@ -76,6 +79,7 @@ else:
     resp["def_path"] = envelope(paths["def"])
     resp["gds_path"] = envelope(paths["gds"])
     resp["verilog_path"] = envelope(paths["v"])
+resp.update(json.loads(os.environ.get("STUB_RESPONSE_PATCH", "{}")))
 json.dump(resp, sys.stdout, indent=2)
 """
 
@@ -93,7 +97,10 @@ _PY_PROBE_STUB = """#!/usr/bin/env bash
 # `python3 -` (stdin heredoc, the capability probe's exact shape -- nothing
 # else in run.sh invokes it that way) gets the controlled answer; every other
 # invocation is real Python, so the JSON helpers and the request derivation
-# stay code under test.
+# stay code under test. With STUB_PY_LOG set, every invocation is logged
+# first (the probe's included), so a test can count the Python processes
+# run.sh starts and see their arguments.
+[ -z "${STUB_PY_LOG:-}" ] || echo "python3 $*" >> "${STUB_PY_LOG}"
 if [ "$#" -eq 1 ] && [ "$1" = "-" ]; then exit %(probe_rc)s; fi
 exec %(python)s "$@"
 """
@@ -140,9 +147,18 @@ def _pnr_repo(tmp_path, *, probe_rc=0, fresh_rc=0):
     return repo
 
 
-def _pnr_run(repo, tmp_path, *args):
-    """Run the real run.sh from OUTSIDE the repo root, as an operator would."""
+def _pnr_run(repo, tmp_path, *args, response_patch=None, python_log=None):
+    """Run the real run.sh from OUTSIDE the repo root, as an operator would.
+
+    `response_patch` is merged over the klt stub's answer (a refusal case);
+    `python_log` names a file that receives one line per real Python
+    invocation run.sh makes.
+    """
     env = dict(os.environ, STUB_LOG=str(tmp_path / "calls.log"), STUB_REPO=str(repo))
+    if response_patch is not None:
+        env["STUB_RESPONSE_PATCH"] = json.dumps(response_patch)
+    if python_log is not None:
+        env["STUB_PY_LOG"] = str(python_log)
     env.pop("KLT_SIM_BACKEND", None)
     return subprocess.run(
         ["bash", str(repo / "flow/pnr/crypto_rot_top/run.sh"), *args],
@@ -246,6 +262,85 @@ def test_no_mode_is_a_usage_error_not_a_full_route(tmp_path):
     done = _pnr_run(repo, tmp_path)
     assert done.returncode == 2
     assert _pnr_log(tmp_path) == []
+
+
+# --- the response contract: one read, the summary, the three refusals -----
+
+def test_the_response_check_hands_the_response_to_one_python_process(tmp_path):
+    """#372: the status check started Python eight times on success, each
+    process opening the same response document, with status, stage and
+    power read in separate shell-quoted `-c` expressions. One process now
+    loads the document once: the response path and the expected stage are
+    its arguments. The envelope lookups that stage artifacts are a separate
+    helper with its own consumers (#47) and are not counted."""
+    repo = _pnr_repo(tmp_path)
+    python_log = tmp_path / "python-calls.log"
+    done = _pnr_run(repo, tmp_path, "--through-cts", python_log=python_log)
+    assert done.returncode == 0, done.stderr
+    readers = [call for call in python_log.read_text().splitlines()
+               if call.startswith("python3 ") and "pnr.json" in call]
+    checks = [call for call in readers if call.startswith("python3 - ")]
+    assert len(checks) == 1, \
+        f"the status check is one script-on-stdin Python process: {readers}"
+    assert checks[0].endswith("/pnr.json cts"), \
+        "the response path and the expected stage are its arguments"
+
+
+@pytest.mark.parametrize("slack, printed", [(None, "None"), (-1.25, "-1.25")])
+def test_the_summary_reports_the_measurements_with_slack_labelled_pre_route(
+        tmp_path, slack, printed):
+    """The summary the operator reads on success: the measurements as the
+    response states them, the slack labelled a pre-route estimate whatever
+    its value (data only -- STA is #50; no timing claim is graded here), the
+    completed power audit."""
+    repo = _pnr_repo(tmp_path)
+    done = _pnr_run(repo, tmp_path, "--through-cts",
+                    response_patch={"worst_slack_ns": slack})
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    start = lines.index("status: ok stage_reached: cts")
+    assert lines[start:start + 5] == [
+        "status: ok stage_reached: cts",
+        "  die 1.25 um2, core 1.0 um2, utilization 41.7 %",
+        f"  worst setup slack {printed} ns (pre-route estimate, data only; "
+        "STA is #50)",
+        "  power delivery: complete (tapcells 40 endcaps 30 special_nets 2 )",
+        "  warnings: []",
+    ]
+
+
+@pytest.mark.parametrize("mode, expected_stage", [
+    (("--through-cts", "--record"), "cts"),
+    (("--record",), "route"),
+    (("--record", "--local-full-route"), "route"),
+])
+@pytest.mark.parametrize("case", ["error-status", "stage-mismatch",
+                                  "incomplete-power"])
+def test_a_refused_response_exits_one_with_its_diagnostic(
+        tmp_path, mode, expected_stage, case):
+    """The response contract is refused, not half-trusted, on every path
+    that checks it: a non-ok status, a run that reached any stage but
+    exactly the requested one, or incomplete power delivery in the audited
+    DEF each exit 1 with the one diagnostic and record or stage nothing."""
+    stopped = "place" if expected_stage == "cts" else "cts"
+    patch, diagnostic = {
+        "error-status": (
+            {"status": "error"},
+            "pnr: place-and-route did not complete (status error)"),
+        "stage-mismatch": (
+            {"stage_reached": stopped},
+            f"pnr: run stopped at stage {stopped}, not {expected_stage}"),
+        "incomplete-power": (
+            {"power": {"placed": {"status": "partial", "missing": ["tapcells"]}}},
+            "pnr: power delivery incomplete in the audited DEF: ['tapcells']"),
+    }[case]
+    repo = _pnr_repo(tmp_path)
+    done = _pnr_run(repo, tmp_path, *mode, response_patch=patch)
+    assert done.returncode == 1, done.stderr
+    assert done.stderr.splitlines()[-1] == diagnostic
+    assert not (repo / "verification/records").exists(), "nothing is recorded"
+    assert not (repo / "layout/crypto_rot_top.gds").exists(), "nothing is staged"
+    assert not (repo / "layout/place-and-route-envelope.json").exists()
 
 
 # --- the P&R record generator: refusals and the honest-count/label rules ----

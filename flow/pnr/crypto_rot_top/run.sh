@@ -68,9 +68,6 @@ ROUTE_JOB_TIMEOUT_S="${ROUTE_JOB_TIMEOUT_S:-36000}"
 
 fail() { echo "pnr: $*" >&2; exit 1; }
 
-_json_field() {  # _json_field <file> <python print expression over d>
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print('"$2"')' "$1"
-}
 _repo_path() {  # _repo_path <file> <field>: a {path, scope:"repo"} envelope's repo-relative path
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); p=d[sys.argv[2]];
 print(p["path"] if isinstance(p, dict) and p.get("scope") == "repo" else "")' "$1" "$2"
@@ -191,24 +188,37 @@ PY
 # reports success for any stage at or beyond the target, so equality, not
 # membership, is the check); power delivery "complete" in the response's own
 # audit of the DEF. The timing figures print as what they are: pre-route
-# estimates, data only (STA is #50).
+# estimates, data only (STA is #50). One Python process loads the response
+# once and reports the summaries and the refusals from that one document
+# (issue #372: eight shell-quoted expressions each re-opened it before).
 _check_response() {
-  local stage="$1" status placed
-  _json_field "${OUT}/pnr.json" '"status:", d["status"], "stage_reached:", d["stage_reached"]'
-  status="$(_json_field "${OUT}/pnr.json" 'd["status"]')"
-  [ "${status}" = "ok" ] || fail "place-and-route did not complete (status ${status})"
-  [ "$(_json_field "${OUT}/pnr.json" 'd["stage_reached"]')" = "${stage}" ] \
-    || fail "run stopped at stage $(_json_field "${OUT}/pnr.json" 'd["stage_reached"]'), not ${stage}"
-  _json_field "${OUT}/pnr.json" \
-    '"  die", d["die_area_um2"], "um2, core", d["core_area_um2"], "um2, utilization", d["utilization_pct"], "%"'
-  _json_field "${OUT}/pnr.json" \
-    '"  worst setup slack", d.get("worst_slack_ns"), "ns (pre-route estimate, data only; STA is #50)"'
-  placed="$(_json_field "${OUT}/pnr.json" 'd["power"]["placed"]["status"]')"
-  [ "${placed}" = "complete" ] \
-    || fail "power delivery incomplete in the audited DEF: $(_json_field "${OUT}/pnr.json" 'd["power"]["placed"].get("missing")')"
-  _json_field "${OUT}/pnr.json" \
-    '"  power delivery:", d["power"]["placed"]["status"], "(tapcells", d["power"]["placed"].get("tapcells"), "endcaps", d["power"]["placed"].get("endcaps"), "special_nets", d["power"]["placed"].get("special_nets"), ")"'
-  _json_field "${OUT}/pnr.json" '"  warnings:", d["warnings"]'
+  python3 - "${OUT}/pnr.json" "$1" <<'PY'
+import json, sys
+
+response, stage = sys.argv[1], sys.argv[2]
+d = json.load(open(response))
+
+def fail(msg):
+    sys.stdout.flush()  # the summaries printed so far lead the refusal, as before
+    raise SystemExit(f"pnr: {msg}")
+
+print("status:", d["status"], "stage_reached:", d["stage_reached"])
+if d["status"] != "ok":
+    fail(f"place-and-route did not complete (status {d['status']})")
+if d["stage_reached"] != stage:
+    fail(f"run stopped at stage {d['stage_reached']}, not {stage}")
+print("  die", d["die_area_um2"], "um2, core", d["core_area_um2"],
+      "um2, utilization", d["utilization_pct"], "%")
+print("  worst setup slack", d.get("worst_slack_ns"),
+      "ns (pre-route estimate, data only; STA is #50)")
+placed = d["power"]["placed"]
+if placed["status"] != "complete":
+    fail(f"power delivery incomplete in the audited DEF: {placed.get('missing')}")
+print("  power delivery:", placed["status"], "(tapcells", placed.get("tapcells"),
+      "endcaps", placed.get("endcaps"), "special_nets", placed.get("special_nets"),
+      ")")
+print("  warnings:", d["warnings"])
+PY
 }
 
 # _stage_full_route_artifacts -- copy the routed GDS/DEF/post-route netlist
