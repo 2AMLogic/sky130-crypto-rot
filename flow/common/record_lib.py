@@ -25,9 +25,6 @@ from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[2]
 
-_WASM_HASH = ("import hashlib,os,yowasp_yosys as y;print('sha256:'+hashlib.sha256("
-              "open(os.path.join(os.path.dirname(y.__file__),'yosys.wasm'),'rb').read()).hexdigest())")
-
 # The shared flow helpers every record implicitly depends on. No generator lists
 # them in its own INPUTS: shared_inputs() adds them by name, so which files a
 # record hashes and dirty-checks cannot drift between cores. SETUP_ENV is the
@@ -39,7 +36,13 @@ RECORD_LIB = "flow/common/record_lib.py"
 CORE_FLOW = "flow/common/core_flow.sh"
 NETLIST_PATH = "flow/common/netlist_path.py"  # core_flow.sh and check-fresh.sh import it (issue #337)
 CHECK_FRESH = "verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
+# The one reader of the pinned yosys.wasm digest: scripts/setup-env.sh runs it
+# against the pin, wasm_hash() runs it into every record (issue #356).
+YOWASP_DIGEST = "flow/common/yowasp_digest.py"
 SETUP_ENV = "scripts/setup-env.sh"
+
+# What the digest reader prints on success, and nothing else.
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _SOURCES_CORE_FLOW = re.compile(r"^[ \t]*(?:source|\.)[ \t]+\S*" + re.escape(CORE_FLOW), re.M)
 
@@ -104,7 +107,28 @@ def run(*cmd: str) -> str:
 
 
 def wasm_hash() -> str:
-    return run(str(REPO / ".venv/bin/python3"), "-c", _WASM_HASH)
+    """`sha256:<hex>` of the pinned yosys.wasm, through the one reader; or SystemExit.
+
+    flow/common/yowasp_digest.py, run under the venv's interpreter -- the wheel
+    is installed only there -- is the same read scripts/setup-env.sh compares
+    against YOWASP_YOSYS_WASM_SHA256, so a record's `yosys_wasm` is the digest
+    the provisioner verified, not a second measurement of it. Unlike run(),
+    this accepts nothing but a measured digest: a non-zero exit, a missing
+    interpreter, or output of any other shape (issue #356: run() returned the
+    first line of a traceback as the mapper identity) refuses here, and every
+    generator reaches this before write_record().
+    """
+    try:
+        proc = subprocess.run([str(REPO / ".venv/bin/python3"), str(REPO / YOWASP_DIGEST)],
+                              capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise SystemExit(f"cannot run {REPO / '.venv/bin/python3'} to read the yosys.wasm digest, "
+                         f"refusing to record: {exc.strerror or exc}. Run scripts/setup-env.sh.")
+    digest = proc.stdout.strip()
+    if proc.returncode != 0 or not _DIGEST.match(digest):
+        raise SystemExit(f"cannot measure the pinned yosys.wasm identity, refusing to record: "
+                         f"{proc.stderr.strip() or digest or 'no output'}")
+    return digest
 
 
 def check_pdk(pdk_root: Path) -> None:
@@ -190,7 +214,8 @@ def shared_inputs(inputs, generator=None) -> list:
     every pin it reports out of the second. core_flow.sh is added when the flow's own run.sh (one of the derived
     own-directory files) sources it, so the record follows what the flow actually
     runs rather than a hand-copied line. netlist_path.py is added when core_flow.sh
-    is, and also when the check-fresh.sh freshness script is an input, since both import it. Entries
+    is, and also when the check-fresh.sh freshness script is an input, since both import it. yowasp_digest.py,
+    which every record's `yosys_wasm` field is read through, is always added. Entries
     already present are not duplicated, so the result is idempotent, and
     setup-env.sh lands last, after the derived own-directory files and the other
     shared helpers.
@@ -203,7 +228,7 @@ def shared_inputs(inputs, generator=None) -> list:
     # an input whenever either is (a freshness verdict can change with it).
     if extra or CHECK_FRESH in effective:
         extra.append(NETLIST_PATH)
-    for path in own + extra + [RECORD_LIB, SETUP_ENV]:
+    for path in own + extra + [RECORD_LIB, YOWASP_DIGEST, SETUP_ENV]:
         if path not in out:
             out.append(path)
     return out
