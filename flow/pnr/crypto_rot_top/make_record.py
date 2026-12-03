@@ -205,6 +205,11 @@ def record_body(ctx) -> str:
 def write_record(args, pnr: dict, freshness: str) -> int:
     netlist = _netlist_meta(pnr)
     cts_def = _cts_def(pnr)
+    cts_def_meta = {
+        "path": str(cts_def.relative_to(REPO)),
+        "content_hash": sha256_file(cts_def),
+        "placed_instances": count_def_components(cts_def),
+    }
     prov = pnr["provenance"]
     request = json.loads((REPO / REQUEST).read_text())
     versions = rc.tool_versions()
@@ -222,9 +227,7 @@ def write_record(args, pnr: dict, freshness: str) -> int:
     meta_extra = {
         "netlist": netlist,
         "request": {"path": REQUEST, "content_hash": sha256_file(REPO / REQUEST)},
-        "cts_def": {"path": str(cts_def.relative_to(REPO)),
-                    "content_hash": sha256_file(cts_def),
-                    "placed_instances": count_def_components(cts_def)},
+        "cts_def": cts_def_meta,
         "stage": {"target_stage": "cts", "stage_reached": pnr["stage_reached"]},
         "metrics": {key: pnr.get(key) for key in (
             "die_area_um2", "core_area_um2", "utilization_pct",
@@ -241,9 +244,9 @@ def write_record(args, pnr: dict, freshness: str) -> int:
     ctx = SimpleNamespace(
         pnr=pnr, netlist=netlist, freshness=freshness,
         cts_def=cts_def,
-        cts_def_rel=str(cts_def.relative_to(REPO)),
-        cts_def_hash=sha256_file(cts_def),
-        instances=count_def_components(cts_def),
+        cts_def_rel=cts_def_meta["path"],
+        cts_def_hash=cts_def_meta["content_hash"],
+        instances=cts_def_meta["placed_instances"],
         utilization_pct=request["floorplan"]["utilization_pct"],
         clock_ns=request["constraints"]["clock_period_ns"],
         tools_bullet=tools_bullet,
