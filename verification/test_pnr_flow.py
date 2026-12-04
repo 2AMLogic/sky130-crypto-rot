@@ -367,6 +367,104 @@ def test_count_def_components_reads_the_components_section(tmp_path):
         mod.count_def_components(d)
 
 
+_PEAK_PROBE = """
+import importlib.util, pathlib, sys, tracemalloc
+spec = importlib.util.spec_from_file_location("pnr_make_record", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+tracemalloc.start()
+tracemalloc.reset_peak()
+count = mod.count_def_components(pathlib.Path(sys.argv[2]))
+print(count, tracemalloc.get_traced_memory()[1])
+"""
+
+
+def _def_with_components(path, n):
+    path.write_text(f"COMPONENTS {n} ;\n" + "".join(
+        f"- inst_{i:06d} sky130_fd_sc_hd__buf_1 + PLACED ( "
+        f"{1000 + i % 900} {2000 + i // 900} ) N ;\n" for i in range(n))
+        + "END COMPONENTS\n" + f"NETS {n} ;\n" + "".join(
+        f"- net_{i:06d} ( PIN inst_{i:06d}/A ) ( PIN inst_{(i + 1) % n:06d}/X )\n"
+        for i in range(n)) + "END NETS\nEND DESIGN\n")
+    return path.stat().st_size
+
+
+def _counter_peak(path):
+    """(count, peak bytes) of one count_def_components call, measured in a
+    child process that starts tracing only after the module is loaded: no
+    earlier allocation (fixture construction, pytest, an ambient
+    PYTHONTRACEMALLOC) reaches the measurement."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONTRACEMALLOC"}
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _PEAK_PROBE,
+         str(REPO / "flow/pnr/crypto_rot_top/make_record.py"), str(path)],
+        capture_output=True, text=True, env=env, check=True)
+    count, peak = done.stdout.split()
+    return int(count), int(peak)
+
+
+def test_count_def_components_never_materialises_the_def(tmp_path):
+    """#377: the count reads one line at a time, so its peak allocation does
+    not grow with the file. The whole-file read it replaces -- one string
+    plus a line list -- grew ~2.8x the DEF's growth.
+
+    Two DEFs on the same filesystem are counted; whatever the IO buffer costs
+    (it follows the filesystem's block size) is the same for both, so only
+    growth with file size is bounded, and a fixed ceiling is not needed."""
+    small, large = tmp_path / "small.def", tmp_path / "large.def"
+    n_small, n_large = 10_000, 40_000
+    growth_bytes = (_def_with_components(large, n_large)
+                    - _def_with_components(small, n_small))
+    count_small, peak_small = _counter_peak(small)
+    count_large, peak_large = _counter_peak(large)
+    assert (count_small, count_large) == (n_small, n_large)
+    growth = peak_large - peak_small
+    assert growth < growth_bytes // 50, (
+        f"peak grew {growth} B ({peak_small} -> {peak_large}) "
+        f"for {growth_bytes} B more DEF")
+
+
+def test_count_def_components_stops_at_the_terminator(tmp_path):
+    """#377: iteration stops at END COMPONENTS; a tail well past the read-ahead is never decoded.
+
+    The tail is a NETS section whose `- ` entries would count as components
+    were the scan to continue, then bytes no UTF-8 reader can decode, well
+    past any read-ahead. The control shows the whole-file reader fails on
+    them; under a locale that decodes every byte the premise is unavailable.
+    """
+    mod = _pnr_record_module()
+    d = tmp_path / "top.cts.def"
+    d.write_bytes(b"COMPONENTS 2 ;\n- a sky130_fd_sc_hd__buf_1 ;\n"
+                  b"- b sky130_fd_sc_hd__dfxtp_1 ;\nEND COMPONENTS\n"
+                  + b"- net ( PIN a/A ) ( PIN b/D )\n" * 4096 + b"\xff\xfe")
+    try:
+        d.read_text()
+    except UnicodeDecodeError:
+        pass
+    else:
+        pytest.skip("the locale encoding decodes every byte: no undecodable tail")
+    assert mod.count_def_components(d) == 2
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("COMPONENTS 0 ;\nEND COMPONENTS\nEND DESIGN\n", 0),
+    ("VERSION 5.8 ;\r\nCOMPONENTS 3 ;\r\n"
+     "  - a sky130_fd_sc_hd__buf_1 + PLACED ( 1 2 ) N ;\r\n"
+     "- b sky130_fd_sc_hd__buf_2\r\n  + PLACED ( 3 4 ) FS ;\r\n"
+     "- c sky130_fd_sc_hd__dfxtp_1 ;\r\n"
+     "END COMPONENTS\r\n- d not_a_component ;\r\nEND DESIGN\r\n", 3),
+], ids=["empty section", "CRLF: indented entry, continuation, entry past the terminator"])
+def test_count_def_components_counts_empty_and_crlf_sections(tmp_path, text, expected):
+    """#377: an empty section counts zero; CRLF input counts an indented
+    entry and a placement continuation once each, and an entry after the
+    terminator stays outside the count. Written as bytes so the CRLF
+    survives on every platform."""
+    mod = _pnr_record_module()
+    d = tmp_path / "top.cts.def"
+    d.write_bytes(text.encode())
+    assert mod.count_def_components(d) == expected
+
+
 def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
     """#368: the metadata's DEF digest and instance count are the prose's.
 

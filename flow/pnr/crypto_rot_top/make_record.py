@@ -76,16 +76,25 @@ def count_def_components(path: Path) -> int:
     query would count -- klt 0.8.0 does not thread a placed-instance number
     through its response (its own module docstring says so), so the DEF the
     response itself points at is the honest source.
+
+    Read one line at a time, stopping at `END COMPONENTS` (issue #377):
+    the committed record's DEF holds 134,465 components, and reading such
+    a file whole -- one string plus a line list -- peaked at ~34 MB (a
+    fixture of that shape, #377) to produce one integer. Iteration stops
+    at the terminator, though the text reader may decode part of the tail
+    when it fills its buffer; the record's DEF digest is a separate
+    whole-file hash.
     """
     count, inside = 0, False
-    for line in path.read_text().splitlines():
-        if line.startswith("COMPONENTS "):
-            inside = True
-            continue
-        if line.startswith("END COMPONENTS"):
-            break
-        if inside and line.lstrip().startswith("-"):
-            count += 1
+    with path.open() as lines:
+        for line in lines:
+            if line.startswith("COMPONENTS "):
+                inside = True
+                continue
+            if line.startswith("END COMPONENTS"):
+                break
+            if inside and line.lstrip().startswith("-"):
+                count += 1
     if not inside:
         raise SystemExit(f"pnr: {path} has no COMPONENTS section to count")
     return count
