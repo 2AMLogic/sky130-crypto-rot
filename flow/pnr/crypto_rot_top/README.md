@@ -28,8 +28,9 @@ each record names the build it ran from the response's `engine_version`).
 The stale-netlist guard (`check-fresh.sh`) runs **first** on every path
 that starts OpenROAD, and the netlist hash it verified binds every artifact
 of the run. `--through-cts` derives the stage bound (`target_stage: "cts"`)
-from the committed request into build scratch — the derived document's
-netlist path is re-anchored and hash-verified to name the committed bytes.
+from the committed request into build scratch. For both CTS and batch,
+the runner uses `cmp -s` to check that the input matches the committed netlist
+byte for byte, then writes the committed netlist's relative path into the derived request.
 Bare `--record` is the **full-route** contract for #47: an explicit
 `--backend batch` with `batch.job_timeout_s` (default 36000 s) sized above
 the measured route time (4.5–6 h wall estimated from two unfinished runs,

@@ -128,19 +128,16 @@ _freshness() {
 # batch block are derived into build scratch instead of tracking a second
 # copy that can drift. The derivation must not lose the property the
 # committed request has -- a tree-relative netlist path that resolves to the
-# committed bytes -- so it is re-anchored to the derived document's own
-# directory and verified against the committed netlist's hash here, before
-# any OpenROAD starts on it.
+# committed bytes -- so compare the input byte for byte and re-anchor the
+# committed path to the derived document's directory before OpenROAD starts.
 _derive_request() {
   python3 - "${REPO_ROOT}/${REQUEST}" "$@" <<'PY'
-import hashlib, json, os, sys
+import json, os, subprocess, sys
 src, dst = sys.argv[1], sys.argv[2]
 doc = json.load(open(src))
 for kv in sys.argv[3:]:
     key, _, value = kv.partition("=")
     doc[key] = json.loads(value)
-def sha(path):
-    return hashlib.sha256(open(path, "rb").read()).hexdigest()
 base = os.path.dirname(os.path.abspath(src))
 resolved = doc["netlist"]
 if not os.path.isabs(resolved):
@@ -151,9 +148,13 @@ committed = os.path.join(root, "verification", "rtl", "crypto_rot_top",
 if not os.path.isfile(resolved):
     raise SystemExit(f"pnr: the request's netlist {doc['netlist']!r} does not "
                      f"resolve from {src}")
-if sha(resolved) != sha(committed):
+cmp_rc = subprocess.run(["cmp", "-s", resolved, committed]).returncode
+if cmp_rc == 1:
     raise SystemExit(f"pnr: the request's netlist {doc['netlist']!r} is not "
                      f"the committed {committed}")
+if cmp_rc != 0:
+    raise SystemExit(f"pnr: could not compare {resolved} with {committed} "
+                     f"(cmp exit {cmp_rc})")
 rel = os.path.relpath(committed, os.path.dirname(os.path.abspath(dst)))
 doc["netlist"] = rel
 os.makedirs(os.path.dirname(dst), exist_ok=True)
