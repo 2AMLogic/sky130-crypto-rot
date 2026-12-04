@@ -194,6 +194,43 @@ def test_through_cts_bounds_the_stage_and_guards_freshness_first(tmp_path):
     assert pnr["stage_reached"] == "cts"
 
 
+def test_derived_request_checks_copy_bytes_and_uses_the_committed_path(tmp_path):
+    repo = _pnr_repo(tmp_path)
+    committed = repo / PNR_NETLIST
+    request = repo / "layout/place-and-route.json"
+    copy = request.parent / "netlist copy.v"
+    shutil.copy2(committed, copy)
+    doc = json.loads(request.read_text())
+    doc["netlist"] = copy.name
+    request.write_text(json.dumps(doc))
+
+    done = _pnr_run(repo, tmp_path, "--through-cts")
+    assert done.returncode == 0, done.stderr
+    derived = _pnr_out(repo, "cts-request.json")
+    netlist = json.loads(derived.read_text())["netlist"]
+    assert (derived.parent / netlist).resolve() == committed
+
+    with copy.open("r+b") as fh:
+        fh.write(b"X")
+    shutil.copystat(committed, copy)
+    (tmp_path / "calls.log").unlink()
+    done = _pnr_run(repo, tmp_path, "--through-cts")
+    assert done.returncode != 0
+    assert "is not the committed" in done.stderr
+    assert _pnr_log(tmp_path) == ["freshness-guard-ran"]
+
+
+def test_cmp_error_stops_dispatch(tmp_path):
+    repo = _pnr_repo(tmp_path)
+    cmp_stub = repo / ".venv/bin/cmp"
+    cmp_stub.write_text("#!/bin/sh\nexit 2\n")
+    cmp_stub.chmod(0o755)
+    done = _pnr_run(repo, tmp_path, "--record")
+    assert done.returncode != 0
+    assert "cmp exit 2" in done.stderr
+    assert _pnr_log(tmp_path) == ["freshness-guard-ran"]
+
+
 def test_a_stale_netlist_prevents_any_invocation_and_record(tmp_path):
     repo = _pnr_repo(tmp_path, fresh_rc=3)
     done = _pnr_run(repo, tmp_path, "--through-cts", "--record")
