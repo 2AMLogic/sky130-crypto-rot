@@ -4,7 +4,7 @@ This snapshot records GitHub labels at the time shown below. The Guide regenerat
 the region between the markers. For project milestones, see the [roadmap](docs/roadmap.md).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-03T20:23:38Z (snapshot; compare against live labels)_
+_Generated: 2026-12-04T02:54:56Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -39,9 +39,8 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#187**: Test the AES core’s single-edge zeroize contract from seeded gate-level power-up states
-- **#191**: Gate-level AC5 coverage check misses parameterized @cocotb.test(...) decorators
 - **#296**: T1 item 5, functional half: commit the klt functional-verification JSON report for the top-level suite (needs no layout)
+- **#303**: core_flow.sh comments still name klayout-tools 0.8.0 as the pin after the 0.9.2 re-pin
 
 ## PRs Awaiting Review
 
@@ -61,8 +60,6 @@ Issues carrying `loom:curated`.
 
 - **#3**: Track the gap to T1 (klayout-tools design-evidence-tiers.md) *(curated)*
 - **#47**: T1 item 2 (layout): routed crypto_rot_top GDS from a committed klt place-and-route flow *(curated)* *(held)*
-- **#187**: Test the AES core’s single-edge zeroize contract from seeded gate-level power-up states *(curated)*
-- **#191**: Gate-level AC5 coverage check misses parameterized @cocotb.test(...) decorators *(curated)*
 - **#283**: Merge queue: add the merge_group trigger and adapt the PR-metadata gates *(curated)* *(held)*
 - **#296**: T1 item 5, functional half: commit the klt functional-verification JSON report for the top-level suite (needs no layout) *(curated)*
 - **#303**: core_flow.sh comments still name klayout-tools 0.8.0 as the pin after the 0.9.2 re-pin *(curated)*
@@ -83,11 +80,11 @@ _None._
 | Very important | 0 |
 | Important | 1 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 3 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 7 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 7 |
+| Curated | 5 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->

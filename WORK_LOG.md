@@ -5,8 +5,20 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-04
+
+- **PR #371**: feat(verification): test the AES core's single-edge zeroize from seeded gate-level power-up states
+- **Issue #187** (closed): Test the AES core’s single-edge zeroize contract from seeded gate-level power-up states
+- **PR #375**: fix: discover gate-level testcases with an ast walk, not a regex
+- **Issue #191** (closed): Gate-level AC5 coverage check misses parameterized @cocotb.test(...) decorators
+
 ### 2026-12-03
 
+- **PR #374**: chore(loom): resync installed Loom to v0.20.84
+- **PR #373**: refactor: read the place-and-route response once in the status check
+- **Issue #372** (closed): Read the place-and-route response once in the runner’s status check
+- **PR #370**: refactor: reuse the CTS DEF digest and instance count in the P&R record prose
+- **Issue #368** (closed): Reuse the CTS DEF digest and instance count in the record prose
 - **PR #366**: chore(loom): resync installed Loom to v0.20.82
 - **PR #361**: chore(loom): resync installed Loom to v0.20.78
 - **PR #363**: fix: pass the gate renderer's program through a quoted heredoc
