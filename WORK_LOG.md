@@ -7,6 +7,7 @@ triage role. Entries are grouped by date, newest first.
 
 ### 2026-12-04
 
+- **PR #383**: chore(loom): resync installed Loom to v0.20.87
 - **PR #379**: chore(loom): resync installed Loom to v0.20.86
 - **PR #378**: perf(pnr): stream the CTS DEF when counting placed instances
 - **Issue #377** (closed): Stream the CTS DEF when counting placed instances
