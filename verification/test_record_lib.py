@@ -2,6 +2,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -117,6 +118,59 @@ def test_dirty_input_guard_guards_the_digest_reader(tmp_path, monkeypatch):
     (tmp_path / record_lib.YOWASP_DIGEST).write_text("x")
     with pytest.raises(SystemExit, match="yowasp_digest.py"):
         record_lib.require_clean_inputs([])
+
+
+_HASH_PROBE = """
+import pathlib, sys, tracemalloc
+sys.path.insert(0, sys.argv[1])
+import record_lib
+tracemalloc.start()
+tracemalloc.reset_peak()
+digest = record_lib.sha256(pathlib.Path(sys.argv[2]))
+print(digest, tracemalloc.get_traced_memory()[1])
+"""
+
+_CHUNK = record_lib._HASH_CHUNK
+_ALL_BYTES = bytes(range(256))
+
+
+def _sha256_peak(path: Path) -> tuple[str, int]:
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONTRACEMALLOC"}
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _HASH_PROBE,
+         str(REPO / "flow/common"), str(path)],
+        capture_output=True, text=True, env=env, check=True)
+    digest, peak = done.stdout.split()
+    return digest, int(peak)
+
+
+@pytest.mark.parametrize("size", [0, 1, _CHUNK - 1, _CHUNK, _CHUNK + 1, 3 * _CHUNK + 1],
+                         ids=["empty", "one byte", "chunk-1", "chunk", "chunk+1", "3 chunks+1"])
+def test_sha256_is_the_digest_of_every_byte_through_eof(tmp_path, size):
+    path = tmp_path / "input.bin"
+    path.write_bytes((_ALL_BYTES * (size // 256 + 1))[:size])
+    assert record_lib.sha256(path) == \
+        "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_sha256_peak_does_not_grow_with_the_file(tmp_path):
+    small, large = tmp_path / "small.bin", tmp_path / "large.bin"
+    small.write_bytes(b"\x00" * _CHUNK)
+    large.write_bytes(b"\x00" * (64 * _CHUNK))
+    growth_bytes = large.stat().st_size - small.stat().st_size
+    digest_small, peak_small = _sha256_peak(small)
+    digest_large, peak_large = _sha256_peak(large)
+    assert digest_small == record_lib.sha256(small)
+    assert digest_large == record_lib.sha256(large)
+    growth = peak_large - peak_small
+    assert growth < growth_bytes // 50, (
+        f"peak grew {growth} B ({peak_small} -> {peak_large}) "
+        f"for {growth_bytes} B more input")
+
+
+def test_sha256_of_a_missing_file_raises_file_not_found(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        record_lib.sha256(tmp_path / "gone.bin")
 
 
 def _load(maker: str):

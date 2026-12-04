@@ -29,7 +29,6 @@ recorded as data and never graded.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -62,10 +61,6 @@ INPUTS = (
     CHECK_FRESH,
     SPEC,
 )
-
-
-def sha256_file(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def count_def_components(path: Path) -> int:
@@ -135,7 +130,7 @@ def _netlist_meta(pnr: dict) -> dict:
     """The committed netlist's meta, after refusing unless the flow placed
     exactly it: the response's pinned input hash must equal the committed
     netlist's bytes AND its committed envelope's pin."""
-    net_hash = sha256_file(REPO / NETLIST)
+    net_hash = rc.sha256(REPO / NETLIST)
     pinned = json.loads((REPO / NETLIST_ENVELOPE).read_text()).get(
         "netlist_sha256", "")
     if pinned.removeprefix("sha256:") != net_hash.removeprefix("sha256:"):
@@ -216,7 +211,7 @@ def write_record(args, pnr: dict, freshness: str) -> int:
     cts_def = _cts_def(pnr)
     cts_def_meta = {
         "path": str(cts_def.relative_to(REPO)),
-        "content_hash": sha256_file(cts_def),
+        "content_hash": rc.sha256(cts_def),
         "placed_instances": count_def_components(cts_def),
     }
     prov = pnr["provenance"]
@@ -235,7 +230,7 @@ def write_record(args, pnr: dict, freshness: str) -> int:
     )
     meta_extra = {
         "netlist": netlist,
-        "request": {"path": REQUEST, "content_hash": sha256_file(REPO / REQUEST)},
+        "request": {"path": REQUEST, "content_hash": rc.sha256(REPO / REQUEST)},
         "cts_def": cts_def_meta,
         "stage": {"target_stage": "cts", "stage_reached": pnr["stage_reached"]},
         "metrics": {key: pnr.get(key) for key in (

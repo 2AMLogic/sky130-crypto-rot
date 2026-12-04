@@ -222,3 +222,14 @@ def test_unconstrained_sta_still_refuses(scratch, capsys):
     path = scratch / "flow/build/aes/sta.json"
     path.write_text(json.dumps({"status": "ok", "timing_status": "unconstrained"}))
     _refuses(capsys, "timing_status is 'unconstrained'")
+
+
+def test_a_change_past_the_first_read_still_refuses(scratch, capsys):
+    source = scratch / "rtl/aes/aes_core.v"
+    head = b"module aes_core; //" + b" " * (3 * record_lib._HASH_CHUNK)
+    source.write_bytes(head + b"\nendmodule\n")
+    _run_writer(scratch, "aes")
+    assert len(_load()) == 2
+    source.write_bytes(head + b"\nendmodule // changed\n")
+    _refuses(capsys, "rtl/aes/aes_core.v",
+             "re-run verification/rtl/aes/run.sh --timing first")
