@@ -583,6 +583,13 @@ def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
         "the prose names the metadata's DEF and digest"
     assert f"{cts['placed_instances']} placed instances" in written["body"], \
         "and reports the metadata's count"
+    claim = next(line for line in written["body"].splitlines()
+                 if line.startswith("- **Claim**:"))
+    assert "verified to name the same committed bytes" in claim, \
+        "#390: the Claim describes the runner's byte-for-byte check"
+    assert "by hash" not in claim, "and names no comparison algorithm"
+    assert f"(`{mod.NETLIST}`, sha256:{'1' * 64})" in claim, \
+        "the netlist digest stays beside the path"
 
 
 def test_the_record_writer_holds_no_second_file_hasher():
