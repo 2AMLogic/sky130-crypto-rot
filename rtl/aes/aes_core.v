@@ -773,7 +773,9 @@ module aes_core (
     always @(posedge clk) begin
         if (zeroize) begin
             state_q <= 128'd0;
+`ifndef AES_NEG_PWRUP
             rk_q    <= 128'd0;
+`endif
             rnd_q   <= 4'd0;
             phase_q <= IDLE;
             done_q  <= 1'b0;
