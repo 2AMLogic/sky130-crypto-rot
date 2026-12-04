@@ -7,6 +7,8 @@ triage role. Entries are grouped by date, newest first.
 
 ### 2026-12-04
 
+- **PR #378**: perf(pnr): stream the CTS DEF when counting placed instances
+- **Issue #377** (closed): Stream the CTS DEF when counting placed instances
 - **PR #371**: feat(verification): test the AES core's single-edge zeroize from seeded gate-level power-up states
 - **Issue #187** (closed): Test the AES core’s single-edge zeroize contract from seeded gate-level power-up states
 - **PR #375**: fix: discover gate-level testcases with an ast walk, not a regex
