@@ -317,14 +317,31 @@ PY
 # own proof that its names resolved in the netlist, and the only way to leave
 # the criterion unmet is to leave a testcase out silently.
 #
-# So that is what is checked: every @cocotb.test() in the bench module must be
-# either in GATE_TESTCASES or declared in GATE_EXCLUDED as "<name>=<reason>".
-# Adding a testcase to a bench then fails the gate-level run until someone
-# decides which it is, and the reason reaches the record instead of a gap.
+# So that is what is checked: every function in the bench module carrying a
+# @cocotb.test decorator -- bare, @cocotb.test(), or called with arguments --
+# must be either in GATE_TESTCASES or declared in GATE_EXCLUDED as
+# "<name>=<reason>". Adding a testcase to a bench then fails the gate-level run
+# until someone decides which it is, and the reason reaches the record instead
+# of a gap.
+#
+# The decorators are read with an ast walk rather than a regex over the source.
+# A regex sees only the spellings it was written for: the first one matched
+# @cocotb.test() alone, so a testcase decorated any other way (a timeout, or
+# the bare @cocotb.test cocotb 2.1 also accepts) landed in neither list and the
+# check printed "none excluded" over it (issue #191). The bench is parsed, never
+# imported, so this needs no cocotb installed.
 _GATE_COVERAGE_PY='
-import re, sys
+import ast, sys
 bench, run_names, excluded = sys.argv[1:4]
-found = set(re.findall(r"@cocotb\.test\(\)\s*\n\s*async def (\w+)", open(bench).read()))
+found = set()
+for node in ast.walk(ast.parse(open(bench).read(), filename=bench)):
+    if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
+        continue
+    for deco in node.decorator_list:
+        target = deco.func if isinstance(deco, ast.Call) else deco
+        if (isinstance(target, ast.Attribute) and target.attr == "test"
+                and isinstance(target.value, ast.Name) and target.value.id == "cocotb"):
+            found.add(node.name)
 run = set(run_names.split())
 if not run:
     raise SystemExit("gate-level: GATE_TESTCASES is empty -- a gate-level run with "
