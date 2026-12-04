@@ -22,7 +22,6 @@ verification/records/keyladder-formal/records/. Standard library only.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -141,8 +140,8 @@ def main() -> int:
 
     latency = int(m.group(1))
     record_lib.check_pdk(args.pdk_root)
-    z3_sha = hashlib.sha256((REPO / ".venv/bin/z3").read_bytes()).hexdigest()
-    if z3_sha != pin("Z3_BIN_SHA256"):
+    z3_digest = record_lib.sha256(REPO / ".venv/bin/z3")
+    if z3_digest.removeprefix("sha256:") != pin("Z3_BIN_SHA256"):
         raise SystemExit("z3 binary does not match the pin; refusing to record")
     rev = record_lib.require_clean_inputs(INPUTS, generator=__file__)
     tv = record_lib.tool_versions()
@@ -153,7 +152,7 @@ def main() -> int:
         "sby": "SymbiYosys from the yowasp-yosys wheel (yowasp-sby)",
         "z3": run(str(REPO / ".venv/bin/z3"), "--version"),
         "z3_solver_wheel": pin("Z3_SOLVER_VERSION"),
-        "z3_binary": "sha256:" + z3_sha,
+        "z3_binary": z3_digest,
         "klt_pin": tv["klt_pin"],
         "icarus": tv["icarus"],
         "python": tv["python"],
