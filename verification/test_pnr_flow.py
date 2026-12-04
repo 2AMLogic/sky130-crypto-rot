@@ -478,8 +478,9 @@ def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "REPO", tmp_path)
     cts_def = tmp_path / "flow/build/pnr/crypto_rot_top/.klt/top.cts.def"
     cts_def.parent.mkdir(parents=True)
-    cts_def.write_text("COMPONENTS 2 ;\n- a sky130_fd_sc_hd__buf_1 ;\n"
-                       "- b sky130_fd_sc_hd__dfxtp_1 ;\nEND COMPONENTS\n")
+    cts_def.write_bytes(b"COMPONENTS 2 ;\n- a sky130_fd_sc_hd__buf_1 ;\n"
+                        b"- b sky130_fd_sc_hd__dfxtp_1 ;\nEND COMPONENTS\n"
+                        + b"- net ( PIN a/A ) ( PIN b/D )\n" * 4096 + b"\xff\xfe")
     (tmp_path / "layout").mkdir()
     (tmp_path / "layout/place-and-route.json").write_text(json.dumps(
         {"floorplan": {"utilization_pct": 40},
@@ -518,7 +519,7 @@ def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
     def fake_write_record(experiment, rev, inputs, meta_extra, body, generator):
         written.update(meta=meta_extra, body=body)
 
-    monkeypatch.setattr(mod, "sha256_file", spy(hashed, mod.sha256_file))
+    monkeypatch.setattr(mod.rc, "sha256", spy(hashed, mod.rc.sha256))
     monkeypatch.setattr(mod, "count_def_components",
                         spy(counted, mod.count_def_components))
     monkeypatch.setattr(mod, "_netlist_meta", lambda pnr: {
@@ -545,6 +546,12 @@ def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
         "the prose names the metadata's DEF and digest"
     assert f"{cts['placed_instances']} placed instances" in written["body"], \
         "and reports the metadata's count"
+
+
+def test_the_record_writer_holds_no_second_file_hasher():
+    src = (REPO / "flow/pnr/crypto_rot_top/make_record.py").read_text()
+    assert "hashlib" not in src
+    assert "rc.sha256(" in src
 
 
 def test_the_record_refuses_a_run_that_stopped_short_of_cts(tmp_path, capsys):
