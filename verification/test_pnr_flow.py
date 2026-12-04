@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -365,6 +366,75 @@ def test_count_def_components_reads_the_components_section(tmp_path):
     d.write_text("VERSION 5.8 ;\nEND DESIGN\n")
     with pytest.raises(SystemExit, match="COMPONENTS"):
         mod.count_def_components(d)
+
+
+def test_count_def_components_never_materialises_the_def(tmp_path):
+    """#377: the count reads one line at a time, so its peak allocation is a
+    file-size-independent residue (the IO buffers and one line at a time),
+    not the file. The whole-file read it replaces -- one string plus a line
+    list -- peaked at ~2.8x the DEF's size. tracemalloc is on only around
+    the counter call."""
+    mod = _pnr_record_module()
+    d = tmp_path / "top.cts.def"
+    n = 20_000
+    d.write_text(f"COMPONENTS {n} ;\n" + "".join(
+        f"- inst_{i:06d} sky130_fd_sc_hd__buf_1 + PLACED ( "
+        f"{1000 + i % 900} {2000 + i // 900} ) N ;\n" for i in range(n))
+        + "END COMPONENTS\n" + f"NETS {n} ;\n" + "".join(
+        f"- net_{i:06d} ( PIN inst_{i:06d}/A ) ( PIN inst_{(i + 1) % n:06d}/X )\n"
+        for i in range(n)) + "END NETS\nEND DESIGN\n")
+    size = d.stat().st_size
+    tracing = tracemalloc.is_tracing()
+    tracemalloc.start()
+    try:
+        count = mod.count_def_components(d)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not tracing:
+            tracemalloc.stop()
+    assert count == n
+    assert peak < size // 50, f"peak {peak} B against a {size} B DEF"
+
+
+def test_count_def_components_stops_at_the_terminator(tmp_path):
+    """#377: nothing after END COMPONENTS is read, let alone decoded.
+
+    The tail is a NETS section whose `- ` entries would count as components
+    were the scan to continue, then bytes no UTF-8 reader can decode, well
+    past any read-ahead. The control shows the whole-file reader fails on
+    them; under a locale that decodes every byte the premise is unavailable.
+    """
+    mod = _pnr_record_module()
+    d = tmp_path / "top.cts.def"
+    d.write_bytes(b"COMPONENTS 2 ;\n- a sky130_fd_sc_hd__buf_1 ;\n"
+                  b"- b sky130_fd_sc_hd__dfxtp_1 ;\nEND COMPONENTS\n"
+                  + b"- net ( PIN a/A ) ( PIN b/D )\n" * 4096 + b"\xff\xfe")
+    try:
+        d.read_text()
+    except UnicodeDecodeError:
+        pass
+    else:
+        pytest.skip("the locale encoding decodes every byte: no undecodable tail")
+    assert mod.count_def_components(d) == 2
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("COMPONENTS 0 ;\nEND COMPONENTS\nEND DESIGN\n", 0),
+    ("VERSION 5.8 ;\r\nCOMPONENTS 3 ;\r\n"
+     "  - a sky130_fd_sc_hd__buf_1 + PLACED ( 1 2 ) N ;\r\n"
+     "- b sky130_fd_sc_hd__buf_2\r\n  + PLACED ( 3 4 ) FS ;\r\n"
+     "- c sky130_fd_sc_hd__dfxtp_1 ;\r\n"
+     "END COMPONENTS\r\n- d not_a_component ;\r\nEND DESIGN\r\n", 3),
+], ids=["empty section", "CRLF: indented entry, continuation, entry past the terminator"])
+def test_count_def_components_counts_empty_and_crlf_sections(tmp_path, text, expected):
+    """#377: an empty section counts zero; CRLF input counts an indented
+    entry and a placement continuation once each, and an entry after the
+    terminator stays outside the count. Written as bytes so the CRLF
+    survives on every platform."""
+    mod = _pnr_record_module()
+    d = tmp_path / "top.cts.def"
+    d.write_bytes(text.encode())
+    assert mod.count_def_components(d) == expected
 
 
 def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
