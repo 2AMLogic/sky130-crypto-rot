@@ -1,6 +1,6 @@
 {
-  "loom_version": "0.20.84",
-  "loom_commit": "166501271d0d5a7927493205fc2b4b1920430036",
+  "loom_version": "0.20.86",
+  "loom_commit": "9e92f9d7319f76daece69e771b7e3b7725e9f0dc",
   "requires_daemon": "0.20.84",
   "install_date": "2026-10-17",
   "loom_source_remote": "git@github.com:rjwalters/loom.git",
@@ -872,7 +872,9 @@
     ".loom/hooks/tests/test-hook-wiring.sh",
     ".loom/scripts/tests/test-commit-attribution.sh",
     ".loom/scripts/lib/source-remote.sh",
-    ".loom/scripts/tests/test-version-bump-notify-failure.sh"
+    ".loom/scripts/tests/test-version-bump-notify-failure.sh",
+    ".loom/scripts/tests/test-worktree-unclaimed-recovery.sh",
+    ".loom/hooks/guard-destructive.sh"
   ],
-  "last_resync": "2026-12-03"
+  "last_resync": "2026-12-04"
 }
