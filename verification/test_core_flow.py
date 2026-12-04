@@ -114,6 +114,100 @@ def test_a_name_both_run_and_excluded_refuses_the_run():
     assert out.returncode != 0 and "both run and excluded" in out.stderr
 
 
+# Every spelling of the decorator cocotb accepts (2.1.0: test(obj=None, *,
+# timeout_time=..., ...), so bare, called and parameterized are alike valid, on
+# an async def or a plain one). Discovery reads the bench with ast, so the
+# spelling cannot decide whether a testcase is checked: the regex it replaced
+# saw only the called form, and a testcase in any other spelling was in neither
+# list and reached no record, under a coverage line that said "none excluded"
+# (issue #191).
+DECORATOR_FORMS = [
+    pytest.param("@cocotb.test()", "async def", id="called"),
+    pytest.param("@cocotb.test", "async def", id="bare"),
+    pytest.param('@cocotb.test(timeout_time=100, timeout_unit="us")', "async def", id="timeout"),
+    pytest.param("@cocotb.test(expect_error=(ValueError, TypeError))", "async def",
+                 id="expect-error"),
+    pytest.param("@cocotb.test(skip=True)", "async def", id="skip"),
+    pytest.param('@cocotb.test(\n    timeout_time=100,\n    timeout_unit="us",\n)',
+                 "async def", id="multiline"),
+    pytest.param("@cocotb.test()  # gate-level run takes ~28 min", "async def", id="commented"),
+    pytest.param("@cocotb.test()", "def", id="plain-def"),
+]
+
+
+def _two_testcase_bench(tmp_path, decorator: str, kind: str) -> Path:
+    """A bench whose control `test_known` is bare-decorated and whose
+    `test_extra` wears `decorator` on a `kind` def. `helper` carries a decorator
+    that is not cocotb's, so it is in the bench but is not a testcase."""
+    bench = tmp_path / "test_bench_core.py"
+    bench.write_text(
+        "import cocotb\n"
+        "import pytest\n"
+        "\n"
+        "@cocotb.test()\n"
+        "async def test_known(dut):\n"
+        "    pass\n"
+        "\n"
+        f"{decorator}\n"
+        f"{kind} test_extra(dut):\n"
+        "    pass\n"
+        "\n"
+        "@pytest.mark.slow\n"
+        "async def helper(dut):\n"
+        "    pass\n")
+    return bench
+
+
+@pytest.mark.parametrize("decorator, kind", DECORATOR_FORMS)
+def test_an_undeclared_testcase_is_refused_in_every_decorator_form(tmp_path, decorator, kind):
+    """The control is declared, so the refusal is the missing-name one: the
+    gate exits non-zero naming the testcase and writes no coverage line."""
+    bench = _two_testcase_bench(tmp_path, decorator, kind)
+    out = run_snippet("_GATE_COVERAGE_PY", str(bench), "test_known", "")
+    assert out.returncode != 0, out.stdout
+    assert "neither in" in out.stderr and "test_extra" in out.stderr
+    assert "test_known" not in out.stderr and "helper" not in out.stderr
+    assert "AC5" in out.stderr
+    assert "gate-level testcase coverage" not in out.stdout
+
+
+@pytest.mark.parametrize("decorator, kind", DECORATOR_FORMS)
+def test_a_testcase_in_any_decorator_form_can_be_run(tmp_path, decorator, kind):
+    bench = _two_testcase_bench(tmp_path, decorator, kind)
+    out = run_snippet("_GATE_COVERAGE_PY", str(bench), "test_known test_extra", "")
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "gate-level testcase coverage: run test_extra test_known; none excluded"
+
+
+@pytest.mark.parametrize("decorator, kind", DECORATOR_FORMS)
+def test_a_testcase_in_any_decorator_form_can_be_excluded(tmp_path, decorator, kind):
+    bench = _two_testcase_bench(tmp_path, decorator, kind)
+    out = run_snippet("_GATE_COVERAGE_PY", str(bench), "test_known",
+                       "test_extra=reads an RTL-only signal")
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == ("gate-level testcase coverage: run test_known; "
+                                  "not run at gate level test_extra (reads an RTL-only signal)")
+
+
+def test_the_gate_refuses_an_undeclared_parameterized_testcase(tmp_path):
+    """Driven through core_flow_gate, so Bash hands the snippet to python3 as a
+    real --gate-level run does: its Python sits in a single-quoted shell string,
+    and a stray quote there is invisible to the extracted snippet above."""
+    bench = _two_testcase_bench(tmp_path, '@cocotb.test(timeout_time=100, timeout_unit="us")',
+                                "async def")
+    (tmp_path / "sim-request.json").write_text(
+        json.dumps({"testbench": {"module": bench.stem}}))
+    script = tmp_path / "drive.sh"
+    script.write_text(
+        "set -euo pipefail\n"
+        f'HERE="{tmp_path}"\nNAME=core\nGATE_TESTCASES="test_known"\n'
+        f'source "{CORE_FLOW}"\nOUT="{tmp_path}/out"\ncore_flow_gate\n')
+    done = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+    assert done.returncode != 0, done.stdout
+    assert "neither in" in done.stderr and "test_extra" in done.stderr
+    assert "gate-level testcase coverage" not in done.stdout
+
+
 # --- request rendering: the netlist is read, and verified ---------------------
 
 def _synth_report(tmp_path, netlist: Path, sha: str | None = None) -> Path:
