@@ -80,9 +80,10 @@ def count_def_components(path: Path) -> int:
     Read one line at a time, stopping at `END COMPONENTS` (issue #377):
     the committed record's DEF holds 134,465 components, and reading such
     a file whole -- one string plus a line list -- peaked at ~34 MB (a
-    fixture of that shape, #377) to produce one integer. Nothing after the
-    terminator is read; the record's DEF digest is a separate whole-file
-    hash.
+    fixture of that shape, #377) to produce one integer. Iteration stops
+    at the terminator, though the text reader may decode part of the tail
+    when it fills its buffer; the record's DEF digest is a separate
+    whole-file hash.
     """
     count, inside = 0, False
     with path.open() as lines:

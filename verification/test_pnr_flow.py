@@ -14,7 +14,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -368,36 +367,65 @@ def test_count_def_components_reads_the_components_section(tmp_path):
         mod.count_def_components(d)
 
 
-def test_count_def_components_never_materialises_the_def(tmp_path):
-    """#377: the count reads one line at a time, so its peak allocation is a
-    file-size-independent residue (the IO buffers and one line at a time),
-    not the file. The whole-file read it replaces -- one string plus a line
-    list -- peaked at ~2.8x the DEF's size. tracemalloc is on only around
-    the counter call."""
-    mod = _pnr_record_module()
-    d = tmp_path / "top.cts.def"
-    n = 20_000
-    d.write_text(f"COMPONENTS {n} ;\n" + "".join(
+_PEAK_PROBE = """
+import importlib.util, pathlib, sys, tracemalloc
+spec = importlib.util.spec_from_file_location("pnr_make_record", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+tracemalloc.start()
+tracemalloc.reset_peak()
+count = mod.count_def_components(pathlib.Path(sys.argv[2]))
+print(count, tracemalloc.get_traced_memory()[1])
+"""
+
+
+def _def_with_components(path, n):
+    path.write_text(f"COMPONENTS {n} ;\n" + "".join(
         f"- inst_{i:06d} sky130_fd_sc_hd__buf_1 + PLACED ( "
         f"{1000 + i % 900} {2000 + i // 900} ) N ;\n" for i in range(n))
         + "END COMPONENTS\n" + f"NETS {n} ;\n" + "".join(
         f"- net_{i:06d} ( PIN inst_{i:06d}/A ) ( PIN inst_{(i + 1) % n:06d}/X )\n"
         for i in range(n)) + "END NETS\nEND DESIGN\n")
-    size = d.stat().st_size
-    tracing = tracemalloc.is_tracing()
-    tracemalloc.start()
-    try:
-        count = mod.count_def_components(d)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        if not tracing:
-            tracemalloc.stop()
-    assert count == n
-    assert peak < size // 50, f"peak {peak} B against a {size} B DEF"
+    return path.stat().st_size
+
+
+def _counter_peak(path):
+    """(count, peak bytes) of one count_def_components call, measured in a
+    child process that starts tracing only after the module is loaded: no
+    earlier allocation (fixture construction, pytest, an ambient
+    PYTHONTRACEMALLOC) reaches the measurement."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONTRACEMALLOC"}
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _PEAK_PROBE,
+         str(REPO / "flow/pnr/crypto_rot_top/make_record.py"), str(path)],
+        capture_output=True, text=True, env=env, check=True)
+    count, peak = done.stdout.split()
+    return int(count), int(peak)
+
+
+def test_count_def_components_never_materialises_the_def(tmp_path):
+    """#377: the count reads one line at a time, so its peak allocation does
+    not grow with the file. The whole-file read it replaces -- one string
+    plus a line list -- grew ~2.8x the DEF's growth.
+
+    Two DEFs on the same filesystem are counted; whatever the IO buffer costs
+    (it follows the filesystem's block size) is the same for both, so only
+    growth with file size is bounded, and a fixed ceiling is not needed."""
+    small, large = tmp_path / "small.def", tmp_path / "large.def"
+    n_small, n_large = 10_000, 40_000
+    growth_bytes = (_def_with_components(large, n_large)
+                    - _def_with_components(small, n_small))
+    count_small, peak_small = _counter_peak(small)
+    count_large, peak_large = _counter_peak(large)
+    assert (count_small, count_large) == (n_small, n_large)
+    growth = peak_large - peak_small
+    assert growth < growth_bytes // 50, (
+        f"peak grew {growth} B ({peak_small} -> {peak_large}) "
+        f"for {growth_bytes} B more DEF")
 
 
 def test_count_def_components_stops_at_the_terminator(tmp_path):
-    """#377: nothing after END COMPONENTS is read, let alone decoded.
+    """#377: iteration stops at END COMPONENTS; a tail well past the read-ahead is never decoded.
 
     The tail is a NETS section whose `- ` entries would count as components
     were the scan to continue, then bytes no UTF-8 reader can decode, well
