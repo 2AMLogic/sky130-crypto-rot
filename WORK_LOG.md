@@ -7,6 +7,14 @@ triage role. Entries are grouped by date, newest first.
 
 ### 2026-12-04
 
+- **PR #391**: fix(pnr): say byte identity, not a hash, in the CTS record Claim
+- **PR #389**: refactor(formal): stream z3 pin digest via record_lib.sha256
+- **PR #387**: perf(pnr): compare derived request netlists byte for byte
+- **PR #384**: perf(flow): stream record file digests through one chunked sha256 reader
+- **Issue #390** (closed): Remove the stale “by hash” wording from generated CTS records
+- **Issue #388** (closed): Use record_lib.sha256 for the z3 pin digest in keyladder make_record
+- **Issue #386** (closed): Use cmp for the derived P&R request’s netlist equality check
+- **Issue #382** (closed): Use one streaming SHA-256 reader for place-and-route and shared verification records
 - **PR #383**: chore(loom): resync installed Loom to v0.20.87
 - **PR #379**: chore(loom): resync installed Loom to v0.20.86
 - **PR #378**: perf(pnr): stream the CTS DEF when counting placed instances
