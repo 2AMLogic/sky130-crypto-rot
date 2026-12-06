@@ -1,20 +1,16 @@
 {
   "schema": "sky130-crypto-rot.fv-report-envelope/1",
   "report": "functional-verification-report.json",
-  "report_sha256": "sha256:2e86d073a2abd23d92e5a3e45cb09991200054203c75f4c0dad8243e975e470a",
-  "raw_report_sha256": "sha256:78b5ba5671481b4eee9362dacc2128bafaf28a38cf407044652be1552d709649",
-  "normalized_fields": [
-    "environment.results_xml",
-    "environment.test_log",
-    "environment.build_log"
-  ],
-  "klt_version": "0.8.0",
+  "report_sha256": "sha256:de39020a11d692f7e59fd1122dc638db4ab5833ff7615cdfe37cc30af7ac6f9b",
+  "raw_report_sha256": "sha256:de39020a11d692f7e59fd1122dc638db4ab5833ff7615cdfe37cc30af7ac6f9b",
+  "normalized_fields": [],
+  "klt_version": "0.9.2",
   "engine_version": "13.0",
   "cocotb_version": "2.1.0",
   "inputs": [
     {
       "path": "rtl/aes/aes_core.v",
-      "content_hash": "sha256:22f0e2fecde15a53c689ad88616c4d943c357ce31f76a9fcf91f085642ef7471"
+      "content_hash": "sha256:ddafbfc1c40aeea17210b4552177ebb6aaec9938ffb0725483244b18a6955790"
     },
     {
       "path": "rtl/crypto_rot_top.v",

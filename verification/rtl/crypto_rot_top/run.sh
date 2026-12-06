@@ -55,11 +55,7 @@ if [ "${NEG}" = 1 ]; then
 fi
 
 core_flow_sim
-# The committed fv report is evidence only while it is what the current
-# request, RTL and bench produce (issue #296): sync it after every passing
-# simulation. A no-change rerun leaves the committed bytes untouched; on
-# drift this rewrites report+envelope, and the verdict below (and every
-# record) refuses until the pair is committed -- the check-fresh.sh
-# discipline, adapted because the pinned klt 0.8.0 writes no input hashes.
+# Refresh the report and its input hashes after a passing simulation.
+# sync leaves an already matching report in place on repeat runs.
 python3 "${HERE}/fv_report.py" sync "${OUT}/sim.json"
 core_flow_finish "${SIM_ONLY}" "${RECORD}"

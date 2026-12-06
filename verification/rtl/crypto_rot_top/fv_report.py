@@ -2,22 +2,14 @@
 """The committed functional-verification report for the crypto_rot_top bench,
 and the envelope that keeps it fresh (issue #296).
 
-The pinned `klt functional-verification` (0.8.0) writes its JSON report with
-the run's artifact paths absolute and with no input hashes at all -- the
-`--check` flag and the `provenance` block are 0.9.x features -- so both the
-committed evidence and its freshness check are this repo's own, on the
-`netlist/check-fresh.sh` pattern (issue #88) rather than klt's:
+The pinned `klt functional-verification` reports test outcomes and artifact
+paths. The companion envelope binds that report to the inputs used by the
+bench, including the Python test module and its golden models and vectors.
 
-  sync   run by run.sh after every simulation: write the report with the
-         three absolute `environment.*` artifact paths rewritten
-         repo-relative (2AMLogic/klayout-tools#5784; the pinned klt echoes
-         the producing checkout into them), plus an envelope hashing every
-         input the report's verdict depends on -- the request, each source
-         it names (RTL and `tb_top.v`), the cocotb bench module klt does
-         not hash, and the golden models/vectors the bench imports. When
-         the committed pair already matches this run (same input hashes,
-         same verdict and engine versions), the committed bytes are left
-         untouched so a no-change rerun does not churn them.
+  sync   save a passing simulation and the hashes of its inputs. Older klt
+         reports carry absolute artifact paths, which are made repo-relative.
+         Repeated runs with matching inputs, verdict and engine versions
+         preserve the committed bytes.
   check  the CI half, no simulator and no PDK: recompute every envelope
          hash and the report's own. Exit 0 fresh, 3 stale, 1 hard error --
          the `klt netlist --check` convention check-fresh.sh follows too.
@@ -42,7 +34,7 @@ REPORT = HERE / "functional-verification-report.json"
 ENVELOPE = HERE / "functional-verification-envelope.json"
 SCHEMA = "sky130-crypto-rot.fv-report-envelope/1"
 
-#: The environment.* fields klt 0.8.0 echoes as absolute producer paths.
+#: The environment.* fields klt can emit as absolute producer paths.
 ABS_FIELDS = ("results_xml", "test_log", "build_log")
 
 #: What two runs of the same request can differ in without the inputs
@@ -77,12 +69,8 @@ def klt_pin() -> str:
 def freshness_inputs() -> list[str]:
     """Repo-relative paths whose bytes determine the report's verdict.
 
-    The request and each source it names (klt's own --check scope, where the
-    pinned klt has one), plus the cocotb bench module -- which klt hashes
-    nowhere, at 0.8.0 or 0.9.x ("cocotb module contents ... are outside its
-    scope") -- and the bench's outside-the-directory dependencies, taken from
-    make_record.py's INPUTS so the two lists cannot drift (the issue #146
-    rule). Sorted and deduplicated.
+    Include the request, its HDL sources and cocotb module, and the golden
+    models and vectors from make_record.INPUTS. Keep paths repo-relative.
     """
     req = json.loads((HERE / REQUEST).read_text())
     paths = {f"{DIR}/{REQUEST}"}

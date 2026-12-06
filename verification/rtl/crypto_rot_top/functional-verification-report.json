@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "engine": "icarus",
   "hdl_toplevel": "tb_top",
   "testbench": "test_crypto_rot_top",
@@ -13,43 +13,43 @@
       "name": "test_status_regs",
       "status": "passed",
       "sim_time_ns": 2970.0,
-      "real_time_s": 0.048
+      "real_time_s": 0.019
     },
     {
       "name": "test_irq_sticky",
       "status": "passed",
       "sim_time_ns": 9070.0,
-      "real_time_s": 0.06
+      "real_time_s": 0.047
     },
     {
       "name": "test_kats",
       "status": "passed",
       "sim_time_ns": 169270.0,
-      "real_time_s": 2.449
+      "real_time_s": 1.914
     },
     {
       "name": "test_drbg",
       "status": "passed",
       "sim_time_ns": 52850.0,
-      "real_time_s": 0.782
+      "real_time_s": 0.474
     },
     {
       "name": "test_zeroize",
       "status": "passed",
       "sim_time_ns": 184810.00000000003,
-      "real_time_s": 2.918
+      "real_time_s": 2.044
     },
     {
       "name": "test_escalation",
       "status": "passed",
       "sim_time_ns": 149710.0,
-      "real_time_s": 2.173
+      "real_time_s": 1.849
     },
     {
       "name": "test_key_readback",
       "status": "passed",
       "sim_time_ns": 59290.0,
-      "real_time_s": 0.737
+      "real_time_s": 0.619
     }
   ],
   "coverage": null,
@@ -57,12 +57,26 @@
   "environment": {
     "engine": "icarus",
     "engine_version": "13.0",
+    "tools": [],
     "cocotb_version": "2.1.0",
-    "results_xml": "verification/rtl/crypto_rot_top/.klt/functional-verification/results_icarus.xml",
-    "test_log": "verification/rtl/crypto_rot_top/.klt/functional-verification/test_icarus.log",
-    "build_log": "verification/rtl/crypto_rot_top/.klt/functional-verification/build_icarus.log",
+    "results_xml": {
+      "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/results_icarus.xml",
+      "scope": "repo",
+      "sha256": "sha256:4a4fdce99422f20cc59b4dcfe33a4787a369f943b309c25c2cd426b90ed6a46e"
+    },
+    "test_log": {
+      "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/test_icarus.log",
+      "scope": "repo",
+      "sha256": "sha256:d4e725c14267a760dc844b865bff8d34533c17f9e20564d3f9ad1a440aa68f53"
+    },
+    "build_log": {
+      "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/build_icarus.log",
+      "scope": "repo",
+      "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
     "random_seed": 1,
     "source_defines": {},
+    "env": {},
     "initial_state": null,
     "sdf": null
   }
