@@ -117,6 +117,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci-verify.sh
 
+  # Freshness of the committed crypto_rot_top gate-level netlist (issue #88):
+  # re-synthesizes from the RTL and byte-compares against the committed
+  # artifact. This is the one CI leg that needs the PDK and synthesis (the
+  # item-1 attestation's `derived` check, marked local_only there), so it is
+  # its own job rather than a step of `verify` -- which stays the tool-light
+  # bench subset and never synthesizes. The committed signoff gate
+  # (.github/workflows/signoff.yml) carries this check's committed outcome,
+  # so an RTL edit that skips regeneration fails HERE first.
+  netlist-freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changed
+        # Same shared gate as `verify` (issue #283), with this job's filter.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          out="$(./scripts/ci-changed.sh '^(rtl/|verification/|flow/|scripts/setup-env\.sh$|\.github/workflows/ci\.yml$)')"
+          echo "$out" >> "$GITHUB_OUTPUT"
+      - if: steps.changed.outputs.run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - if: steps.changed.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.ciel
+          key: ciel-${{ hashFiles('scripts/setup-env.sh') }}
+      - if: steps.changed.outputs.run == 'true'
+        run: ./scripts/setup-env.sh
+      - if: steps.changed.outputs.run == 'true'
+        run: ./verification/rtl/crypto_rot_top/netlist/check-fresh.sh
+
   # Check the report, request, HDL, cocotb module and golden inputs with
   # Python's standard library. Exit 3 indicates the report needs a new run.
   fv-report-freshness:
