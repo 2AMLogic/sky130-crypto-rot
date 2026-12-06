@@ -18,6 +18,7 @@ from pathlib import Path
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge
+from cocotb.utils import get_sim_time
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
@@ -28,10 +29,50 @@ from verification.model import vectorlib  # noqa: E402
 ENC_LATENCY = 11
 DEC_LATENCY = 21
 
+# The seeded power-up mode (`run.sh --power-up`, issue #187). klt's
+# `options.initial_state` shim forces every flop's D pin from the seed this
+# plusarg carries and releases them on the clock's second falling edge.
+SEED_PLUSARG = "klt_init_seed"
+# The assertion prefix the power-up negative control matches in a failing
+# seed's own results XML; a later vector failure never carries it.
+STARTUP_ASSERT = "startup zeroize:"
+POWERUP_LOG = "POWER-UP"
+
+
+def _seed():
+    """The seed a seeded run carries (`+klt_init_seed=<n>`), else None."""
+    seed = cocotb.plusargs.get(SEED_PLUSARG)
+    return int(str(seed)) if seed is not None else None
+
+
+def _bits(handle) -> str:
+    """The handle's value as text: hex when every bit is 0/1, else the bits with X/Z."""
+    value = handle.value
+    return f"0x{int(value):x}" if value.is_resolvable else str(value)
+
+
+def _cleared(handle) -> bool:
+    value = handle.value
+    return value.is_resolvable and int(value) == 0
+
 
 class Dut:
     def __init__(self, dut):
         self.dut = dut
+
+    def registers(self):
+        """(name, handle) for the five registers zeroize clears: by their RTL
+        names where the netlist kept them, else by the observable equivalent
+        (busy is low exactly when phase_q is IDLE; done aliases done_q)."""
+        d = self.dut
+        out = []
+        for name, alias in (("state_q", None), ("rk_q", None), ("rnd_q", None),
+                            ("phase_q", "busy"), ("done_q", "done")):
+            try:
+                out.append((name, getattr(d, name)))
+            except AttributeError:
+                out.append((f"{name}_as_{alias}", getattr(d, alias)))
+        return out
 
     async def idle(self):
         """Power-up: one zeroize edge, asserted with a half period of set-up.
@@ -58,6 +99,45 @@ class Dut:
         await RisingEdge(d.clk)
         await FallingEdge(d.clk)
         d.zeroize.value = 0
+
+    async def power_up(self, seed):
+        """Seeded power-up: one zeroize edge, then the registers read back.
+
+        klt's `options.initial_state` shim forces every flop's D pin at time
+        0, lets the first rising edge after the clock's first falling edge
+        capture the seeded values and releases the pins on the second falling
+        edge. A zeroize asserted inside that window is overwritten by the
+        forced capture (the same race `idle` describes, with the shim in place
+        of the mux), so every input stays low through the shim's
+        falling-rising-falling sequence and one further full cycle lets the
+        release settle. Only then is zeroize asserted with the half period of
+        set-up `idle` gives it. The registers are read at the falling edge
+        after that one sampling edge, before any `start`: a clear the first
+        transaction would overwrite cannot hide there. Any unknown bit fails
+        the check as well.
+        """
+        d = self.dut
+        d.start.value = 0
+        d.decrypt.value = 0
+        d.block_in.value = 0
+        d.key_in.value = 0
+        d.zeroize.value = 0
+        await FallingEdge(d.clk)
+        await RisingEdge(d.clk)    # the flops capture the seeded values
+        await FallingEdge(d.clk)   # the shim releases their D pins
+        await FallingEdge(d.clk)   # the release settles for one full cycle
+        regs = self.registers()
+        powered = " ".join(f"{n}={_bits(h)}" for n, h in regs)
+        zeroize_at = get_sim_time("ns")
+        d.zeroize.value = 1
+        await RisingEdge(d.clk)    # the one sampling edge
+        await FallingEdge(d.clk)
+        d.zeroize.value = 0
+        d._log.info(f"{POWERUP_LOG} seed={seed} zeroize_at={zeroize_at}ns "
+                    f"checked_at={get_sim_time('ns')}ns {powered}")
+        bad = [f"{n}={_bits(h)} (expected {'IDLE' if n.startswith('phase_q') else 0})"
+               for n, h in regs if not _cleared(h)]
+        assert not bad, f"{STARTUP_ASSERT} " + "; ".join(bad)
 
     async def zeroize(self):
         d = self.dut
@@ -99,7 +179,11 @@ class Dut:
 async def test_aes_core(dut):
     cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
     bench = Dut(dut)
-    await bench.idle()
+    seed = _seed()
+    if seed is None:
+        await bench.idle()
+    else:
+        await bench.power_up(seed)
     first_fail = None
     ran = 0
     lats = {"enc": set(), "dec": set()}

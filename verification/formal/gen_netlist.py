@@ -3,26 +3,12 @@
 
 The P-7/P-8/P-9 property text lives in the RTL under `ifdef FORMAL
 (rtl/drbg/ctr_drbg.v, rtl/trng_if/trng_if.v) and nothing under rtl/ is edited.
-Everything the netlist SymbiYosys runs read is generated here, in two phases:
-
-  --prepare    rtl_<variant>.v    ctr_drbg.v preprocessed/mutated for the mutant
-                                  syntheses (iverilog -E; klt synthesize takes no
-                                  defines and no parameter overrides, so the
-                                  negative controls and the interval-1 runs are
-                                  source-mutated copies -- 2AMLogic/klayout-tools
-                                  #4196/#4698). Also copies tb_net_probe.v.
-  --netlist    dut_net_<v>.v      the `ctr_drbg' (or `trng_if') module of a
-                                  klt-synthesized netlist with the RTL property
-                                  text spliced in: `fv_zero' (and `fv_alarm_s2')
-                                  rebuilt as ports from the surviving register
-                                  wires, localparam/parameter names replaced by
-                                  numeric literals derived by parsing the RTL,
-                                  and `op_q' bound over the bits synthesis kept.
-                 if_net_clean.v   the same for `trng_if' (clean netlist only).
-                 fv_drbg_net.v    the tracked wrappers with only the
-                 fv_p9_net.v      instantiation parameter lists removed (a
-                                  netlist module has none); the property and
-                                  assertion text is unchanged.
+For each klt-synthesized netlist, this script splices the RTL property text
+into dut_net_<variant>.v (ctr_drbg) or if_net_clean.v (trng_if). It rebuilds
+fv_zero and fv_alarm_s2 from the surviving register wires, replaces parameter
+names with numeric literals, and binds op_q over the bits synthesis kept.
+It also emits fv_drbg_net.v and fv_p9_net.v from the tracked wrappers with
+the instantiation parameter lists removed for the synthesized modules.
 
 The `synth' pass re-encodes detected FSMs: `state_q' survives at its RTL width
 with the RTL binary assignment, but `op_q' was re-coded (2 -> 3 bits, one flop
@@ -58,11 +44,6 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 DRBG_RTL = REPO / "rtl/drbg/ctr_drbg.v"
 TRNG_RTL = REPO / "rtl/trng_if/trng_if.v"
-
-# The textual interval mutation of the source used for the interval-1 syntheses
-# (the parameter default; $clog2(RESEED_INTERVAL + 2) follows automatically).
-INTERVAL_FROM = "parameter RESEED_INTERVAL = 65536"
-INTERVAL_TO = "parameter RESEED_INTERVAL = 1"
 
 DRBG_VARIANTS = ("clean", "interval", "neg_interval", "neg_seeded", "neg_zeroize")
 # Registers the property text names, as (name, expected RTL width or None) --
@@ -262,8 +243,6 @@ def strip_instantiation_params(wrapper: str, name: str, from_str: str, to_str: s
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", type=Path, required=True)
-    ap.add_argument("--prepare", action="store_true",
-                    help="mutant RTL sources + probe bench (before synthesis)")
     ap.add_argument("--netlist", action="append", default=[], metavar="NAME=PATH",
                     help="synthesized netlist variant, e.g. clean=.../ctr_drbg_synth.v")
     ap.add_argument("--lib", required=True, help="sky130_fd_sc_hd liberty file")
@@ -280,24 +259,6 @@ def main() -> int:
     inst_words = param_default(drbg, "INST_WORDS")
     reseed_words = param_default(drbg, "RESEED_WORDS")
 
-    if args.prepare:
-        if drbg.count(INTERVAL_FROM) != 1:
-            die("interval mutation site not found exactly once; rtl changed?")
-        (st / "rtl_clean.v").write_text(drbg)
-        (st / "rtl_interval.v").write_text(drbg.replace(INTERVAL_FROM, INTERVAL_TO))
-        for name, define, src in (
-            ("neg_interval", "DRBG_NEG_INTERVAL", st / "rtl_interval.v"),
-            ("neg_seeded", "DRBG_NEG_SEEDED", DRBG_RTL),
-            ("neg_zeroize", "DRBG_NEG_ZEROIZE", DRBG_RTL),
-        ):
-            r = subprocess.run(["iverilog", "-E", f"-D{define}", "-o",
-                                str(st / f"rtl_{name}.v"), str(src)],
-                               capture_output=True, text=True)
-            if r.returncode != 0:
-                die(f"iverilog -E -D{define} failed:\n{r.stderr}")
-        shutil.copyfile(HERE / "tb_net_probe.v", st / "tb_net_probe.v")
-        return 0
-
     nets = {}
     for item in args.netlist:
         name, path = item.split("=", 1)
@@ -305,9 +266,7 @@ def main() -> int:
     for required in DRBG_VARIANTS + ("if_clean",):
         if required not in nets:
             die(f"--netlist {required}=... missing")
-    tb = st / "tb_net_probe.v"
-    if not tb.exists():
-        die("tb_net_probe.v not staged; run --prepare first")
+    tb = HERE / "tb_net_probe.v"
 
     # --- ctr_drbg variants -------------------------------------------------
     ports_d, body_d = formal_blocks(drbg, "ctr_drbg")

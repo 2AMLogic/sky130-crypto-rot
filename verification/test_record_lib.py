@@ -1,7 +1,10 @@
 import ast
+import hashlib
 import importlib.util
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -104,6 +107,72 @@ def test_dirty_input_guard_exempts_setup_env_by_name(tmp_path, monkeypatch):
         record_lib.require_clean_inputs(["a.txt"])
 
 
+def test_dirty_input_guard_guards_the_digest_reader(tmp_path, monkeypatch):
+    """The reader decides every record's `yosys_wasm` (issue #356), so an uncommitted
+    edit to it refuses the record; only setup-env.sh is exempt, by name."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    monkeypatch.setattr(record_lib, "REPO", tmp_path)
+    (tmp_path / "flow/common").mkdir(parents=True)
+    (tmp_path / record_lib.YOWASP_DIGEST).write_text("x")
+    with pytest.raises(SystemExit, match="yowasp_digest.py"):
+        record_lib.require_clean_inputs([])
+
+
+_HASH_PROBE = """
+import pathlib, sys, tracemalloc
+sys.path.insert(0, sys.argv[1])
+import record_lib
+tracemalloc.start()
+tracemalloc.reset_peak()
+digest = record_lib.sha256(pathlib.Path(sys.argv[2]))
+print(digest, tracemalloc.get_traced_memory()[1])
+"""
+
+_CHUNK = record_lib._HASH_CHUNK
+_ALL_BYTES = bytes(range(256))
+
+
+def _sha256_peak(path: Path) -> tuple[str, int]:
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONTRACEMALLOC"}
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _HASH_PROBE,
+         str(REPO / "flow/common"), str(path)],
+        capture_output=True, text=True, env=env, check=True)
+    digest, peak = done.stdout.split()
+    return digest, int(peak)
+
+
+@pytest.mark.parametrize("size", [0, 1, _CHUNK - 1, _CHUNK, _CHUNK + 1, 3 * _CHUNK + 1],
+                         ids=["empty", "one byte", "chunk-1", "chunk", "chunk+1", "3 chunks+1"])
+def test_sha256_is_the_digest_of_every_byte_through_eof(tmp_path, size):
+    path = tmp_path / "input.bin"
+    path.write_bytes((_ALL_BYTES * (size // 256 + 1))[:size])
+    assert record_lib.sha256(path) == \
+        "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_sha256_peak_does_not_grow_with_the_file(tmp_path):
+    small, large = tmp_path / "small.bin", tmp_path / "large.bin"
+    small.write_bytes(b"\x00" * _CHUNK)
+    large.write_bytes(b"\x00" * (64 * _CHUNK))
+    growth_bytes = large.stat().st_size - small.stat().st_size
+    digest_small, peak_small = _sha256_peak(small)
+    digest_large, peak_large = _sha256_peak(large)
+    assert digest_small == record_lib.sha256(small)
+    assert digest_large == record_lib.sha256(large)
+    growth = peak_large - peak_small
+    assert growth < growth_bytes // 50, (
+        f"peak grew {growth} B ({peak_small} -> {peak_large}) "
+        f"for {growth_bytes} B more input")
+
+
+def test_sha256_of_a_missing_file_raises_file_not_found(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        record_lib.sha256(tmp_path / "gone.bin")
+
+
 def _load(maker: str):
     """The make_record.py at repo-relative `maker`, imported under a unique name."""
     spec = importlib.util.spec_from_file_location(maker.replace("/", "_")[:-3], REPO / maker)
@@ -170,12 +239,26 @@ def test_shared_flow_helpers_are_effective_inputs(maker):
 
     Issue #124 for the first two helpers, #138 for setup-env.sh: every generator
     reports tool pins read out of that file, so every record must hash it.
+    Issue #356 for the digest reader: every record's `yosys_wasm` is read through it.
     """
     effective = _effective(maker)
     assert record_lib.RECORD_LIB in effective
+    assert record_lib.YOWASP_DIGEST in effective
     assert record_lib.SETUP_ENV in effective
     sources = "flow/common/core_flow.sh" in (REPO / Path(maker).parent / "run.sh").read_text()
     assert (record_lib.CORE_FLOW in effective) is sources
+    # The reader follows core_flow.sh, and also the freshness script (both import it).
+    assert (record_lib.NETLIST_PATH in effective) is (sources or record_lib.CHECK_FRESH in effective)
+
+
+@pytest.mark.parametrize("maker", ["flow/pnr/crypto_rot_top/make_record.py",
+                                   "verification/formal/crypto_rot_top/make_record.py"])
+def test_netlist_reader_is_an_input_wherever_check_fresh_is(maker):
+    """Issue #337: check-fresh.sh imports netlist_path.py, so a record whose inputs
+    include the freshness script must hash and dirty-check the reader too."""
+    effective = _effective(maker)
+    assert record_lib.CHECK_FRESH in effective
+    assert record_lib.NETLIST_PATH in effective
 
 
 @pytest.mark.parametrize("maker", MAKERS)
@@ -184,6 +267,8 @@ def test_generator_does_not_hand_list_the_shared_helpers(maker):
     inputs = _load(maker).INPUTS
     assert record_lib.RECORD_LIB not in inputs
     assert record_lib.CORE_FLOW not in inputs
+    assert record_lib.NETLIST_PATH not in inputs
+    assert record_lib.YOWASP_DIGEST not in inputs
     assert record_lib.SETUP_ENV not in inputs
 
 
@@ -200,13 +285,15 @@ def test_generator_does_not_slice_its_inputs(maker):
 def test_shared_inputs_appends_the_helpers_and_is_idempotent():
     out = record_lib.shared_inputs(["verification/rtl/aes/run.sh"])
     assert out == ["verification/rtl/aes/run.sh", record_lib.CORE_FLOW,
-                   record_lib.RECORD_LIB, record_lib.SETUP_ENV]
+                   record_lib.NETLIST_PATH, record_lib.RECORD_LIB,
+                   record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
     assert record_lib.shared_inputs(out) == out
 
 
 def test_shared_inputs_omits_core_flow_when_the_flow_does_not_source_it():
     out = record_lib.shared_inputs(["verification/formal/run.sh"])
-    assert out == ["verification/formal/run.sh", record_lib.RECORD_LIB, record_lib.SETUP_ENV]
+    assert out == ["verification/formal/run.sh", record_lib.RECORD_LIB,
+                   record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
 
 
 def test_shared_inputs_derives_core_flow_from_the_derived_run_sh():
@@ -303,6 +390,7 @@ def temp_repo(tmp_path, monkeypatch):
     """A throwaway REPO holding the shared inputs shared_inputs() always adds."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     for rel, text in ((record_lib.RECORD_LIB, "# stand-in for the real record_lib.py\n"),
+                      (record_lib.YOWASP_DIGEST, "# stand-in for the real yowasp_digest.py\n"),
                       (record_lib.SETUP_ENV, "# stand-in for the real setup-env.sh\n")):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text)
@@ -387,6 +475,193 @@ def test_generator_does_not_hand_write_the_klt_provenance_bullet(maker):
     assert "- **klt provenance**: klt `{prov[" not in text
 
 
+# --- the yosys.wasm digest reader (issue #356) -------------------------------
+#
+# flow/common/yowasp_digest.py is exercised as both of its callers run it: as a
+# script, under an interpreter, against a yowasp_yosys package on PYTHONPATH --
+# never imported, because the one-line-plus-exit-status contract is what
+# setup-env.sh and wasm_hash() consume. The interpreter is this test's own run
+# with -S, so whatever the host has installed can stand in neither for the
+# fixture package nor for its absence. The fixture bytes are the ones
+# verification/test_setup_env.py seeds the provisioner's pin with.
+
+READER = REPO / record_lib.YOWASP_DIGEST
+WASM_BYTES = bytes(range(256)) * 6000  # larger than the reader's 1 MiB chunk
+WASM_DIGEST = "sha256:" + hashlib.sha256(WASM_BYTES).hexdigest()
+
+
+def test_record_lib_holds_no_second_wasm_probe():
+    """The embedded command string is gone; the reader is the only measurement."""
+    src = (REPO / record_lib.RECORD_LIB).read_text()
+    assert "import yowasp_yosys" not in src
+    assert record_lib.YOWASP_DIGEST in src
+
+
+def _site(tmp_path: Path, wasm: bytes | None) -> Path:
+    """A PYTHONPATH directory holding a yowasp_yosys package whose module is
+    `wasm`, or one that ships no module when `wasm` is None."""
+    site = tmp_path / "site"
+    (site / "yowasp_yosys").mkdir(parents=True)
+    (site / "yowasp_yosys" / "__init__.py").write_text("")
+    if wasm is not None:
+        (site / "yowasp_yosys" / "yosys.wasm").write_bytes(wasm)
+    return site
+
+
+def _reader(monkeypatch, site: Path, *args: str) -> subprocess.CompletedProcess:
+    monkeypatch.setenv("PYTHONPATH", str(site))
+    return subprocess.run([sys.executable, "-S", str(READER), *args],
+                          capture_output=True, text=True)
+
+
+def test_reader_prints_the_digest_of_the_installed_module(tmp_path, monkeypatch):
+    """Fixture bytes through the real reader: one line, `sha256:<hex>`, exit 0."""
+    proc = _reader(monkeypatch, _site(tmp_path, WASM_BYTES))
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, WASM_DIGEST + "\n", "")
+
+
+def test_reader_refuses_a_package_without_its_module(tmp_path, monkeypatch):
+    """The committed record's failure mode: the module file is gone. One line on
+    stderr naming the path, exit 1, and nothing on stdout to pass for a digest."""
+    site = _site(tmp_path, None)
+    proc = _reader(monkeypatch, site)
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert proc.stderr.strip() == (
+        f"no yosys.wasm at {site / 'yowasp_yosys/yosys.wasm'}; the yowasp_yosys install"
+        " is incomplete -- remove .venv and re-run scripts/setup-env.sh")
+
+
+def test_reader_refuses_when_the_wheel_is_not_installed_for_the_interpreter(tmp_path, monkeypatch):
+    """The compatibility risk issue #356 names: the wheel is installed only in the
+    project venv, so a host Python cannot see it. The reason names that interpreter."""
+    (tmp_path / "empty").mkdir()
+    proc = _reader(monkeypatch, tmp_path / "empty")
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert len(proc.stderr.strip().splitlines()) == 1
+    assert proc.stderr.strip().startswith(f"yowasp_yosys is not installed for {sys.executable};")
+
+
+def test_reader_takes_no_arguments(tmp_path, monkeypatch):
+    proc = _reader(monkeypatch, _site(tmp_path, WASM_BYTES), "--path")
+    assert proc.returncode == 2
+    assert proc.stdout == ""
+    assert proc.stderr.startswith("usage: yowasp_digest.py")
+
+
+def _fake_venv(tmp_path: Path, monkeypatch, wasm: bytes | None) -> Path:
+    """A REPO whose `.venv/bin/python3` runs the real digest reader.
+
+    That interpreter is this test's own with -S, and logs its argv so a test
+    can pin what wasm_hash() ran. Returns the REPO."""
+    repo = tmp_path / "repo"
+    reader = repo / record_lib.YOWASP_DIGEST
+    reader.parent.mkdir(parents=True)
+    shutil.copyfile(READER, reader)
+    python = repo / ".venv/bin/python3"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/argv.log"\n'
+                      f'exec "{sys.executable}" -S "$@"\n')
+    python.chmod(0o755)
+    monkeypatch.setenv("PYTHONPATH", str(_site(tmp_path, wasm)))
+    monkeypatch.setattr(record_lib, "REPO", repo)
+    return repo
+
+
+def test_wasm_hash_is_the_readers_digest_under_the_venv_interpreter(tmp_path, monkeypatch):
+    repo = _fake_venv(tmp_path, monkeypatch, WASM_BYTES)
+    assert record_lib.wasm_hash() == WASM_DIGEST
+    assert (tmp_path / "argv.log").read_text().splitlines() == [str(repo / record_lib.YOWASP_DIGEST)]
+
+
+def test_wasm_hash_refuses_a_module_that_cannot_be_measured(tmp_path, monkeypatch):
+    _fake_venv(tmp_path, monkeypatch, None)
+    with pytest.raises(SystemExit, match=r"refusing to record: no yosys\.wasm at .*/yosys\.wasm"):
+        record_lib.wasm_hash()
+
+
+def test_wasm_hash_refuses_without_a_venv_interpreter(tmp_path, monkeypatch):
+    monkeypatch.setattr(record_lib, "REPO", tmp_path)
+    with pytest.raises(SystemExit, match=r"cannot run .* to read the yosys\.wasm digest, refusing to record"):
+        record_lib.wasm_hash()
+
+
+def test_wasm_hash_refuses_anything_but_a_measured_digest(tmp_path, monkeypatch):
+    """The committed record's exact symptom: the child's first output line was
+    taken as the identity whatever its exit status. Now a non-zero exit refuses
+    even when the output looks like a digest, and a zero exit refuses unless the
+    output is exactly one `sha256:<hex>` line."""
+    reader = _fake_venv(tmp_path, monkeypatch, WASM_BYTES) / record_lib.YOWASP_DIGEST
+    for script in (
+        'import sys; print("Traceback (most recent call last):"); sys.exit(1)\n',
+        'print("Traceback (most recent call last):")\n',
+        'print("sha256:" + "0" * 64); print("sha256:" + "1" * 64)\n',
+    ):
+        reader.write_text(script)
+        with pytest.raises(SystemExit, match="cannot measure the pinned yosys.wasm identity, refusing to record"):
+            record_lib.wasm_hash()
+
+
+def _copy_setup_env(repo: Path) -> None:
+    (repo / "scripts").mkdir()
+    shutil.copyfile(REPO / record_lib.SETUP_ENV, repo / record_lib.SETUP_ENV)
+
+
+def _record(tmp_path: Path, monkeypatch, wasm: bytes | None, files=(), contexts=None) -> list:
+    """record_lib.main() for a passing sim+synth run of `aes`, against the fake
+    venv; returns what write_record() was given -- nothing, when the run
+    refused before it. require_clean_inputs() alone is stubbed: the scratch
+    REPO is not a git checkout, and the guard is not what is under test.
+    `files` are extra JSON documents written into the run's out directory first
+    (a gate.json, a power-up.json, ...); `contexts`, when a list, collects the
+    ctx each body call received."""
+    repo = _fake_venv(tmp_path, monkeypatch, wasm)
+    _copy_setup_env(repo)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "sim.json").write_text(json.dumps({
+        "status": "pass", "environment": {"engine_version": "13.0", "cocotb_version": "2.1.0"}}))
+    (out_dir / "synth.json").write_text(json.dumps({
+        "status": "ok", "engine_version": "0.68",
+        "structural": {"latches": 0, "comb_loops": 0, "multi_driven": 0},
+        "provenance": {"klt_version": "1.2.3", "pdk": {"name": "sky130A", "version": "v"},
+                       "deck": {"name": "tt", "content_hash": "sha256:d"},
+                       "input": {"content_hash": "sha256:i"}}}))
+    for name, doc in files:
+        (out_dir / name).write_text(json.dumps(doc))
+    pdk_root = tmp_path / "pdk"
+    (pdk_root / "sky130A").mkdir(parents=True)
+    (pdk_root / "sky130A/SOURCES").write_text("open_pdks " + record_lib.pin("CIEL_SKY130_VERSION") + "\n")
+    writes = []
+    monkeypatch.setattr(record_lib, "require_clean_inputs", lambda *_a, **_k: "0" * 40)
+    monkeypatch.setattr(record_lib, "write_record", lambda *a, **_k: writes.append(a))
+
+    def body(ctx):
+        if contexts is not None:
+            contexts.append(ctx)
+        return "- **Claim**: x\n"
+
+    record_lib.main(name="aes", experiment="exp", inputs=[],
+                    generator=REPO / "verification/rtl/aes/make_record.py", author="test", body=body,
+                    argv=["--out-dir", str(out_dir), "--pdk-root", str(pdk_root)])
+    return writes
+
+
+def test_record_carries_the_digest_the_reader_measured(tmp_path, monkeypatch):
+    writes = _record(tmp_path, monkeypatch, WASM_BYTES)
+    assert len(writes) == 1
+    assert writes[0][3]["tool_versions"]["yosys_wasm"] == WASM_DIGEST
+
+
+def test_failed_digest_measurement_stops_the_record_before_the_write(tmp_path, monkeypatch):
+    """Issue #356's acceptance: an unmeasurable module refuses before write_record(),
+    with the reader's reason -- never a placeholder standing in for the identity."""
+    with pytest.raises(SystemExit, match=r"refusing to record: no yosys\.wasm at"):
+        _record(tmp_path, monkeypatch, None)
+    assert not (tmp_path / "repo/verification").exists()
+
+
 # ---------------------------------------------------------------------------
 # Gate-level mode (issue #179). The cores that have one are derived from which
 # run.sh declares GATE_TESTCASES, not hand-listed, so adding the mode to a
@@ -462,11 +737,11 @@ def test_gate_bullet_states_netlist_models_delay_model_and_no_sdf(tmp_path):
     assert bullet.endswith("\n")
 
 
-def test_gate_bullet_does_not_use_the_vendored_defines_file(tmp_path):
-    """#134's premise: options.defines is native at the pin, so it has no caller."""
+def test_gate_bullet_names_native_options_defines_not_a_defines_file(tmp_path):
+    """#134: options.defines is native at the pin; no defines source file exists."""
     _, bullet = record_lib.gate_level_bullets(_gate(tmp_path), tmp_path, "aes")
-    assert "is **not** used" in bullet
-    assert "sky130_fd_sc_hd_sim_defines.v" in bullet
+    assert "forwards `options.defines` itself" in bullet
+    assert "no `+define+` source file is used" in bullet
 
 
 def test_gate_bullet_names_every_excluded_testcase_with_its_reason(tmp_path):
@@ -488,8 +763,127 @@ def test_gate_bullet_links_the_klayout_tools_tool_gap(tmp_path):
     """The friction protocol: the gap is linked from the record (AC6)."""
     _, bullet = record_lib.gate_level_bullets(_gate(tmp_path), tmp_path, "aes")
     assert "2AMLogic/klayout-tools" in bullet
-    assert record_lib._KLT_DEFINES_GAP in bullet
+    assert "native `defines` field" in bullet
+    assert "#4196" not in bullet
     assert record_lib._KLT_CHAIN_GAP in bullet
+
+
+# --- the power-up mode (issue #187) -------------------------------------------
+
+POWER_JSON = {
+    "netlist_path": "verification/rtl/aes/.klt/synthesize/run-abc/aes_core_synth.v",
+    "netlist_sha256": "f8e48e9b", "instance_count": 30204,
+    "cell_models": [], "defines": {"FUNCTIONAL": None, "UNIT_DELAY": "#1"}, "sdf": None,
+    "mode": "random", "seeds": [1, 2], "clock": "clk", "state_elements": 559, "d_nets": 559,
+    "status": "pass",
+    "testcases": {"test_aes_core": {
+        "status": "pass", "passed_count": 2, "failed_count": 0, "test_count": 2,
+        "tests": [{"name": "test_aes_core", "status": "pass", "sim_time_ns": 74850.0, "initial_state_seed": s}
+                  for s in (1, 2)],
+        "runs": [{"seed": s, "status": "pass",
+                  "results_xml": {"path": f"flow/build/aes/power-up-test_aes_core/.klt/x{s}.xml",
+                                  "scope": "repo", "sha256": f"sha256:{s}"},
+                  "power_up": f"zeroize_at=50.0ns checked_at=70.0ns rk_q=0x{s}"}
+                 for s in (1, 2)]}},
+    "excluded": {},
+}
+CONTROL_JSON = {
+    "define": "AES_NEG_PWRUP", "mutation": "omits the rk_q zeroize assignment",
+    "mode": "random", "seeds": [1, 2], "clock": "clk", "state_elements": 559, "d_nets": 559,
+    "netlist_sha256": "b" * 64,
+    "detecting": [{"seed": 1, "assertion": "startup zeroize: rk_q=0x3f (expected 0)"}],
+    "not_detecting": [2], "failed_elsewhere": [], "enable_flops": 128, "plain_flops": 431,
+    "status": "caught",
+}
+
+
+def _power(tmp_path, **over):
+    power = {**POWER_JSON, **over}
+    if not power["cell_models"]:
+        power["cell_models"] = _gate(tmp_path)["cell_models"]
+    return power
+
+
+def test_an_ordinary_record_carries_no_power_up_section(tmp_path, monkeypatch):
+    """A plain or gate-level run must never imply seeded power-up states."""
+    contexts = []
+    writes = _record(tmp_path, monkeypatch, WASM_BYTES,
+                     files=[("gate.json", _gate(tmp_path))], contexts=contexts)
+    assert len(writes) == 1 and contexts[0].power_up is None and contexts[0].power_up_control is None
+    assert "power_up" not in writes[0][3]
+
+
+def test_power_up_record_carries_the_seeds_klt_ran_and_the_control_that_bit(tmp_path, monkeypatch):
+    """AC4: mode, seeds, per-seed verdicts, netlist hash, no SDF, and the paired control."""
+    contexts = []
+    writes = _record(tmp_path, monkeypatch, WASM_BYTES,
+                     files=[("gate.json", _gate(tmp_path)), ("power-up.json", _power(tmp_path)),
+                            ("powerup-negctl-verdict.json", CONTROL_JSON)], contexts=contexts)
+    assert len(writes) == 1
+    assert contexts[0].power_up == _power(tmp_path) and contexts[0].power_up_control == CONTROL_JSON
+    meta = writes[0][3]["power_up"]
+    assert (meta["mode"], meta["seeds"], meta["clock"]) == ("random", [1, 2], "clk")
+    assert (meta["state_elements"], meta["d_nets"], meta["netlist_sha256"], meta["sdf"]) == (
+        559, 559, "f8e48e9b", None)
+    assert [(r["seed"], r["status"], r["results_xml"]["sha256"]) for r in meta["runs"]] == [
+        (1, "pass", "sha256:1"), (2, "pass", "sha256:2")]
+    assert meta["negative_control"] == CONTROL_JSON
+
+
+@pytest.mark.parametrize("power_over, control, verdict", [
+    ({"status": "fail"}, CONTROL_JSON, "power-up=fail control=caught"),
+    ({}, None, "power-up=pass control=missing"),
+    ({}, {**CONTROL_JSON, "status": "missed", "detecting": []}, "power-up=pass control=missed"),
+], ids=["seed-failed", "no-control", "control-missed"])
+def test_power_up_record_refuses_without_passing_seeds_and_a_caught_control(
+        tmp_path, monkeypatch, capsys, power_over, control, verdict):
+    """A startup check whose control did not bite is not evidence; neither is a
+    seeded run that failed on a seed."""
+    files = [("power-up.json", _power(tmp_path, **power_over))]
+    if control is not None:
+        files.append(("powerup-negctl-verdict.json", control))
+    assert _record(tmp_path, monkeypatch, WASM_BYTES, files=files) == []
+    assert f"simulation=pass {verdict} synthesis=ok latches=0 -> FAIL" in capsys.readouterr().out
+
+
+def _aes_maker():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("aes_make_record", REPO / "verification/rtl/aes/make_record.py")
+    maker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(maker)
+    return maker
+
+
+def test_aes_power_up_bullets_state_what_was_seeded_checked_and_caught(tmp_path):
+    """The AES record's power-up bullets, read from the two documents above."""
+    maker = _aes_maker()
+    assert maker.powerup_bullets(None, None) == "", "no power-up run, no power-up text"
+    text = maker.powerup_bullets(_power(tmp_path), CONTROL_JSON)
+    assert text.startswith("- **Power-up zeroize (seeded gate-level, issue #187)**:")
+    assert "mode `random`, seeds [1, 2], capture clock `clk`" in text
+    assert "`state_elements` 559 and `d_nets` 559, so every flop drew its own bit" in text
+    assert "296 of the 559 are flops Yosys derived" in text and "263 architectural register bits" in text
+    assert "`zeroize` asserted at t = 50.0ns" in text and "read at the settled falling edge t = 70.0ns" in text
+    assert "seed 1 PASS (at the zeroize edge: rk_q=0x1); seed 2 PASS (at the zeroize edge: rk_q=0x2)" in text
+    assert "passed on every seed (test_aes_core: 2/2 passed)" in text
+    assert "`options.sdf` is `null`" in text and "NO timing claim" in text
+    assert "- **Power-up negative control**:" in text and "built with `AES_NEG_PWRUP`" in text
+    assert "names the fault: 1; the first of them read `rk_q=0x3f` in `rk_q`" in text
+    assert "the register held a seeded value that zeroize did not clear" in text
+    assert "Seeds not detecting it: 2" in text
+    assert "a later vector failure is not accepted as this evidence" in text
+    assert "- **Why AES alone**:" in text and "`rst_n`" in text
+    assert "None" not in text
+
+
+def test_power_up_bullet_explains_an_unknown_control_register_from_the_netlist(tmp_path):
+    """The control build maps the omitted register to enable flops; the record says so."""
+    control = {**CONTROL_JSON,
+               "detecting": [{"seed": 1, "assertion": "startup zeroize: rk_q=" + "X" * 128 + " (expected 0)"}]}
+    text = _aes_maker().powerup_bullets(_power(tmp_path), control)
+    assert "read `rk_q = 128 unknown bits` in `rk_q` -- the register powered up unknown, not seeded" in text
+    assert "128 of its flops are enable flops (`edfxtp`" in text and "the other 431 are plain `dfxtp`" in text
+    assert "the shim forces only D" in text
 
 
 def test_at_least_two_cores_have_a_gate_level_mode():
@@ -498,10 +892,11 @@ def test_at_least_two_cores_have_a_gate_level_mode():
 
 
 @pytest.mark.parametrize("core", GATE_CORES)
-def test_gate_core_declares_a_request_template_and_no_static_request(core):
-    """The netlist path is per-run, so the request cannot be a committed constant."""
-    assert (REPO / core / "sim-gate-request.json.in").is_file()
+def test_gate_core_derives_from_rtl_request_with_no_static_or_template_gate_request(core):
+    """The netlist path is per-run and derived from sim-request.json at run time."""
+    assert (REPO / core / "sim-request.json").is_file()
     assert not (REPO / core / "sim-gate-request.json").exists()
+    assert not (REPO / core / "sim-gate-request.json.in").exists()
 
 
 @pytest.mark.parametrize("core", GATE_CORES)
@@ -638,13 +1033,27 @@ def test_sby_mode(tmp_path, config, expected):
     assert record_lib.sby_mode(_sby_workdir(tmp_path, config)) == expected
 
 
-def test_sby_steps_checked_takes_the_max_over_both_checking_lines():
+@pytest.mark.parametrize("log,expected", [
+    # all three lines, the maximum on the assertion line
+    ("##   Checking assumptions and assertions in step 0..\n"
+     "##   Checking cover reachability in step 9..\n"
+     "##   Checking assertions in step 14..\n", 14),
+    # the maximum on the assumptions-and-assertions line, which a scrape
+    # that knows only the plain assertion line misses
+    ("##   Checking assertions in step 14..\n"
+     "##   Checking assumptions and assertions in step 22..\n", 22),
+    # a `mode cover` run emits only the cover-reachability line; the mixed
+    # log above cannot catch its loss, its maximum being on an assertion line
+    ("##   Checking cover reachability in step 12..\n", 12),
+    # no checking line: sby died before any step -- None, not zero
+    ("engine killed before any step\n", None),
+])
+def test_sby_steps_checked(log, expected):
     """The one scrape behind both record families' steps_checked (issue #259):
-    the assertion lines a bounded run emits and the cover-reachability line a
-    `mode cover` run emits, maximum over all of them; a log with no checking
-    line says nothing."""
-    text = ("##   Checking assumptions and assertions in step 0..\n"
-            "##   Checking cover reachability in step 9..\n"
-            "##   Checking assertions in step 14..\n")
-    assert record_lib.sby_steps_checked(text) == 14
-    assert record_lib.sby_steps_checked("engine killed before any step\n") is None
+    the assertion-checking line a bounded run emits, its assumptions variant
+    and the cover-reachability line a `mode cover` run emits, the maximum over
+    all of them; a log with no checking line says nothing. Run once against
+    record_lib itself: the per-handle copies in test_keyladder_formal_record.py
+    were folded in here by the operator ruling of 2026-11-23 (issue #307), and
+    that file's identity assertions still guard the generators' wiring."""
+    assert record_lib.sby_steps_checked(log) == expected

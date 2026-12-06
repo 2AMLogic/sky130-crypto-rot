@@ -15,20 +15,26 @@
 #      exposes it as `.venv/bin/yosys`.
 #   3. Fetches the pinned `sky130A` PDK version via `ciel` into
 #      `${PDK_ROOT:-$HOME/.ciel}` and verifies the installed tree's open_pdks
-#      revision (its `SOURCES` file) matches the pin.
+#      revision (its `SOURCES` file) matches the pin. `--tools-only` skips
+#      this step and nothing else: every install and digest check above it
+#      still runs.
 #   4. Reports -- with an actionable message, never a Python traceback --
 #      which of `iverilog`, `openroad` are missing from `$PATH`.
 #
 # Exit codes:
-#   0  venv + klt + yosys + PDK provisioned. iverilog/openroad may still be
+#   0  venv + klt + yosys + PDK provisioned (no PDK under --tools-only).
+#      iverilog/openroad may still be
 #      individually reported missing (see the toolchain check) -- this is
 #      not itself a failure; see docs/environment.md.
 #   1  venv creation, klt install, pinned-yosys install/verification, or PDK
 #      fetch failed.
 #
 # Usage:
-#   ./scripts/setup-env.sh
+#   ./scripts/setup-env.sh                   # everything, the PDK included
 #   ./scripts/setup-env.sh --pdk-root=/custom/path
+#   ./scripts/setup-env.sh --tools-only      # the venv tools only, no PDK:
+#                                             # for a caller that never
+#                                             # synthesizes (ci.yml's verify)
 #
 # The resolved versions this script pins are recorded in
 # docs/environment.md -- update both together if you re-pin.
@@ -49,7 +55,7 @@ cd "${REPO_ROOT}" || exit 1
 # KLT_VERSION (.github/workflows/signoff.yml, manifests/README.md and
 # README.md -- see KLT_LITERAL_FILES in that checker).
 # Keep assignments in plain NAME="value" form so it can parse them.
-KLT_VERSION="0.8.0"
+KLT_VERSION="0.9.2"
 CIEL_VERSION="2.6.1"
 COCOTB_VERSION="2.1.0"
 CIEL_PDK_FAMILY="sky130"
@@ -79,6 +85,7 @@ Z3_BIN_SHA256="c45e787b5d1a3d94079d1e83b98e23bbc884ccaf542ea38c3814f31ac2f79197"
 
 PDK_ROOT="${PDK_ROOT:-${HOME}/.ciel}"
 VENV_DIR="${REPO_ROOT}/.venv"
+TOOLS_ONLY=0
 
 for arg in "$@"; do
   case "${arg}" in
@@ -89,8 +96,11 @@ for arg in "$@"; do
     --pdk-root=*)
       PDK_ROOT="${arg#--pdk-root=}"
       ;;
+    --tools-only)
+      TOOLS_ONLY=1
+      ;;
     -h|--help)
-      sed -n '2,34p' "${BASH_SOURCE[0]}"
+      sed -n '2,40p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *)
@@ -211,48 +221,24 @@ if ! "${VENV_PIP}" install --quiet "yowasp-yosys==${YOWASP_YOSYS_VERSION}"; then
   exit 1
 fi
 
-WASM_INFO="$("${VENV_PY}" - <<'PY'
-import hashlib
-import os
-import sys
+# The digest comes from the one reader of that identity,
+# flow/common/yowasp_digest.py -- the same read every record generator puts in
+# its `yosys_wasm` field (issue #356) -- under the venv's interpreter, the only
+# one the wheel is installed for. It prints the digest and nothing else on
+# success; a module it cannot measure is a non-zero exit with the reason on
+# stderr, captured below as the FATAL detail. So nothing that is not a
+# measured `sha256:<hex>` ever reaches the comparison with the pin.
+if ! WASM_SHA="$("${VENV_PY}" "${REPO_ROOT}/flow/common/yowasp_digest.py" 2>&1)"; then
+  echo "FATAL: could not measure the installed YoWASP Yosys WebAssembly module."
+  echo "  detail: ${WASM_SHA}"
+  echo "  -> remove ${VENV_DIR} and re-run this script."
+  exit 1
+fi
 
-try:
-    import yowasp_yosys
-except Exception as exc:  # pragma: no cover - reported, never raised at user
-    print(f"ERROR\t{exc}")
-    sys.exit(0)
-
-path = os.path.join(os.path.dirname(yowasp_yosys.__file__), "yosys.wasm")
-if not os.path.isfile(path):
-    print(f"ERROR\tno yosys.wasm at {path}")
-    sys.exit(0)
-
-digest = hashlib.sha256()
-with open(path, "rb") as handle:
-    for chunk in iter(lambda: handle.read(1 << 20), b""):
-        digest.update(chunk)
-print(f"OK\t{path}\t{digest.hexdigest()}")
-PY
-)"
-
-case "${WASM_INFO}" in
-  OK*)
-    WASM_PATH="$(printf '%s' "${WASM_INFO}" | cut -f2)"
-    WASM_SHA="$(printf '%s' "${WASM_INFO}" | cut -f3)"
-    ;;
-  *)
-    echo "FATAL: could not locate the installed YoWASP Yosys WebAssembly module."
-    echo "  detail: $(printf '%s' "${WASM_INFO}" | cut -f2-)"
-    echo "  -> remove ${VENV_DIR} and re-run this script."
-    exit 1
-    ;;
-esac
-
-if [ "${WASM_SHA}" != "${YOWASP_YOSYS_WASM_SHA256}" ]; then
+if [ "${WASM_SHA}" != "sha256:${YOWASP_YOSYS_WASM_SHA256}" ]; then
   echo "FATAL: pinned Yosys/ABC build identity does NOT match."
-  echo "  module:   ${WASM_PATH}"
   echo "  expected: sha256:${YOWASP_YOSYS_WASM_SHA256}"
-  echo "  actual:   sha256:${WASM_SHA}"
+  echo "  actual:   ${WASM_SHA}"
   echo "  -> this is exactly the failure the pin exists to catch: a different"
   echo "     mapper build maps the same RTL to a different instance count and"
   echo "     can move a timing-closure verdict across the threshold. On the"
@@ -265,7 +251,7 @@ if [ "${WASM_SHA}" != "${YOWASP_YOSYS_WASM_SHA256}" ]; then
   echo "     docs/environment.md together), or remove ${VENV_DIR} and re-run."
   exit 1
 fi
-echo "yosys.wasm: sha256:${WASM_SHA} (matches pin)"
+echo "yosys.wasm: ${WASM_SHA} (matches pin)"
 
 # Expose the pinned build under the plain name `yosys`: klt shells out to
 # `yosys` by name (klayout_tools/synthesize.py runs `["yosys", "-s", script]`),
@@ -309,8 +295,9 @@ fi
 
 echo
 echo "== 4/4 sky130A PDK (ciel ${CIEL_VERSION}, open_pdks ${CIEL_SKY130_VERSION:0:12}) =="
-mkdir -p "${PDK_ROOT}"
-if "${VENV_DIR}/bin/ciel" enable \
+if [ "${TOOLS_ONLY}" -eq 1 ]; then
+  echo "skipped (--tools-only): the venv tools above are provisioned, the PDK is not"
+elif mkdir -p "${PDK_ROOT}" && "${VENV_DIR}/bin/ciel" enable \
     --pdk-root "${PDK_ROOT}" --pdk-family "${CIEL_PDK_FAMILY}" \
     -l sky130_fd_pr -l sky130_fd_sc_hd "${CIEL_SKY130_VERSION}"; then
   # Verify the tree we will actually use IS the pinned open_pdks revision: its
@@ -400,9 +387,11 @@ else
 fi
 
 echo
-if [ "${status}" -eq 0 ]; then
-  echo "RESULT: environment provisioned (venv + klt + pinned yosys + sky130A)."
-else
+if [ "${status}" -ne 0 ]; then
   echo "RESULT: environment provisioning incomplete -- see FATAL messages above."
+elif [ "${TOOLS_ONLY}" -eq 1 ]; then
+  echo "RESULT: environment provisioned (venv + klt + pinned yosys; no PDK: --tools-only)."
+else
+  echo "RESULT: environment provisioned (venv + klt + pinned yosys + sky130A)."
 fi
 exit "${status}"

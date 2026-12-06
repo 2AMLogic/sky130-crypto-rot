@@ -45,6 +45,7 @@ def _stamped(core: str) -> set[str]:
         f"verification/rtl/{core}/sta-request.json",
         f"verification/rtl/{core}/sta-synth-request.json",
         "flow/common/core_flow.sh",
+        "flow/common/netlist_path.py",
     }
 
 
@@ -62,6 +63,7 @@ TRACKED = {
     "verification/rtl/sha256/sta-synth-request.json":
         json.dumps({"sources": ["../../../rtl/sha256/sha256_core.v"]}),
     "flow/common/core_flow.sh": "# shared flow helpers\n",
+    "flow/common/netlist_path.py": "# netlist path reader\n",
 }
 
 _GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -220,3 +222,14 @@ def test_unconstrained_sta_still_refuses(scratch, capsys):
     path = scratch / "flow/build/aes/sta.json"
     path.write_text(json.dumps({"status": "ok", "timing_status": "unconstrained"}))
     _refuses(capsys, "timing_status is 'unconstrained'")
+
+
+def test_a_change_past_the_first_read_still_refuses(scratch, capsys):
+    source = scratch / "rtl/aes/aes_core.v"
+    head = b"module aes_core; //" + b" " * (3 * record_lib._HASH_CHUNK)
+    source.write_bytes(head + b"\nendmodule\n")
+    _run_writer(scratch, "aes")
+    assert len(_load()) == 2
+    source.write_bytes(head + b"\nendmodule // changed\n")
+    _refuses(capsys, "rtl/aes/aes_core.v",
+             "re-run verification/rtl/aes/run.sh --timing first")

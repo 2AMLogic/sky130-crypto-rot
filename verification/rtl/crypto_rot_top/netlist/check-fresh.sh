@@ -90,16 +90,13 @@ export TMPDIR="${TMP}"
 
 FRESH="$(python3 - "${STAGE}/synth.json" "${REPO_ROOT}" <<'PY'
 import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[2], "flow", "common"))
+from netlist_path import netlist_path
 d = json.load(open(sys.argv[1]))
 if d.get("status") != "ok":
     raise SystemExit("synthesis status: " + str(d.get("status")))
-np = d["netlist_path"]
-if isinstance(np, dict):
-    if np.get("scope") != "repo" or not np.get("path"):
-        raise SystemExit("netlist_path is not repo-relative: " + json.dumps(np))
-    print(os.path.join(sys.argv[2], np["path"]))
-else:
-    print(np)
+np = netlist_path(d, "check-fresh")
+print(os.path.join(sys.argv[2], np) if isinstance(d["netlist_path"], dict) else np)
 PY
 )" || fail "could not resolve the fresh netlist path" 1
 [ -f "${FRESH}" ] || fail "fresh netlist ${FRESH} missing" 1

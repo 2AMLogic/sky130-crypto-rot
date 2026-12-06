@@ -38,13 +38,24 @@ verifies it by content, fetches the pinned `sky130A` PDK via `ciel` into
 reported with an install pointer, never a traceback. It writes only into
 `.venv` and the PDK root (never `~/.local/*` or apt) and is safe to re-run.
 
+`./scripts/setup-env.sh --tools-only` stops after the pinned yosys and z3: the
+same venv, the same installs, the same digest checks, and no PDK fetch. It is
+for a caller that never synthesizes -- ci.yml's `verify` job, which runs
+`scripts/ci-verify.sh`. Every synthesis caller (ci.yml's `netlist-freshness`
+job, `scripts/cold-start-benches.sh`, the `klt synthesize` and `klt sta`
+flows) uses the no-argument form, which fetches the PDK and verifies its
+`SOURCES`.
+
 `yosys` is deliberately **not** taken from `$PATH`: the script exposes the
 pinned build as `.venv/bin/yosys`, and every flow driver puts `.venv/bin`
 first on `$PATH` -- `flow/common/core_flow.sh` (`core_flow_setup`, sourced by
 every `verification/rtl/*/run.sh`), `scripts/ci-verify.sh`,
 `verification/formal/run.sh` and `verification/formal/keyladder/run.sh`.
 `yosys -V` names only the Yosys version, not the embedded ABC mapper, so the
-pin is checked by the sha256 of `yowasp_yosys/yosys.wasm`.
+pin is checked by the sha256 of `yowasp_yosys/yosys.wasm`, read by
+`flow/common/yowasp_digest.py` -- the one reader every record's `yosys_wasm`
+field comes from too, run under the venv's interpreter; a module it cannot
+measure fails the provision rather than passing for a digest (issue #356).
 
 If the system Python lacks `venv`/`ensurepip` (Debian/Ubuntu without
 `python3-venv`), the script falls back to `uv venv --seed`; without either it
@@ -54,7 +65,7 @@ stops with a pointer.
 
 | Component | Pinned to | Resolved via |
 |---|---|---|
-| `klayout-tools` (`klt`) | PyPI [`klayout-tools==0.8.0`](https://pypi.org/project/klayout-tools/0.8.0/) (tag [`v0.8.0`](https://github.com/2AMLogic/klayout-tools/releases/tag/v0.8.0), commit `c572046be644`) | `pip install "klayout-tools==0.8.0"` (what `scripts/setup-env.sh` runs) |
+| `klayout-tools` (`klt`) | PyPI [`klayout-tools==0.9.2`](https://pypi.org/project/klayout-tools/0.9.2/) (tag [`v0.9.2`](https://github.com/2AMLogic/klayout-tools/releases/tag/v0.9.2), commit `046ba74652fc`) | `pip install "klayout-tools==0.9.2"` (what `scripts/setup-env.sh` runs) |
 | Yosys + its embedded ABC | PyPI `yowasp-yosys==0.68.0.0.post1208`, verified by content: `yowasp_yosys/yosys.wasm` = `sha256:e37a7e65e3fa4efbbd64a9c1b0e906be16cdc6c4d5273109d17537f78449f38c` | `pip install "yowasp-yosys==0.68.0.0.post1208"` into `.venv`, then `.venv/bin/yosys -> yowasp-yosys`; the provision **fails** if the digest does not match |
 | SymbiYosys (`sby`), `yosys-smtbmc`, `yosys-witness` | shipped inside the same `yowasp-yosys==0.68.0.0.post1208` wheel (entry points `yowasp-sby`, `yowasp-yosys-smtbmc`, `yowasp-yosys-witness`); pinned by the same `yosys.wasm` digest; there is no standalone `sby` on PyPI | linked as `.venv/bin/sby`, `.venv/bin/yosys-smtbmc`, `.venv/bin/yosys-witness` by `scripts/setup-env.sh` |
 | `z3` (SMT solver for `sby`) | PyPI `z3-solver==5.3.2.0`, verified by content: `.venv/bin/z3` = `sha256:c45e787b5d1a3d94079d1e83b98e23bbc884ccaf542ea38c3814f31ac2f79197` | `pip install "z3-solver==5.3.2.0"` into `.venv` (the wheel ships a native `z3` binary); the provision **fails** if the digest does not match |
@@ -81,7 +92,7 @@ install `scripts/setup-env.sh` only probes for (see "Tools not pinned by
 | Tool | Status |
 |---|---|
 | Icarus Verilog | host install (`iverilog`); the version is recorded in each record. Observed: 13.0 |
-| OpenROAD | host install; only checked, not provisioned. Consumed by `klt sta`, which shells out to it: the pre-layout setup-timing mode (`verification/rtl/aes/run.sh --timing`, `verification/rtl/sha256/run.sh --timing`, issue #178) is this repo's first committed flow that depends on it, and each timing record names the build from the response's own `engine`/`engine_version` fields. Observed: `26Q3-1510-g6cb3f2b704` |
+| OpenROAD | host install; only checked, not provisioned. Consumed by `klt sta`, which shells out to it: the pre-layout setup-timing mode (`verification/rtl/aes/run.sh --timing`, `verification/rtl/sha256/run.sh --timing`, issue #178) was this repo's first committed flow that depends on it; the place-and-route flow (`flow/pnr/crypto_rot_top/run.sh`, issues #295/#47) is the second — every flow's records name the build from the response's own `engine`/`engine_version` fields. Observed: `26Q3-1510-g6cb3f2b704` (native binary on `$PATH`; no container needed — a container-wrapped `openroad` also works because the flow invokes klt from the repo root, the one tree such a wrapper mounts) |
 
 These are not content-pinned. The deferred OpenROAD re-pin's trigger -- "the
 first issue that depends on OpenROAD (place and route, STA)" -- has now
@@ -89,11 +100,22 @@ fired with the timing mode above; pinning it to a container digest or a
 built revision remains its own future decision, not part of that issue.
 
 `klt sta` does **not** need place-and-route on the pinned `klayout-tools`
-0.8.0: its DEF-free `verilog` mode times a structural netlist against
+0.9.2: its DEF-free `verilog` mode times a structural netlist against
 liberty plus a clock constraint alone and labels the result
 `geometry_source: "netlist_estimate"`. Pre-layout setup timing (issue #178)
 uses that mode; routed-DEF timing still needs place-and-route and remains
 out of scope (#50).
+
+## klt re-pin (2026-11-20)
+
+- `klt` moved from PyPI `klayout-tools==0.8.0` to PyPI `klayout-tools==0.9.2`
+  (issue #294): the newer release carries `klt signoff --skip-local-only`,
+  the `--attest 2 --input` mint path the T1 item-2 envelope needs
+  (klayout-tools#6038) and place-and-route `--resume`. Single-unit
+  `place-and-route --backend batch` is still refused by 0.9.2 (it needs at
+  least two corners); publication of that capability is tracked by
+  klayout-tools#6897. The records committed before this date ran on 0.8.0;
+  they are append-only evidence and are not regenerated.
 
 ## klt re-pin (2026-10-27)
 

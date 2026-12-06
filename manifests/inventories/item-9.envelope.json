@@ -3,21 +3,28 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 9,
-  "summary": "T1 item 9 (Testbenches shipped): 58/58 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 9 (Testbenches shipped): 59/59 attestation checks passed (klt signoff --attest)",
   "source": "manifests/inventories/item-9.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 58,
-    "passed_count": 58,
+    "check_count": 59,
+    "passed_count": 59,
     "checks": [
       {
         "check": "present",
         "role": "testbench",
         "path": "flow/common/core_flow.sh",
         "passed": true,
-        "content_hash": "sha256:484d86e2594b4f120bcca8ce0f052719aabd467887617f31559e5ec982abf114"
+        "content_hash": "sha256:da8bdd549ad1868e97a3b411b2befcf58e84cbcfcf6e866be19c2c9f5470fe9e"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "flow/common/netlist_path.py",
+        "passed": true,
+        "content_hash": "sha256:9c33411e00a6b9245da6edab7c91c6a990573fb54afb1936333187cd64ee7bec"
       },
       {
         "check": "present",
@@ -38,7 +45,7 @@
         "role": "testbench",
         "path": "verification/formal/make_record.py",
         "passed": true,
-        "content_hash": "sha256:b514f2cbf8f72e67498ed0a3bf81177f5b5e9cf332c41579f78600f4ab3af2bd"
+        "content_hash": "sha256:c8653c8359af520e75820399e46edb8086b33838479197d2da5cfb2ce425ab2a"
       },
       {
         "check": "present",
@@ -59,7 +66,7 @@
         "role": "testbench",
         "path": "verification/formal/run.sh",
         "passed": true,
-        "content_hash": "sha256:ac79d945e5ad2809679c6c261e25872ac6b7ef2b0da08221d44d44b1847f9862"
+        "content_hash": "sha256:5caf1ebf9d1741ee1e16566bd59ae4f5f330b11aec74dcb6194bf22bb626f39c"
       },
       {
         "check": "present",
@@ -122,7 +129,7 @@
         "role": "testbench",
         "path": "verification/rtl/aes/run.sh",
         "passed": true,
-        "content_hash": "sha256:f1077d744ef7c743462b6564d78f9a50d08a9eb529bfdeaeb19cfd1d9481a672"
+        "content_hash": "sha256:dce0ffe0148d6869bea2d8fd8ec09f09aa126a0fdb69b85e9fa705c73a24de13"
       },
       {
         "check": "present",
@@ -143,7 +150,7 @@
         "role": "testbench",
         "path": "verification/rtl/aes/test_aes_core.py",
         "passed": true,
-        "content_hash": "sha256:f1e4ab196ac301e574e24d41c697632bcdba53b911fd049fcfe218af1a7b3433"
+        "content_hash": "sha256:bac6890f39e99ebe95d795d5cd3494bd3c4a79e0a7855fc20ad44b8c5238317f"
       },
       {
         "check": "present",
@@ -425,14 +432,14 @@
           "ciel": "2.6.1",
           "cocotb": "2.1.0",
           "icarus-verilog": "13.0",
-          "klayout-tools": "0.8.0",
+          "klayout-tools": "0.9.2",
           "yowasp-yosys": "0.68.0.0.post1208"
         }
       }
     ]
   },
   "provenance": {
-    "klt_version": "0.8.0",
+    "klt_version": "0.9.2",
     "klayout_version": null,
     "pdk": null,
     "deck": null,
@@ -441,7 +448,7 @@
         "path": "manifests/inventories/item-9.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:2f055ac1e18ae1a86f60705a8b38859d6bca6f05a64357af82b7f727746a932b"
+      "content_hash": "sha256:1794cdfa26f3d724a6128a97b7e7d0de9ccf92e4929e43178b42970f3c074208"
     }
   }
 }

@@ -3,6 +3,93 @@
 Chronological record of merged PRs and closed issues, maintained by the Guide
 triage role. Entries are grouped by date, newest first.
 
+## Entries
+
+### 2026-12-04
+
+- **PR #391**: fix(pnr): say byte identity, not a hash, in the CTS record Claim
+- **PR #389**: refactor(formal): stream z3 pin digest via record_lib.sha256
+- **PR #387**: perf(pnr): compare derived request netlists byte for byte
+- **PR #384**: perf(flow): stream record file digests through one chunked sha256 reader
+- **Issue #390** (closed): Remove the stale “by hash” wording from generated CTS records
+- **Issue #388** (closed): Use record_lib.sha256 for the z3 pin digest in keyladder make_record
+- **Issue #386** (closed): Use cmp for the derived P&R request’s netlist equality check
+- **Issue #382** (closed): Use one streaming SHA-256 reader for place-and-route and shared verification records
+- **PR #383**: chore(loom): resync installed Loom to v0.20.87
+- **PR #379**: chore(loom): resync installed Loom to v0.20.86
+- **PR #378**: perf(pnr): stream the CTS DEF when counting placed instances
+- **Issue #377** (closed): Stream the CTS DEF when counting placed instances
+- **PR #371**: feat(verification): test the AES core's single-edge zeroize from seeded gate-level power-up states
+- **Issue #187** (closed): Test the AES core’s single-edge zeroize contract from seeded gate-level power-up states
+- **PR #375**: fix: discover gate-level testcases with an ast walk, not a regex
+- **Issue #191** (closed): Gate-level AC5 coverage check misses parameterized @cocotb.test(...) decorators
+
+### 2026-12-03
+
+- **PR #374**: chore(loom): resync installed Loom to v0.20.84
+- **PR #373**: refactor: read the place-and-route response once in the status check
+- **Issue #372** (closed): Read the place-and-route response once in the runner’s status check
+- **PR #370**: refactor: reuse the CTS DEF digest and instance count in the P&R record prose
+- **Issue #368** (closed): Reuse the CTS DEF digest and instance count in the record prose
+- **PR #366**: chore(loom): resync installed Loom to v0.20.82
+- **PR #361**: chore(loom): resync installed Loom to v0.20.78
+- **PR #363**: fix: pass the gate renderer's program through a quoted heredoc
+- **Issue #362** (closed): Run gate renderer tests through Bash so failed synthesis reports its status
+- **PR #359**: fix: read the yosys.wasm digest through one shared reader that refuses an unmeasurable module
+- **Issue #356** (closed): Share the YoWASP digest reader so a traceback cannot become the recorded mapper identity
+- **PR #358**: docs(roadmap): remove the expired rebase note for #121, #129, #134
+- **Issue #357** (closed): Drop the roadmap rebase instruction for three closed proposals
+- **PR #354**: test: move place-and-route checks into their own pytest module
+- **Issue #352** (closed): Isolate place-and-route tests from gate-level bench discovery
+- **PR #349**: fix: validate netlist paths before writing gate summaries
+- **Issue #340** (closed): Use the shared netlist path reader in the gate.json summary writer
+
+### 2026-12-02
+
+- **PR #353**: refactor(formal): synthesize netlist variants with native klt options
+- **Issue #350** (closed): Retire pre-0.9.2 iverilog -E and source-mutation synthesis workarounds in formal flows
+- **PR #351**: refactor: pass gate-level negative controls through synthesis defines
+- **Issue #343** (closed): Retire the gate-level negative-control Verilog wrapper: pinned klt 0.9.2 supports synthesize defines natively
+- **PR #344**: ci: skip the sky130A PDK restore in the RTL-only verify job
+- **Issue #342** (closed): Skip the sky130A PDK download and cache restore in RTL-only CI verification
+- **PR #346**: refactor: derive gate-level sim requests from sim-request.json
+- **Issue #345** (closed): Remove sim-gate-request.json.in templates: derive gate-level requests from sim-request.json
+- **PR #339**: refactor: decode synthesis netlist_path through one shared reader that enforces repo scope
+- **Issue #337** (closed): Consolidate synthesis netlist path readers so gate simulation checks the reported scope
+
+### 2026-11-30
+
+- **PR #329**: chore(loom): resync installed Loom to v0.20.59
+
+### 2026-11-24
+
+- **PR #324**: test: merge test_drbg_formal_record.py into test_drbg_trng_formal_record.py
+- **Issue #322** (closed): Consolidate test_drbg_formal_record.py into test_drbg_trng_formal_record.py
+- **PR #323**: chore: refresh loom-managed .gitignore block to ignore account-ranking runtime file
+- **Issue #320** (closed): .loom/account-ranking.codex is untracked in the main checkout, so check-main-clean.sh exits 3 during dispatch
+- **PR #321**: test: run the sby steps-checked scrape cases once against record_lib
+- **Issue #307** (closed): Run the SymbiYosys log-parser cases once per input
+
+### 2026-11-23
+
+- **PR #306**: manifests: remove the vendored design-evidence tiers doc and --tiers-doc
+- **Issue #121** (closed): Remove vendored design-evidence-tiers.md: pinned klt 0.8.0 ships the identical doc
+- **PR #315**: chore: remove unused vendored sky130-modexp workaround files
+- **Issue #134** (closed): Remove the three vendored modexp workaround files: no callers, and pinned klt 0.8.0 handles all three cases natively
+- **PR #312**: docs(verification): measure abc/z3 engine and trace behavior for P-7/P-8/P-9
+- **Issue #309** (closed): Measure trace generation and solver coverage for the P-7/P-8/P-9 formal tasks
+- **PR #310**: fix(verification): run the P-7/P-8/P-9 harness on the venv's sby and drop the closed tool-gap wording
+- **Issue #129** (closed): Use the pinned SBY tools for P-7/P-8/P-9 and correct the formal record wording
+- **PR #311**: fix: honor --out-dir in the crypto_rot_top P&R record generator
+- **Issue #308** (closed): make_record.py accepts --out-dir and ignores it (crypto_rot_top P&R record generator)
+- **PR #301**: feat: land the stage-bounded through-CTS P&R flow for crypto_rot_top
+- **Issue #295** (closed): Land the crypto_rot_top place-and-route flow on main with a through-CTS record, so the route in #47 is a single off-host submit
+- **PR #305**: docs: attribute the `--attest 2 --input` mint path to klayout-tools 0.9.0
+- **Issue #304** (closed): manifests/README.md misattributes the `--attest 2 --input` mint path to the 0.9.2 release
+- **Issue #185** (closed): Remove 15 derived klt request JSONs: each is sim-request.json plus one defines key
+- **PR #299**: manifests: re-pin klayout-tools to 0.9.2 and regenerate the T1 evidence under it
+- **Issue #294** (closed): Bump the klayout-tools pin from 0.8.0 to the newest PyPI release and regenerate the signoff record and envelopes
+
 ### 2026-11-18
 
 - **PR #188**: feat(verification): run the AES and SHA-256 known-answer benches on their synthesized netlists

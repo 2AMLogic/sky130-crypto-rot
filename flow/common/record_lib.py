@@ -25,9 +25,6 @@ from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[2]
 
-_WASM_HASH = ("import hashlib,os,yowasp_yosys as y;print('sha256:'+hashlib.sha256("
-              "open(os.path.join(os.path.dirname(y.__file__),'yosys.wasm'),'rb').read()).hexdigest())")
-
 # The shared flow helpers every record implicitly depends on. No generator lists
 # them in its own INPUTS: shared_inputs() adds them by name, so which files a
 # record hashes and dirty-checks cannot drift between cores. SETUP_ENV is the
@@ -37,7 +34,15 @@ _WASM_HASH = ("import hashlib,os,yowasp_yosys as y;print('sha256:'+hashlib.sha25
 # own_inputs() -- see its docstring.
 RECORD_LIB = "flow/common/record_lib.py"
 CORE_FLOW = "flow/common/core_flow.sh"
+NETLIST_PATH = "flow/common/netlist_path.py"  # core_flow.sh and check-fresh.sh import it (issue #337)
+CHECK_FRESH = "verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
+# The one reader of the pinned yosys.wasm digest: scripts/setup-env.sh runs it
+# against the pin, wasm_hash() runs it into every record (issue #356).
+YOWASP_DIGEST = "flow/common/yowasp_digest.py"
 SETUP_ENV = "scripts/setup-env.sh"
+
+# What the digest reader prints on success, and nothing else.
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _SOURCES_CORE_FLOW = re.compile(r"^[ \t]*(?:source|\.)[ \t]+\S*" + re.escape(CORE_FLOW), re.M)
 
@@ -47,8 +52,15 @@ _SOURCES_CORE_FLOW = re.compile(r"^[ \t]*(?:source|\.)[ \t]+\S*" + re.escape(COR
 _RECORD_FILE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{7}\.md$")
 
 
+_HASH_CHUNK = 1 << 16
+
+
 def sha256(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
 
 
 # The pin-block assignment form of scripts/setup-env.sh: plain NAME="value",
@@ -102,7 +114,28 @@ def run(*cmd: str) -> str:
 
 
 def wasm_hash() -> str:
-    return run(str(REPO / ".venv/bin/python3"), "-c", _WASM_HASH)
+    """`sha256:<hex>` of the pinned yosys.wasm, through the one reader; or SystemExit.
+
+    flow/common/yowasp_digest.py, run under the venv's interpreter -- the wheel
+    is installed only there -- is the same read scripts/setup-env.sh compares
+    against YOWASP_YOSYS_WASM_SHA256, so a record's `yosys_wasm` is the digest
+    the provisioner verified, not a second measurement of it. Unlike run(),
+    this accepts nothing but a measured digest: a non-zero exit, a missing
+    interpreter, or output of any other shape (issue #356: run() returned the
+    first line of a traceback as the mapper identity) refuses here, and every
+    generator reaches this before write_record().
+    """
+    try:
+        proc = subprocess.run([str(REPO / ".venv/bin/python3"), str(REPO / YOWASP_DIGEST)],
+                              capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise SystemExit(f"cannot run {REPO / '.venv/bin/python3'} to read the yosys.wasm digest, "
+                         f"refusing to record: {exc.strerror or exc}. Run scripts/setup-env.sh.")
+    digest = proc.stdout.strip()
+    if proc.returncode != 0 or not _DIGEST.match(digest):
+        raise SystemExit(f"cannot measure the pinned yosys.wasm identity, refusing to record: "
+                         f"{proc.stderr.strip() or digest or 'no output'}")
+    return digest
 
 
 def check_pdk(pdk_root: Path) -> None:
@@ -185,17 +218,24 @@ def shared_inputs(inputs, generator=None) -> list:
     files OUTSIDE its directory -- the RTL sources, verification/model/*,
     verification/vectors/*, spec/*. record_lib.py and setup-env.sh are always
     added by name -- every generator imports the first, and tool_versions() reads
-    every pin it reports out of the second. core_flow.sh is added when the flow's
-    own run.sh (one of the derived own-directory files) sources it, so the record
-    follows what the flow actually runs rather than a hand-copied line. Entries
+    every pin it reports out of the second. core_flow.sh is added when the flow's own run.sh (one of the derived
+    own-directory files) sources it, so the record follows what the flow actually
+    runs rather than a hand-copied line. netlist_path.py is added when core_flow.sh
+    is, and also when the check-fresh.sh freshness script is an input, since both import it. yowasp_digest.py,
+    which every record's `yosys_wasm` field is read through, is always added. Entries
     already present are not duplicated, so the result is idempotent, and
     setup-env.sh lands last, after the derived own-directory files and the other
     shared helpers.
     """
     out = list(inputs)
     own = own_inputs(generator) if generator is not None else []
-    extra = [CORE_FLOW] if any(_runs_core_flow(p) for p in out + own) else []
-    for path in own + extra + [RECORD_LIB, SETUP_ENV]:
+    effective = out + own
+    extra = [CORE_FLOW] if any(_runs_core_flow(p) for p in effective) else []
+    # The reader is imported by core_flow.sh and by the freshness script, so it is
+    # an input whenever either is (a freshness verdict can change with it).
+    if extra or CHECK_FRESH in effective:
+        extra.append(NETLIST_PATH)
+    for path in own + extra + [RECORD_LIB, YOWASP_DIGEST, SETUP_ENV]:
         if path not in out:
             out.append(path)
     return out
@@ -270,21 +310,7 @@ def open_pdks_revision(pdk_root: Path) -> str:
     raise SystemExit(f"{pdk_root}/sky130A/SOURCES names no open_pdks revision")
 
 
-#: The klayout-tools issues for the two tool gaps the gate-level mode meets,
-#: linked from every gate-level record per this repo's friction protocol.
-#:
-#: #4196 -- a `klt synthesize` request cannot set a preprocessor define, so the
-#: negative control's `ifdef cannot be applied at synthesis through the
-#: request. Already filed and closed COMPLETED upstream (2026-10-27): later klt
-#: has a `defines` key, so this repo meets it only through its KLT_VERSION pin,
-#: and a pin bump retires the generated wrapper. Linked, not re-filed.
-#:
-#: #5684 -- `klt synthesize` and `klt functional-verification` do not compose:
-#: simulating a synthesis run's own netlist means hand-rendering a request
-#: around a per-run path, including the hash check that makes the verdict mean
-#: anything. Filed from this work (the gap is the tool's, described there
-#: without this design's detail).
-_KLT_DEFINES_GAP = "#4196"
+#: Upstream issue for chaining synthesis and functional verification.
 _KLT_CHAIN_GAP = "#5684"
 
 #: The Design-provenance text every sim+synth record shared verbatim before
@@ -344,9 +370,9 @@ def gate_level_bullets(gate: dict | None, pdk_root: Path, name: str) -> tuple[st
         f"`.klt/synthesize/run-<uuid>/` each time) and is gitignored, so the "
         f"sha256 above, not the path, is the netlist's identity. Cell "
         f"models: {models}, from the `sky130A` install at open_pdks "
-        f"`{open_pdks_revision(pdk_root)}`; the vendored "
-        f"`verification/gate-level/common/sky130_fd_sc_hd_sim_defines.v` is "
-        f"**not** used -- the pinned klt forwards `options.defines` itself. "
+        f"`{open_pdks_revision(pdk_root)}`; the "
+        f"pinned klt forwards `options.defines` itself, so no `+define+` source "
+        f"file is used. "
         f"Delay model: {defines} -- the PDK's zero-delay behavioural models "
         f"(Icarus implements neither `$setuphold` nor `$recrem`'s "
         f"delayed-signal outputs, so the `specify` timing models simulate as "
@@ -361,24 +387,11 @@ def gate_level_bullets(gate: dict | None, pdk_root: Path, name: str) -> tuple[st
         f"--negative-control` synthesizes the corrupted build and runs the "
         f"bench on THAT netlist, and exits 0 only because the bench caught it "
         f"-- `klt` exited non-zero AND the cocotb results XML named the first "
-        f"failing vector, the two-part test of issue #151. The corruption is a "
-        f"`` `ifdef `` in the RTL and a netlist carries no preprocessor, so it "
-        f"has to be applied at synthesis -- and the pinned `klt synthesize` "
-        f"request has no `defines` key (the pin's allowed keys are schema, "
-        f"engine, sources, hdl_toplevel, pdk, constraints, structural, "
-        f"baseline, arithmetic, run_id, outputs, parameters). The flow "
-        f"therefore generates a wrapper that defines the macro and "
-        f"`` `include ``s the RTL, and uses it as that synthesis run's only "
-        f"source. Per this repo's friction protocol that tool gap is "
-        f"`2AMLogic/klayout-tools` {_KLT_DEFINES_GAP}, which is already filed "
-        f"and closed COMPLETED upstream: a `synthesize` `defines` key exists "
-        f"in later klt, so the wrapper is a consequence of the "
-        f"`KLT_VERSION` pin, not of an open gap, and a pin bump retires it. "
-        f"The second gap this mode meets -- that `klt synthesize` and `klt "
-        f"functional-verification` do not compose, so simulating a synthesis "
-        f"run's own netlist means hand-rendering a request around a per-run "
-        f"path, hash check included -- was not already filed and is "
-        f"`2AMLogic/klayout-tools` {_KLT_CHAIN_GAP}.\n")
+        f"failing vector, the two-part test of issue #151. The flow passes the "
+        f"fault macro through the native `defines` field of `klt synthesize` "
+        f"when reading the original RTL. It then builds a "
+        f"`klt functional-verification` request from the per-run netlist path "
+        f"and checks its hash (`2AMLogic/klayout-tools` {_KLT_CHAIN_GAP}).\n")
 
 
 # The sections inside which sby's parse_config() strips a trailing `#` comment
@@ -578,7 +591,12 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
                  ctx.gate_provenance, the Design-provenance sentence, which
                  still reads "No gate-level simulation was run." when there
                  was none; and ctx.gate_level, the Gate-level-simulation
-                 bullet, which is the empty string when there was none
+                 bullet, which is the empty string when there was none. For
+                 the power-up mode (issue #187) it carries ctx.power_up (the
+                 parsed flow/build/<core>/power-up.json) and
+                 ctx.power_up_control (the paired control's verdict file);
+                 both None on an ordinary run, and a body must say nothing
+                 about seeded power-up states when they are
     extra_check: optional callable(out_dir) -> (ok, verdict_text, data); the
                  verdict text is appended to the PASS/FAIL line and data is
                  exposed to body as ctx.extra
@@ -602,9 +620,26 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
     gate = json.loads(gate_path.read_text()) if gate_path.exists() else None
     gate_txt = "" if gate is None else f" gate-level={gate['status']}"
     ok = ok and (gate is None or gate["status"] == "pass")
+    # power-up.json exists only when run.sh --power-up ran; core_flow_finish
+    # removes it (and the control's verdict) first, so both are always this
+    # run's. A seeded run that failed on any seed fails the verdict, and so
+    # does a missing or missed paired control: the startup check's evidence is
+    # the control, and a power-up record without it would claim an untested
+    # check. An ordinary run has neither file and is judged as before.
+    power_path = args.out_dir / "power-up.json"
+    power = json.loads(power_path.read_text()) if power_path.exists() else None
+    ctrl_path = args.out_dir / "powerup-negctl-verdict.json"
+    power_ctrl = json.loads(ctrl_path.read_text()) if ctrl_path.exists() else None
+    if power is not None:
+        power_ok = power["status"] == "pass" and power_ctrl is not None and power_ctrl["status"] == "caught"
+        power_txt = (f" power-up={power['status']}"
+                     + (f" control={power_ctrl['status']}" if power_ctrl is not None else " control=missing"))
+        ok = ok and power_ok
+    else:
+        power_txt = ""
     extra_ok, extra_txt, extra = extra_check(args.out_dir) if extra_check else (True, "", None)
     ok = ok and extra_ok
-    print(f"{name}: simulation={sim['status']}{extra_txt}{gate_txt} synthesis={syn['status']} "
+    print(f"{name}: simulation={sim['status']}{extra_txt}{gate_txt}{power_txt} synthesis={syn['status']} "
           f"latches={st['latches']} -> {'PASS' if ok else 'FAIL'}")
     if not ok:
         return 1
@@ -646,12 +681,28 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
             "testcases_run": sorted(gate["testcases"]),
             "testcases_not_run": gate["excluded"],
         }
+    if power is not None:
+        meta_extra["power_up"] = {
+            "mode": power["mode"],
+            "seeds": power["seeds"],
+            "clock": power["clock"],
+            "state_elements": power["state_elements"],
+            "d_nets": power["d_nets"],
+            "netlist_sha256": power["netlist_sha256"],
+            "sdf": power["sdf"],
+            "status": power["status"],
+            "runs": [{"testcase": tc, "seed": run["seed"], "status": run["status"],
+                      "results_xml": run["results_xml"]}
+                     for tc, case in sorted(power["testcases"].items()) for run in case["runs"]],
+            "negative_control": power_ctrl,
+        }
     log = REPO / f"verification/rtl/{name}/.klt/functional-verification/test_icarus.log"
     m = re.search(r"SUMMARY (.*)", log.read_text()) if log.exists() else None
     gate_provenance, gate_bullet = gate_level_bullets(gate, args.pdk_root, name)
     ctx = SimpleNamespace(args=args, sim=sim, syn=syn, prov=prov, versions=versions,
                           klt_provenance=klt_provenance_bullet(prov, versions), extra=extra,
                           gate=gate, gate_provenance=gate_provenance, gate_level=gate_bullet,
+                          power_up=power, power_up_control=power_ctrl,
                           summary=m.group(1).strip() if m else "see sim.json")
     tail = f"- **Timestamp / author**: {{timestamp}}, {author}.\n"
     write_record(experiment, rev, inputs, meta_extra, body(ctx) + tail, generator)

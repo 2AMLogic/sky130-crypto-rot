@@ -22,7 +22,6 @@ verification/records/keyladder-formal/records/. Standard library only.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -141,8 +140,8 @@ def main() -> int:
 
     latency = int(m.group(1))
     record_lib.check_pdk(args.pdk_root)
-    z3_sha = hashlib.sha256((REPO / ".venv/bin/z3").read_bytes()).hexdigest()
-    if z3_sha != pin("Z3_BIN_SHA256"):
+    z3_digest = record_lib.sha256(REPO / ".venv/bin/z3")
+    if z3_digest.removeprefix("sha256:") != pin("Z3_BIN_SHA256"):
         raise SystemExit("z3 binary does not match the pin; refusing to record")
     rev = record_lib.require_clean_inputs(INPUTS, generator=__file__)
     tv = record_lib.tool_versions()
@@ -153,7 +152,7 @@ def main() -> int:
         "sby": "SymbiYosys from the yowasp-yosys wheel (yowasp-sby)",
         "z3": run(str(REPO / ".venv/bin/z3"), "--version"),
         "z3_solver_wheel": pin("Z3_SOLVER_VERSION"),
-        "z3_binary": "sha256:" + z3_sha,
+        "z3_binary": z3_digest,
         "klt_pin": tv["klt_pin"],
         "icarus": tv["icarus"],
         "python": tv["python"],
@@ -272,7 +271,7 @@ Two copies of `keyladder` share every input except the key material (`root_key`,
 {chr(10).join(f'| {p} | {m} | {b} | `{a[0]}:{a[1]}`, `{n[0]}:{n[1]}` |' for p, (m, b, a, n) in MUTATIONS.items())}
 | P-2 | the slot-path mutant above | one slot -> `busy` path | cone check on RTL and on the netlist synthesized from the mutant |
 
-The netlist negative controls are separate `klt synthesize` runs of the mutated RTL (preprocessed with the `KL_NEG_*` define for the two existing ones), so the failing proof is on a mapped netlist, not an RTL argument.
+Each netlist negative control runs on a separately mapped netlist. The P-5 and P-6 `klt synthesize` requests select `KL_NEG_MASK` and `KL_NEG_LOCK`, respectively, through the `defines` field. P-1 and P-2 use the netlist synthesized from `mut_slotpath.v`.
 
 ### Limits and known gaps
 

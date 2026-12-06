@@ -60,23 +60,25 @@ rm -rf "${STAGE}"
 mkdir -p "${STAGE}"
 
 # ---- 1. mutated RTL sources and the four synthesized netlists -------------------------
-python3 "${HERE}/gen.py" --stage "${STAGE}" \
-  --preprocess negmask=KL_NEG_MASK --preprocess neglock=KL_NEG_LOCK
+python3 "${HERE}/gen.py" --stage "${STAGE}"
 
-synth() {  # synth NAME RTL_KEYLADDER
+synth() {  # synth NAME RTL_KEYLADDER [DEFINE]
   local name="$1" kl="$2"
   local work="${STAGE}/synth_${name}"
   mkdir -p "${work}"
-  python3 - "${work}" "${kl}" <<'PY'
+  python3 - "${work}" "${kl}" "${3:-}" <<'PY'
 import json, os, sys
-work, kl = sys.argv[1], sys.argv[2]
+work, kl, define = sys.argv[1:]
 root = os.environ["REPO_ROOT_FOR_PY"]
 src = [os.path.join(root, "rtl/sha256/sha256_core.v"), os.path.join(root, "rtl/hmac/hmac_sha256.v"), kl]
-json.dump({"schema": "klt.synthesize.request/1", "engine": "yosys",
+request = {"schema": "klt.synthesize.request/1", "engine": "yosys",
            "sources": [os.path.relpath(s, work) for s in src], "hdl_toplevel": "keyladder",
            "pdk": {"cell_library": "sky130_fd_sc_hd", "corner": "tt_025C_1v80"},
-           "constraints": {"clock_period_ns": None}},
-          open(os.path.join(work, "synth-request.json"), "w"), indent=2)
+           "constraints": {"clock_period_ns": None}}
+if define:
+    request["defines"] = {define: None}
+with open(os.path.join(work, "synth-request.json"), "w") as f:
+    json.dump(request, f, indent=2)
 PY
   (cd "${work}" && klt synthesize synth-request.json --pdk sky130A --pdk-root "${PDK_ROOT}" \
       --format json > synth.json)
@@ -86,9 +88,10 @@ PY
 }
 export REPO_ROOT_FOR_PY="${REPO_ROOT}"
 echo "== synthesis (klt synthesize, tt_025C_1v80): clean + three mutants =="
-synth clean "${REPO_ROOT}/rtl/keyladder/keyladder.v"
-synth negmask "${STAGE}/rtl_negmask.v"
-synth neglock "${STAGE}/rtl_neglock.v"
+keyladder="${REPO_ROOT}/rtl/keyladder/keyladder.v"
+synth clean   "${keyladder}"
+synth negmask "${keyladder}" KL_NEG_MASK
+synth neglock "${keyladder}" KL_NEG_LOCK
 synth slotpath "${STAGE}/mut_slotpath.v"
 
 python3 "${HERE}/gen.py" --stage "${STAGE}" \

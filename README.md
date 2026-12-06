@@ -100,12 +100,10 @@ measurements/  silicon characterization (empty until tape-out)
 ## Reproduce
 
 CI (`.github/workflows/ci.yml`) needs no Docker. Both `verify` and
-`netlist-freshness` run the environment provisioner. Every job runs one command
-a developer can run unchanged -- the three `npm run` scripts below,
-`./scripts/ci-verify.sh` for `verify` (there is no `npm run verify`), and
-`python3 verification/rtl/crypto_rot_top/fv_report.py check` for
-`fv-report-freshness`. Python 3.13 and
-`pytest` for the model job:
+`netlist-freshness` run the environment provisioner. The `verify` job uses
+`./scripts/setup-env.sh --tools-only` and `netlist-freshness` uses the full
+PDK setup. The local commands for both jobs and `fv-report-freshness` appear
+below. The model job uses Python 3.13 and `pytest`.
 
 ```
 npm run lint          # compileall on verification/ and flow/, bash -n on every
@@ -125,8 +123,8 @@ re-hashes the committed crypto_rot_top functional-verification report against
 its envelope (issue #296). Locally:
 
 ```
-./scripts/setup-env.sh && ./scripts/ci-verify.sh
-./verification/rtl/crypto_rot_top/netlist/check-fresh.sh   # exit 0 fresh, 3 stale
+./scripts/setup-env.sh --tools-only && ./scripts/ci-verify.sh   # what the verify job runs
+./scripts/setup-env.sh && ./verification/rtl/crypto_rot_top/netlist/check-fresh.sh   # exit 0 fresh, 3 stale
 python3 verification/rtl/crypto_rot_top/fv_report.py check # exit 0 fresh, 3 stale
 ```
 
@@ -148,9 +146,8 @@ The tier-verdict record is re-graded by `.github/workflows/signoff.yml`; to
 reproduce it (and the item-10 attestation) at the pinned `klayout-tools`:
 
 ```
-uvx --from "klayout-tools==0.8.0" klt signoff \
+uvx --from "klayout-tools==0.9.2" klt signoff \
     --manifest manifests/sky130-crypto-rot.json \
-    --tiers-doc manifests/design-evidence-tiers.md \
     --format json > manifests/sky130-crypto-rot.signoff.json
 ```
 

@@ -21,14 +21,20 @@ the operator ruling of 2026-11-17 (attended `/fleet:decide` round
 verification/test_record_lib.py, run against record_lib directly. What guards
 against a re-introduced generator-local copy here is
 test_both_generators_use_the_shared_readers: its identity assertions fail a
-local `def sby_depth`/`sby_mode` even before its contract can drift. This file
-keeps the generator's own behaviour (the verdict rule, the depth column, the
-no-depth-knob pins) and the steps-checked scrape contract.
+local `def sby_depth`/`sby_mode` even before its contract can drift. The
+steps-checked scrape contract followed by the operator ruling of 2026-11-23
+(attended `/fleet:decide` round 20261121-r19, issue #307): its last 3-handle
+fixture is gone, each supported line format's winning case runs once against
+record_lib in test_record_lib.py, and the identity assertions are what still
+guard the generator wiring. This file keeps the generator's own behaviour
+(the verdict rule, the depth column, the no-depth-knob pins).
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -59,51 +65,14 @@ def drbg():
     return _load("drbg_make_record", DRBG_GENERATOR)
 
 
-@pytest.fixture(scope="module", params=["keyladder", "drbg", "record_lib"])
-def sby_steps_checked(request, gen, drbg):
-    """The steps-checked scrape as the keyladder generator (bound by name), the
-    DRBG/TRNG generator (bound only as `rc.sby_steps_checked`, its logfile
-    wrapper's own callee) and record_lib itself expose it. Resolving whatever
-    attribute the module actually uses -- `getattr(mod, "rc", mod)` -- keeps
-    the identity with the call site, so the contract tests below run against
-    the same object the reached-depth column comes from (issue #262)."""
-    mods = {"keyladder": gen, "drbg": drbg, "record_lib": sys.modules["record_lib"]}
-    return getattr(getattr(mods[request.param], "rc", mods[request.param]),
-                   "sby_steps_checked")
-
-
-# --- the steps-checked scrape: both generators' reached-depth column ----------
-
-
-def test_steps_checked_takes_the_max_over_both_checking_lines(sby_steps_checked):
-    """The one scrape behind both record families' reached-depth column: the
-    assertion-checking line a bounded run emits, its assumptions variant and
-    the cover-reachability line a `mode cover` run emits, maximum over all --
-    here the maximum sits on the assumptions line a one-line scrape misses."""
-    text = ("##   Checking assertions in step 14..\n"
-            "##   Checking assumptions and assertions in step 22..\n")
-    assert sby_steps_checked(text) == 22
-
-
-def test_steps_checked_reads_a_cover_runs_reachability_line(sby_steps_checked):
-    """A `mode cover` run emits only the cover-reachability line: a scrape
-    that knows just the assertion line reports nothing for it."""
-    assert sby_steps_checked("##   Checking cover reachability in step 12..\n") == 12
-
-
-def test_no_checking_line_is_no_steps(sby_steps_checked):
-    """A log with no checking line says nothing -- None, not zero (sby died
-    before any step). Whether the logfile exists is the caller's concern."""
-    assert sby_steps_checked("engine killed before any step\n") is None
-
-
 def test_both_generators_use_the_shared_readers(gen, drbg):
     """One parser per reader, not three: a generator-local `def sby_depth`
     would let the keyladder and DRBG/TRNG record families state different
     depths again (#211), and the same holds for the mode reader and the
     steps-checked scrape (#262). These identity assertions are the guard the
-    operator ruling settled on (2026-11-17, round 20261116-r15, slate s3,
-    issue #263), after this file's reader-contract cases moved to
+    operator rulings settled on (2026-11-17, round 20261116-r15, slate s3,
+    issue #263; 2026-11-23, round 20261121-r19, issue #307 for the
+    steps-checked scrape), after this file's reader-contract cases moved to
     verification/test_record_lib.py: they fail a re-introduced local copy
     even before its contract drifts -- the contract itself is pinned once,
     against record_lib, in test_record_lib.py."""
@@ -221,3 +190,89 @@ def test_p5_prove_depth_knob_reaches_the_proofs_never_the_controls():
         assert value.isdigit() and int(value) >= 9, (
             f"p5 {task} depth {value!r} < 9: the KL_NEG_MASK counterexample sits "
             "at step 9, so the control would end UNKNOWN (issue #210)")
+
+
+def test_keyladder_generator_uses_shared_sha256_without_hashlib():
+    """Issue #388: the z3 pin digest goes through record_lib.sha256, not a
+    private hashlib.sha256(...read_bytes()) copy."""
+    src = (REPO / GENERATOR).read_text()
+    assert "hashlib" not in src
+    assert "record_lib.sha256(" in src
+
+
+def _populate_passing_stage(stage: Path, gen) -> None:
+    stage.mkdir()
+    for (sby, task), exp in gen.EXPECT.items():
+        d = stage / (sby if sby == "cover" else f"{sby}_{task}")
+        d.mkdir()
+        (d / "config.sby").write_text("[options]\ndepth 8\n")
+        (d / "status").write_text(("FAIL" if exp == "FAIL" else "PASS") + "\n")
+        (d / "logfile.txt").write_text("")
+        if exp == "FAIL":
+            (d / "engine_0").mkdir()
+            (d / "engine_0/trace.vcd").write_text("")
+    for name, want in gen.CONES.items():
+        (stage / f"cone_{name}.result.json").write_text(json.dumps(
+            {"status": want, "violations": [], "bits": {"s0": True}}))
+    (stage / "latency.txt").write_text("DERIVE_LATENCY_CYCLES=300 err=0\n")
+
+
+def _setup_record_run(gen, tmp_path: Path, monkeypatch, z3_pin_hex: str):
+    stage = tmp_path / "stage"
+    _populate_passing_stage(stage, gen)
+    z3 = tmp_path / ".venv/bin/z3"
+    z3.parent.mkdir(parents=True)
+    z3.write_bytes(b"z3bin" * 20000)
+
+    hashed: list[Path] = []
+    real_sha256 = gen.record_lib.sha256
+
+    def spy_sha256(path: Path) -> str:
+        hashed.append(path)
+        return real_sha256(path)
+
+    written: dict = {}
+
+    def fake_write_record(experiment, rev, inputs, meta_extra, body, generator):
+        written.update(meta=meta_extra, body=body)
+
+    monkeypatch.setattr(gen, "REPO", tmp_path)
+    monkeypatch.setattr(gen.record_lib, "check_pdk", lambda _pdk: None)
+    monkeypatch.setattr(gen.record_lib, "sha256", spy_sha256)
+    monkeypatch.setattr(gen.record_lib, "require_clean_inputs",
+                        lambda _inputs, generator=None: "deadbee")
+    monkeypatch.setattr(gen.record_lib, "tool_versions", lambda: {
+        "yowasp_yosys": "0.1", "yosys_wasm": "sha256:" + "a" * 64,
+        "klt_pin": "0.9.2", "icarus": "iverilog 12", "python": "3.12",
+    })
+    monkeypatch.setattr(gen.record_lib, "write_record", fake_write_record)
+    monkeypatch.setattr(gen, "run", lambda *cmd: "stub")
+    monkeypatch.setattr(gen, "pin",
+                        lambda name: z3_pin_hex if name == "Z3_BIN_SHA256" else "stub")
+    monkeypatch.setattr(sys, "argv", [
+        "make_record.py", "--stage", str(stage), "--pdk-root", str(tmp_path),
+    ])
+    return z3, hashed, written
+
+
+def test_z3_pin_digest_goes_through_record_lib_and_records_one_prefix(
+        gen, tmp_path, monkeypatch):
+    """Issue #388: compare against the bare hex pin and record z3_binary with
+    exactly one sha256: prefix."""
+    expected_hex = hashlib.sha256(b"z3bin" * 20000).hexdigest()
+    z3, hashed, written = _setup_record_run(gen, tmp_path, monkeypatch, expected_hex)
+
+    assert gen.main() == 0
+    assert hashed == [z3]
+    assert written["meta"]["tool_versions"]["z3_binary"] == f"sha256:{expected_hex}"
+    assert f"binary sha256:{expected_hex})" in written["body"]
+    assert "sha256:sha256:" not in written["body"]
+
+
+def test_z3_pin_mismatch_refuses_to_record(gen, tmp_path, monkeypatch):
+    z3, hashed, written = _setup_record_run(gen, tmp_path, monkeypatch, "0" * 64)
+
+    with pytest.raises(SystemExit, match="z3 binary does not match the pin"):
+        gen.main()
+    assert hashed == [z3]
+    assert not written
