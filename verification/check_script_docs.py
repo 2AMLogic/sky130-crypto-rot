@@ -19,7 +19,8 @@ Two checked pairs:
   demanded here. A checker invoked with trailing arguments still counts:
   the match binds to the path token, not the whole command.
 * **`verification/test_*.py` -> the `CI model` row** -- every self-test the
-  directory holds must be named in the row. `scripts.test` names no file:
+  selected package's `verification/` directory holds must be named in the
+  row. `scripts.test` names no file:
   it runs the shell glob `verification/test_*.py`, so the expected set is
   read from the directory with the same pattern rather than parsed from
   the string (issue #405). What the glob matches and what the row must
@@ -191,7 +192,7 @@ def main(argv):
     text = readme.read_text()
     errors = check(
         scripts.get("lint", ""),
-        test_files(),
+        test_files(package_json.parent / "verification"),
         find_row(text, LINT_ROW_LABEL),
         find_row(text, MODEL_ROW_LABEL),
     )

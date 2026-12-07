@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 from verification import check_script_docs
 
@@ -179,6 +181,36 @@ def test_name_inside_a_longer_name_is_not_a_match():
 def test_repo_inventory_agrees():
     """The real surfaces: package.json and verification/ vs verification/README.md."""
     assert check_script_docs.main([]) == 0
+
+
+def test_cli_uses_the_selected_packages_test_inventory(tmp_path):
+    repo = check_script_docs.REPO_ROOT
+    package = tmp_path / "project" / "package.json"
+    verification = package.parent / "verification"
+    verification.mkdir(parents=True)
+    package.write_text((repo / "package.json").read_text())
+    test_name = "test_cli_inventory_probe.py"
+    (verification / test_name).write_text("")
+
+    readme = tmp_path / "README.md"
+    readme_text = (repo / "verification/README.md").read_text()
+    readme.write_text(readme_text)
+    command = [
+        sys.executable,
+        str(repo / "verification/check_script_docs.py"),
+        "project/package.json",
+        "README.md",
+    ]
+
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"the 'CI `model`' row does not name {test_name}" in result.stdout
+
+    readme.write_text(
+        readme_text.replace("| CI `model` |", f"| CI `model` | `{test_name}`,", 1)
+    )
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_scripts_missing_in_package_json_demand_nothing():
