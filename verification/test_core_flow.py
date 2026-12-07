@@ -731,10 +731,19 @@ def _digest(path: Path) -> str:
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _with_netlist_path_reader(tmp_path):
+    """A copy of netlist_path.py in the scratch repo root, where the judge imports
+    the shared reader from the way a real run imports it from REPO_ROOT."""
+    (tmp_path / "flow" / "common").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(CORE_FLOW.parent / "netlist_path.py",
+                    tmp_path / "flow" / "common" / "netlist_path.py")
+
+
 def _seeded_control(tmp_path, outcomes, *, ran=None, listed=None, synth_netlist=True):
     """What klt leaves for a seeded control: `outcomes` is {seed: (status, text)}
     for each seed's results XML; `ran` overrides the seeds the report echoes and
     `listed` the run entries it carries. Returns the judge's completed process."""
+    _with_netlist_path_reader(tmp_path)
     out = tmp_path / "build"
     (out / "gate-negctl").mkdir(parents=True)
     runs = []
@@ -839,6 +848,7 @@ def test_judge_refuses_a_results_xml_that_is_not_the_one_klt_hashed(tmp_path):
 
 
 def _rerun_judge(tmp_path, outcomes):
+    _with_netlist_path_reader(tmp_path)
     out = tmp_path / "build"
     return (subprocess.run(
         ["bash", "-eu", "-c", 'NAME=aes; source "$1"; REPO_ROOT="$2"; '
@@ -851,6 +861,7 @@ def _rerun_judge(tmp_path, outcomes):
 
 def test_judge_refuses_a_report_that_was_never_seeded(tmp_path):
     """An elaboration error leaves no seeded run; klt's non-zero exit alone is not evidence."""
+    _with_netlist_path_reader(tmp_path)
     out = tmp_path / "build"
     out.mkdir()
     (out / "report.json").write_text(json.dumps({"status": "error"}))
@@ -891,6 +902,26 @@ def test_judge_refuses_when_the_control_netlist_is_gone(tmp_path):
     done, _, _ = _seeded_control(tmp_path, {1: ("fail", STARTUP + "rk_q=0x3f (expected 0)")},
                                  synth_netlist=False)
     assert done.returncode != 0 and "is not a repo-relative file" in done.stderr
+
+
+@pytest.mark.parametrize("bad", [{"path": "nl.v", "scope": "other"},
+                                 {"path": "", "scope": "repo"},
+                                 {"scope": "repo"}],
+                         ids=["other-scope", "empty-path", "no-path"])
+def test_judge_refuses_an_envelope_the_shared_reader_refuses(tmp_path, bad):
+    """Issue #398: the judge reads the control's netlist path through
+    flow/common/netlist_path.py like every other reader, so it refuses the
+    envelopes they refuse, in the reader's words behind its own prefix."""
+    outcomes = {1: ("fail", STARTUP + "rk_q=0x3f (expected 0)")}
+    _, verdict, _ = _seeded_control(tmp_path, outcomes)
+    verdict.unlink()
+    (tmp_path / "build" / "synth.json").write_text(
+        json.dumps({"netlist_sha256": "b" * 64, "netlist_path": bad}))
+    done, _, _ = _rerun_judge(tmp_path, outcomes)
+    assert done.returncode != 0
+    assert ("gate-level negative control: a netlist that omits the rk_q zeroize assignment: "
+            "synthesis netlist_path is not repo-relative: " + json.dumps(bad)) in done.stderr
+    assert not verdict.exists(), "an envelope the reader refuses must leave no verdict"
 
 
 # --- the seeded positive run's summary ----------------------------------------
