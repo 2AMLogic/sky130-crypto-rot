@@ -183,27 +183,14 @@ sed 's/^    assign dat_o = viol ? 32'"'"'d0 : rdata;$/    assign dat_o = viol ? 
   "${REPO_ROOT}/rtl/crypto_rot_top.v" > "${STAGE}/rtl_neg_p12.v"
 MUT_LINES="$(grep -c 'rdata ^ hmac_key\[31:0\]' "${STAGE}/rtl_neg_p12.v")"
 [ "${MUT_LINES}" = "1" ] || { echo "error: the dat_o mutation did not land exactly once (RTL line changed?)" >&2; exit 1; }
-WORK="${STAGE}/synth_neg_p12"
-mkdir -p "${WORK}"
-REPO_ROOT_FOR_PY="${REPO_ROOT}" python3 - "${WORK}" "${STAGE}/rtl_neg_p12.v" <<'PY'
-import json, os, sys
-work, neg = sys.argv[1], sys.argv[2]
-root = os.environ["REPO_ROOT_FOR_PY"]
-srcs = ["rtl/sha256/sha256_core.v", "rtl/hmac/hmac_sha256.v", "rtl/keyladder/keyladder.v",
-        "rtl/aes/aes_core.v", "rtl/drbg/ctr_drbg.v", "rtl/trng_if/trng_if.v",
-        "rtl/drbg/drbg_top.v", neg]
-json.dump({"schema": "klt.synthesize.request/1", "engine": "yosys",
-           "sources": [os.path.relpath(s, work) if s.startswith("/") else os.path.relpath(os.path.join(root, s), work) for s in srcs],
-           "hdl_toplevel": "crypto_rot_top",
-           "pdk": {"cell_library": "sky130_fd_sc_hd", "corner": "tt_025C_1v80"},
-           "constraints": {"clock_period_ns": None}},
-          open(os.path.join(work, "synth-request.json"), "w"), indent=2)
-PY
-(cd "${WORK}" && klt synthesize synth-request.json --pdk sky130A --pdk-root "${PDK_ROOT}" \
-    --format json > synth.json)
-RID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "${WORK}/synth.json")"
-cp "${WORK}/.klt/synthesize/${RID}/crypto_rot_top_synth.v" "${STAGE}/net_neg_p12.v"
-echo "  synth neg_p12: run ${RID}"
+# The mutant's netlist comes from the one synthesize-and-stage step
+# (flow/common/synth_variant.py): it writes the request, runs `klt synthesize`,
+# and stages the netlist the response's netlist_path names. Sources are the
+# committed synthesis request's list (verification/rtl/crypto_rot_top/
+# synth-request.json) with the mutant copy in place of rtl/crypto_rot_top.v.
+python3 "${REPO_ROOT}/flow/common/synth_variant.py" "${STAGE}/synth_neg_p12" "${STAGE}/net_neg_p12.v" crypto_rot_top -- \
+  rtl/sha256/sha256_core.v rtl/hmac/hmac_sha256.v rtl/keyladder/keyladder.v rtl/aes/aes_core.v \
+  rtl/drbg/ctr_drbg.v rtl/trng_if/trng_if.v rtl/drbg/drbg_top.v "${STAGE}/rtl_neg_p12.v"
 
 echo "== freshness negative control: the mutant netlist must NOT byte-match the committed one =="
 if cmp -s "${NETDIR}/crypto_rot_top_synth.v" "${STAGE}/net_neg_p12.v"; then
