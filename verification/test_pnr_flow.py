@@ -12,6 +12,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -394,6 +395,29 @@ _ROUTED_ARTIFACTS = (  # response field, the diagnostic when its file is not the
 )
 _STAGED_OUTPUTS = ("crypto_rot_top.gds", "crypto_rot_top.def", "crypto_rot_top_pnr.v",
                    "place-and-route-envelope.json")
+
+
+@pytest.mark.parametrize("mode", [("--record",), ("--record", "--local-full-route")])
+def test_restaging_full_route_preserves_destination_permissions(tmp_path, mode):
+    repo = _pnr_repo(tmp_path)
+    source = repo / "read-only.gds"
+    source.write_bytes(b"routed GDS")
+    source.chmod(0o444)
+    patch = {"gds_path": {"scope": "repo", "path": source.name}}
+    outputs = [repo / "layout" / name for name in _STAGED_OUTPUTS]
+    for output in outputs:
+        output.touch()
+        output.chmod(0o600)
+
+    for _ in range(2):
+        for output in outputs:
+            output.write_bytes(b"previous route")
+        done = _pnr_run(repo, tmp_path, *mode, response_patch=patch)
+        assert done.returncode == 0, done.stderr
+        for output in outputs:
+            assert stat.S_IMODE(output.stat().st_mode) == 0o600, output
+            assert output.read_bytes() != b"previous route", output
+        assert (repo / "layout/crypto_rot_top.gds").read_bytes() == source.read_bytes()
 
 
 @pytest.mark.parametrize("mode", [("--record",), ("--record", "--local-full-route")])

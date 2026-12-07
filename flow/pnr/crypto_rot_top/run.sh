@@ -198,7 +198,7 @@ PY
 # expected stage, and the repo root the repo-scoped envelopes resolve against.
 _check_response() {
   python3 - "${OUT}/pnr.json" "$1" "${REPO_ROOT}" <<'PY'
-import json, os, shutil, sys
+import json, os, subprocess, sys
 
 response, stage, repo = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(response))
@@ -251,10 +251,13 @@ else:
         if path is None:
             fail(refusal)
         staged.append((path, os.path.join(repo, destination)))
-    print("== staging the routed artifacts under layout/ ==")
+    staged.append((response, os.path.join(repo, "layout/place-and-route-envelope.json")))
+    print("== staging the routed artifacts under layout/ ==", flush=True)
     for src, dst in staged:
-        shutil.copy(src, dst)
-    shutil.copy(response, os.path.join(repo, "layout/place-and-route-envelope.json"))
+        # cp keeps an existing destination's permissions when restaging.
+        rc = subprocess.run(["cp", src, dst]).returncode
+        if rc:
+            raise SystemExit(rc)
     print("  route complete; staged layout/crypto_rot_top.{gds,def}, crypto_rot_top_pnr.v,")
     print("  place-and-route-envelope.json. Remaining (#47): the route record and the")
     print("  item-2 envelope + manifest citation -- neither is written by this issue.")
