@@ -7,6 +7,20 @@ triage role. Entries are grouped by date, newest first.
 
 ### 2026-12-07
 
+- **PR #413**: refactor(formal): stage netlist variants through one synthesize step
+- **PR #412**: refactor: read the committed netlist's digest through the shared streaming reader
+- **PR #411**: chore(loom): resync installed Loom to v0.20.103
+- **PR #410**: refactor(formal): render the DRBG/TRNG record from the depth and progress the verdict read
+- **PR #409**: test: npm run test globs test_*.py; CI model row checked vs disk
+- **PR #403**: refactor: check and stage artifacts from one place-and-route response
+- **PR #401**: chore(loom): resync installed Loom to v0.20.101
+- **Issue #408** (closed): Reuse the streaming SHA-256 reader in the top-level netlist freshness guard
+- **Issue #407** (closed): Reuse validated SymbiYosys depth and progress in the DRBG/TRNG formal record
+- **Issue #405** (closed): Remove the hand-kept pytest module list from package.json: let `npm run test` glob `verification/test_*.py`
+- **Issue #404** (closed): Use the shared netlist path reader in the three formal synth drivers: each rebuilds the path from `run_id` and hand-copies the klt synthesize request
+- **Issue #400** (closed): Use one place-and-route response for validation and artifact staging
+- **Issue #398** (closed): Use the shared netlist path reader in the power-up control judge: _POWER_UP_NEGCTL_PY still decodes the envelope itself
+- **Issue #397** (closed): Remove the seventh run.sh option-parser copy: crypto_rot_top should call core_flow_parse_opts
 - **PR #399**: refactor(verification): parse crypto_rot_top run.sh options with core_flow_parse_opts
 - **PR #402**: refactor: read the power-up control's netlist path through the shared reader
 
