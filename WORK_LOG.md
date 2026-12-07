@@ -5,6 +5,11 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-07
+
+- **PR #399**: refactor(verification): parse crypto_rot_top run.sh options with core_flow_parse_opts
+- **PR #402**: refactor: read the power-up control's netlist path through the shared reader
+
 ### 2026-12-05
 
 - **PR #393**: chore(loom): resync installed Loom to v0.20.92
