@@ -98,9 +98,10 @@ _PY_PROBE_STUB = """#!/usr/bin/env bash
 # else in run.sh invokes it that way) gets the controlled answer; every other
 # invocation is real Python, so the JSON helpers and the request derivation
 # stay code under test. With STUB_PY_LOG set, every invocation is logged
-# first (the probe's included), so a test can count the Python processes
-# run.sh starts and see their arguments.
-[ -z "${STUB_PY_LOG:-}" ] || echo "python3 $*" >> "${STUB_PY_LOG}"
+# first (the probe's included) as ONE line -- a newline inside a `-c`
+# program is flattened, so a log line is an invocation and a test can count
+# the Python processes run.sh starts and see their arguments.
+[ -z "${STUB_PY_LOG:-}" ] || echo "python3 ${*//$'\\n'/ }" >> "${STUB_PY_LOG}"
 if [ "$#" -eq 1 ] && [ "$1" = "-" ]; then exit %(probe_rc)s; fi
 exec %(python)s "$@"
 """
@@ -303,24 +304,30 @@ def test_no_mode_is_a_usage_error_not_a_full_route(tmp_path):
 
 # --- the response contract: one read, the summary, the three refusals -----
 
-def test_the_response_check_hands_the_response_to_one_python_process(tmp_path):
-    """#372: the status check started Python eight times on success, each
-    process opening the same response document, with status, stage and
-    power read in separate shell-quoted `-c` expressions. One process now
-    loads the document once: the response path and the expected stage are
-    its arguments. The envelope lookups that stage artifacts are a separate
-    helper with its own consumers (#47) and are not counted."""
+@pytest.mark.parametrize("mode, stage", [
+    (("--through-cts",), "cts"),
+    (("--record",), "route"),
+    (("--record", "--local-full-route"), "route"),
+])
+def test_one_python_process_reads_the_response_on_every_path(tmp_path, mode, stage):
+    """#372 folded eight shell-quoted status expressions into one
+    stdin-heredoc script, the response path and the expected stage its
+    arguments; #400 folds in the envelope lookups that stayed beside it --
+    the CTS DEF check, and the three routed artifacts the full route
+    verifies and stages -- which each re-opened the document through a
+    `python3 -c` path reader, one process per artifact. A successful CTS run
+    started two processes on the response and each full-route mode four;
+    each now starts one. The stub logs one line per invocation, so a reader
+    is any line naming the response."""
     repo = _pnr_repo(tmp_path)
     python_log = tmp_path / "python-calls.log"
-    done = _pnr_run(repo, tmp_path, "--through-cts", python_log=python_log)
+    done = _pnr_run(repo, tmp_path, *mode, python_log=python_log)
     assert done.returncode == 0, done.stderr
     readers = [call for call in python_log.read_text().splitlines()
                if call.startswith("python3 ") and "pnr.json" in call]
-    checks = [call for call in readers if call.startswith("python3 - ")]
-    assert len(checks) == 1, \
-        f"the status check is one script-on-stdin Python process: {readers}"
-    assert checks[0].endswith("/pnr.json cts"), \
-        "the response path and the expected stage are its arguments"
+    assert readers == [f"python3 - {_pnr_out(repo, 'pnr.json')} {stage} {repo}"], \
+        ("exactly one script-on-stdin Python process is handed the response, "
+         f"the expected stage and the repo root: {readers}")
 
 
 @pytest.mark.parametrize("slack, printed", [(None, "None"), (-1.25, "-1.25")])
@@ -378,6 +385,57 @@ def test_a_refused_response_exits_one_with_its_diagnostic(
     assert not (repo / "verification/records").exists(), "nothing is recorded"
     assert not (repo / "layout/crypto_rot_top.gds").exists(), "nothing is staged"
     assert not (repo / "layout/place-and-route-envelope.json").exists()
+
+
+_ROUTED_ARTIFACTS = (  # response field, the diagnostic when its file is not there
+    ("gds_path", "pnr: routed GDS missing from the response"),
+    ("def_path", "pnr: routed DEF missing from the response"),
+    ("verilog_path", "pnr: post-route netlist missing from the response"),
+)
+_STAGED_OUTPUTS = ("crypto_rot_top.gds", "crypto_rot_top.def", "crypto_rot_top_pnr.v",
+                   "place-and-route-envelope.json")
+
+
+@pytest.mark.parametrize("mode", [("--record",), ("--record", "--local-full-route")])
+@pytest.mark.parametrize("field, diagnostic", _ROUTED_ARTIFACTS)
+def test_a_missing_routed_artifact_stages_none_of_the_four_outputs(
+        tmp_path, mode, field, diagnostic):
+    """#400: the full route verifies all three sources before the first copy.
+    The stub writes every artifact; the patch points one of them at a file
+    that does not exist. For the post-route netlist, the last entry, the GDS
+    and the DEF have already passed, so a driver that copied as it checked
+    would leave them under layout/. The driver exits 1 with the artifact's
+    own diagnostic and none of the four outputs exists."""
+    absent = "flow/build/pnr/crypto_rot_top/.klt/absent"
+    repo = _pnr_repo(tmp_path)
+    done = _pnr_run(repo, tmp_path, *mode,
+                    response_patch={field: {"scope": "repo", "path": absent}})
+    assert done.returncode == 1, done.stderr
+    assert done.stderr.splitlines()[-1] == diagnostic
+    staged = [name for name in _STAGED_OUTPUTS if (repo / "layout" / name).exists()]
+    assert staged == [], f"a refused route stages nothing, not {staged}"
+
+
+@pytest.mark.parametrize("unrouted", [
+    None,
+    {"path": "flow/build/pnr/crypto_rot_top/.klt/absent.def"},
+    {"path": "elsewhere.cts.def", "scope": "scratch"},
+    {"path": "flow/build/pnr/crypto_rot_top/.klt/absent.def", "scope": "repo"},
+], ids=["null", "unscoped", "not repo-scoped", "missing file"])
+def test_a_missing_cts_def_exits_one_before_the_record(tmp_path, unrouted):
+    """#400: the CTS DEF check reads the one parsed response. The DEF must be
+    a repo-scoped envelope naming an existing file; otherwise the run
+    refuses with its diagnostic and never reaches the record generator (which
+    reads and validates the same DEF itself, make_record.py _cts_def)."""
+    repo = _pnr_repo(tmp_path)
+    python_log = tmp_path / "python-calls.log"
+    done = _pnr_run(repo, tmp_path, "--through-cts", "--record",
+                    response_patch={"unrouted_def_path": unrouted}, python_log=python_log)
+    assert done.returncode == 1, done.stderr
+    assert done.stderr.splitlines()[-1] == \
+        "pnr: the CTS DEF is missing from the response (unrouted_def_path)"
+    assert "make_record.py" not in python_log.read_text(), "no record is attempted"
+    assert not (repo / "verification/records").exists()
 
 
 # --- the P&R record generator: refusals and the honest-count/label rules ----
