@@ -388,9 +388,11 @@ def test_gate_summary_rejects_bad_envelope_before_writing(tmp_path, bad):
 
 # --- option pairs that cannot mean anything ----------------------------------
 
-@pytest.mark.parametrize("core", ["aes", "sha256"])
-@pytest.mark.parametrize("args", [["--sim-only", "--gate-level"],
-                                  ["--sim-only", "--record"]])
+@pytest.mark.parametrize("core, args", [("aes", ["--sim-only", "--gate-level"]),
+                                        ("aes", ["--sim-only", "--record"]),
+                                        ("sha256", ["--sim-only", "--gate-level"]),
+                                        ("sha256", ["--sim-only", "--record"]),
+                                        ("crypto_rot_top", ["--sim-only", "--record"])])
 def test_run_sh_rejects_the_impossible_option_pairs(core, args):
     """Rejected before a bench runs, so it reads as a usage error, not a flow bug."""
     done = subprocess.run([str(REPO / "verification/rtl" / core / "run.sh"), *args],
