@@ -164,7 +164,7 @@
         "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/run.sh",
         "passed": true,
-        "content_hash": "sha256:191c3751a25d752e5b3d3393208b0d4f9b805b9cf71d27c2a06e08517e9a254a"
+        "content_hash": "sha256:ab66efe7b64c2e338d4d3f43d4d701494b7894755b8940db927cdb434faf0a67"
       },
       {
         "check": "present",
