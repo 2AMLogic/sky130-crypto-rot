@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -601,6 +602,144 @@ def test_a_legacy_string_netlist_path_still_resolves_in_every_reader(tmp_path):
     done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode == 0, done.stderr
     assert json.loads(out.read_text())["sources"][-1] == str(netlist)
+
+
+# --- one reader of the committed netlist's digest (issue #408) ----------------
+#
+# check-fresh.sh pinned the committed netlist with a digest of its own --
+# `hashlib.sha256(open(net, "rb").read())`, the whole 7.8 MB netlist in one
+# bytes object -- while flow/pnr/crypto_rot_top/make_record.py read the same
+# file through record_lib.sha256(), the streaming reader the record writers
+# hash with (64 KiB at a time). The guard now imports that reader, so the
+# committed netlist's sha256 has one implementation. What must not move is the
+# verdict contract, so the guard runs for real here against a stub klt on the
+# five fixture cases -- a bare pin, a prefixed pin, an absent pin, a changed
+# tail byte in the committed netlist and a changed tail byte in the
+# synthesized one -- each compared on exit status, stdout, stderr and dispatch
+# (whether synthesis was reached at all). The fixture netlist spans several
+# reader chunks, so each tail case is a tail a chunked reader must keep
+# reading to.
+
+# Several 64 KiB reader chunks, so "the tail byte" lies beyond the first one.
+_FRESH_NETLIST = "module crypto_rot_top(); endmodule\n" + "  wire w;\n" * 20000
+_FRESH_REL = "verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
+
+# Answers `klt synthesize` with a netlist copied from $STUB_FRESH_SRC beside
+# the request it was handed (the guard runs it in the stage directory) and the
+# legacy string form of netlist_path pointing at that copy; the log line is
+# what tells a test whether synthesis was dispatched.
+_KLT_SYNTH_STUB = """#!/usr/bin/env bash
+echo "klt $*" >> "${STUB_LOG}"
+cp "${STUB_FRESH_SRC}" fresh.v
+printf '{"status": "ok", "netlist_path": "%s"}\\n' "$PWD/fresh.v"
+"""
+
+_FRESH_OK = "check-fresh: fresh (byte-identical to the committed netlist)\n"
+# The guard's fail() helper echoes "$*", so its exit-code argument ends the
+# diagnostic too: that trailing " 3" is the guard's real stderr, pinned as is.
+_PIN_MISMATCH = ("check-fresh: committed netlist hash differs from "
+                 "synthesize-envelope.json's netlist_sha256 "
+                 "(envelope and netlist disagree) 3\n")
+
+
+def _fresh_repo(tmp_path):
+    """A minimal repo around the REAL check-fresh.sh, with a stub .venv/bin/klt.
+
+    The guard derives REPO_ROOT from its own location, so its netlist
+    directory sits four levels down; the two shared readers it imports are the
+    real files, copied to where it looks. Returns (repo, netlist, envelope).
+    """
+    repo = tmp_path / "repo"
+    netdir = repo / "verification/rtl/crypto_rot_top/netlist"
+    netdir.mkdir(parents=True)
+    shutil.copy2(FRESH, netdir / "check-fresh.sh")
+    (netdir.parent / "synth-request.json").write_text(json.dumps(
+        {"sources": ["../../../rtl/crypto_rot_top.v"]}))
+    common = repo / "flow/common"
+    common.mkdir(parents=True)
+    for reader in ("record_lib.py", "netlist_path.py"):
+        shutil.copy2(REPO / "flow/common" / reader, common / reader)
+    venv_bin = repo / ".venv/bin"
+    venv_bin.mkdir(parents=True)
+    klt = venv_bin / "klt"
+    klt.write_text(_KLT_SYNTH_STUB)
+    klt.chmod(0o755)
+    lib = tmp_path / "pdk/sky130A/libs.ref/sky130_fd_sc_hd/lib"
+    lib.mkdir(parents=True)
+    (lib / "sky130_fd_sc_hd__tt_025C_1v80.lib").write_text("stub liberty\n")
+    netlist = netdir / "crypto_rot_top_synth.v"
+    netlist.write_text(_FRESH_NETLIST)
+    return repo, netlist, netdir / "synthesize-envelope.json"
+
+
+def _fresh_pin(netlist: Path, envelope: Path, prefix: str = "") -> None:
+    """Pin `netlist`'s digest in `envelope`: bare, as the response records it, or `prefix`ed."""
+    envelope.write_text(json.dumps(
+        {"netlist_sha256": prefix + hashlib.sha256(netlist.read_bytes()).hexdigest()}))
+
+
+def _fresh_run(repo: Path, tmp_path, fresh_src: Path):
+    """(completed process, stub log lines) of the real check-fresh.sh, run from
+    OUTSIDE the repo as CI runs it, synthesizing a copy of `fresh_src`."""
+    env = dict(os.environ, PDK_ROOT=str(tmp_path / "pdk"),
+               STUB_LOG=str(tmp_path / "calls.log"), STUB_FRESH_SRC=str(fresh_src))
+    done = subprocess.run(["bash", str(repo / _FRESH_REL)],
+                          capture_output=True, text=True, cwd=tmp_path, env=env)
+    log = tmp_path / "calls.log"
+    return done, (log.read_text().splitlines() if log.exists() else [])
+
+
+def _fresh_synthesized(calls) -> bool:
+    return len(calls) == 1 and calls[0].startswith("klt synthesize synth-request.json ")
+
+
+def test_the_freshness_guard_holds_no_second_file_hasher():
+    src = FRESH.read_text()
+    assert "hashlib" not in src
+    assert "record_lib.sha256(" in src
+
+
+@pytest.mark.parametrize("prefix", ["", "sha256:"], ids=["bare-pin", "prefixed-pin"])
+def test_freshness_guard_accepts_either_pin_format(tmp_path, prefix):
+    repo, netlist, envelope = _fresh_repo(tmp_path)
+    _fresh_pin(netlist, envelope, prefix)
+
+    done, calls = _fresh_run(repo, tmp_path, netlist)
+    assert (done.returncode, done.stdout, done.stderr) == (0, _FRESH_OK, "")
+    assert _fresh_synthesized(calls), calls
+
+
+@pytest.mark.parametrize("absent", [True, False], ids=["absent-pin", "committed-tail-byte"])
+def test_freshness_guard_refuses_a_bad_pin_before_any_synthesis(tmp_path, absent):
+    repo, netlist, envelope = _fresh_repo(tmp_path)
+    if absent:
+        envelope.write_text(json.dumps({"instance_count": 7}))
+    else:
+        _fresh_pin(netlist, envelope)
+        netlist.write_bytes(netlist.read_bytes()[:-1] + b"x")
+
+    done, calls = _fresh_run(repo, tmp_path, netlist)
+    assert (done.returncode, done.stdout, done.stderr) == (3, "", _PIN_MISMATCH)
+    assert calls == [], "no synthesis is spent on a netlist its envelope does not pin"
+
+
+def test_freshness_guard_reports_a_synthesized_tail_byte_change_as_stale(tmp_path):
+    repo, netlist, envelope = _fresh_repo(tmp_path)
+    _fresh_pin(netlist, envelope)
+    fresh = tmp_path / "fresh.v"
+    fresh.write_bytes(netlist.read_bytes()[:-1] + b"x")
+
+    done, calls = _fresh_run(repo, tmp_path, fresh)
+    stage = repo / "flow/build/freshness/crypto_rot_top"
+    pdk = tmp_path / "pdk"
+    assert (done.returncode, done.stdout, done.stderr) == (3, "", (
+        "check-fresh: STALE -- the committed netlist is not what klt synthesize "
+        "produces from the current RTL\n"
+        f"  regenerate: (cd {stage} && klt synthesize synth-request.json "
+        f"--pdk sky130A --pdk-root {pdk})\n"
+        f"  then copy the fresh crypto_rot_top_synth.v over {netlist} "
+        "and refresh synthesize-envelope.json\n"))
+    assert _fresh_synthesized(calls), calls
 
 
 # --- the power-up mode (issue #187) -------------------------------------------
