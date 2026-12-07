@@ -11,7 +11,9 @@ refuses: the mode or the Depth column cannot be filled (issue #224, #243).
 A depth-less `mode prove` task is the unbounded proof and records as
 `unbounded`. With --check-only it stops right after that verdict and writes
 nothing, so run.sh judges every run through this one EXPECT table, --record or
-not (issue #207). Standard library only.
+not (issue #207). Each run's config.sby and logfile.txt are read once, under
+that verdict; the record is rendered from what it read, never from the files
+again (issue #407). Standard library only.
 """
 
 from __future__ import annotations
@@ -82,7 +84,12 @@ def main() -> int:
         print("formal: not recording, no task results found", file=sys.stderr)
         return 1
     verdicts = []
-    depth_reached = []
+    # Per row, in task order: the depth and the inconclusive progress the
+    # verdict read, once, under the guards below. The record is rendered from
+    # these and never from the files again, so a config.sby or logfile.txt
+    # changed after the verdict cannot reach the append-only record (issue
+    # #407).
+    judged = []
     for r in rows:
         f, t, status, rc_s, frame = r[0], r[1], r[2], r[3], r[5]
         key = (f, t)
@@ -100,9 +107,11 @@ def main() -> int:
         else:  # PASS_OR_DEPTH: a netlist proof must PASS, or stop inconclusively
             # (recorded as not proven, with the depth only when the engine reported one)
             ok = (rc_s == "0" and status == "PASS") or status in ("TIMEOUT", "UNKNOWN")
-            if ok and status != "PASS":
-                steps = steps_checked(d)
-                depth_reached.append((f, t, steps, status))
+        # An accepted inconclusive proof is recorded as not proven, at the last
+        # step the engine checked (None when it left no logfile).
+        inconclusive = expect == "PASS_OR_DEPTH" and ok and status != "PASS"
+        steps = steps_checked(d) if inconclusive else None
+        judged.append((depth, inconclusive, steps))
         if not ok:
             verdicts.append(f"{f} {t}: expected {expect}, got status {status} (sby exit {rc_s})")
         if mode is None:
@@ -135,25 +144,23 @@ def main() -> int:
     v = rc.tool_versions()
     v["sby"] = rc.run(str(rc.REPO / ".venv/bin/sby"), "--version")
 
-    def depth_of(f, t):
-        # Reachable only after the verdict guards: a None depth here is a
-        # depth-less `mode prove` run -- the unbounded proof -- not a broken one.
-        depth = sby_depth(args.out_dir / f"{f[:-4]}_{t}")
+    def depth_cell(depth):
+        # A None here is a depth-less `mode prove` run -- the unbounded proof --
+        # not a broken one: only the verdict guards above let one through.
         return "unbounded" if depth is None else depth
 
-    def result_cell(f, t, s):
-        if s in ("TIMEOUT", "UNKNOWN") and (f, t) in EXPECT and EXPECT[(f, t)][0] == "PASS_OR_DEPTH":
-            steps = steps_checked(args.out_dir / f"{f[:-4]}_{t}")
-            return (f"{s} -- reached depth {steps}, not proven" if steps
-                    else f"{s} -- not proven, no depth reached")
-        return s
+    def result_cell(s, inconclusive, steps):
+        if not inconclusive:
+            return s
+        return (f"{s} -- reached depth {steps}, not proven" if steps
+                else f"{s} -- not proven, no depth reached")
 
     table = "\n".join(
-        f"  | `{f}` | `{t}` | {result_cell(f, t, s)} | {e} | {depth_of(f, t)} | {fr} | {sec} | "
+        f"  | `{f}` | `{t}` | {result_cell(s, inconclusive, steps)} | {e} | {depth_cell(depth)} | {fr} | {sec} | "
         f"{EXPECT[(f, t)][1]} |"
-        for f, t, s, _rc, e, fr, sec in rows)
+        for (f, t, s, _rc, e, fr, sec), (depth, inconclusive, steps) in zip(rows, judged))
     depth_note = ""
-    if depth_reached:
+    if any(inconclusive for _depth, inconclusive, _steps in judged):
         depth_note = (" Rows recorded as not-proven did NOT close: they state the last "
                       "step the engine checked (or that it reached no depth) and are not "
                       "proof claims.")

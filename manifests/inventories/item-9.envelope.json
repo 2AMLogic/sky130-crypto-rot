@@ -45,7 +45,7 @@
         "role": "testbench",
         "path": "verification/formal/make_record.py",
         "passed": true,
-        "content_hash": "sha256:c8653c8359af520e75820399e46edb8086b33838479197d2da5cfb2ce425ab2a"
+        "content_hash": "sha256:c8b368440d4d8ad219789d311984e81bd8949870ba1da5c2380a890ec82274f5"
       },
       {
         "check": "present",
