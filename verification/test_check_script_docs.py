@@ -7,11 +7,8 @@ LINT = (
     " && python3 verification/check_pins.py"
     " && python3 verification/check_script_docs.py"
 )
-TEST = (
-    "python3 -m pytest verification/model"
-    " verification/test_check_pins.py"
-    " verification/test_check_script_docs.py"
-)
+# What `npm run test` picks up, as `test_files()` reports it from the directory.
+TEST_INVENTORY = ["test_check_pins.py", "test_check_script_docs.py"]
 
 README_OK = """\
 ## What CI runs vs. what stays local
@@ -35,14 +32,17 @@ def _rows(readme=README_OK):
 
 def test_matching_inventory_passes():
     lint_row, model_row = _rows()
-    assert check_script_docs.check(LINT, TEST, lint_row, model_row) == []
+    assert check_script_docs.check(LINT, TEST_INVENTORY, lint_row, model_row) == []
 
 
 def test_missing_lint_row_entry_fails():
     """A checker added to `lint` but not to the row is named by the error."""
     lint_row, model_row = _rows()
     errors = check_script_docs.check(
-        LINT + " && python3 verification/check_roadmap.py", TEST, lint_row, model_row
+        LINT + " && python3 verification/check_roadmap.py",
+        TEST_INVENTORY,
+        lint_row,
+        model_row,
     )
     assert len(errors) == 1
     assert "check_roadmap.py" in errors[0]
@@ -50,11 +50,11 @@ def test_missing_lint_row_entry_fails():
 
 
 def test_missing_model_row_entry_fails():
-    """The #229 drift: a self-test in `test` but absent from the model row."""
+    """The #229 drift: a self-test in the inventory but absent from the model row."""
     lint_row, model_row = _rows()
     errors = check_script_docs.check(
         LINT,
-        TEST + " verification/test_trng_if_record.py",
+        TEST_INVENTORY + ["test_trng_if_record.py"],
         lint_row,
         model_row,
     )
@@ -63,12 +63,51 @@ def test_missing_model_row_entry_fails():
     assert "CI `model`" in errors[0]
 
 
+def test_on_disk_module_missing_from_row_is_named(tmp_path):
+    """The #122 gap: a self-test on disk that the row never names is demanded."""
+    (tmp_path / "test_check_pins.py").write_text("")
+    (tmp_path / "test_unlisted.py").write_text("")
+    lint_row, model_row = _rows()
+    errors = check_script_docs.check(
+        LINT, check_script_docs.test_files(tmp_path), lint_row, model_row
+    )
+    assert len(errors) == 1
+    assert "test_unlisted.py" in errors[0]
+    assert "CI `model`" in errors[0]
+
+
+def test_files_reads_the_directory_glob(tmp_path):
+    """The inventory is what the `test` glob matches: test_*.py directly under it."""
+    (tmp_path / "test_b.py").write_text("")
+    (tmp_path / "test_a.py").write_text("")
+    (tmp_path / "check_pins.py").write_text("")
+    (tmp_path / "testify.py").write_text("")
+    nested = tmp_path / "rtl"
+    nested.mkdir()
+    (nested / "test_nested.py").write_text("")
+    assert check_script_docs.test_files(tmp_path) == ["test_a.py", "test_b.py"]
+
+
+def test_files_default_directory_is_the_one_npm_test_globs():
+    """With no argument the inventory is <repo>/verification's, and never empty.
+
+    Pins the fail-open path: a wrong default directory would read as an empty
+    inventory, which `check()` passes vacuously by design."""
+    on_disk = sorted(
+        p.name
+        for p in (check_script_docs.REPO_ROOT / "verification").iterdir()
+        if p.name.startswith("test_") and p.name.endswith(".py")
+    )
+    assert on_disk
+    assert check_script_docs.test_files() == on_disk
+
+
 def test_absent_row_fails():
     """A moved or deleted row must fail loudly, never pass vacuously."""
     lint_row, model_row = _rows()
-    errors = check_script_docs.check(LINT, TEST, None, model_row)
+    errors = check_script_docs.check(LINT, TEST_INVENTORY, None, model_row)
     assert len(errors) == 1 and "no 'CI `lint`' row" in errors[0]
-    errors = check_script_docs.check(LINT, TEST, lint_row, None)
+    errors = check_script_docs.check(LINT, TEST_INVENTORY, lint_row, None)
     assert len(errors) == 1 and "no 'CI `model`' row" in errors[0]
 
 
@@ -79,7 +118,7 @@ def test_lint_row_without_checker_filename_fails():
         "`check_pins.py` (pins agree); `check_script_docs.py` (this table's inventory)",
         "the pin check and the script-docs check",
     )
-    errors = check_script_docs.check(LINT, TEST, reworded, model_row)
+    errors = check_script_docs.check(LINT, TEST_INVENTORY, reworded, model_row)
     assert len(errors) == 3
     assert any("names no checker filename" in e for e in errors)
     assert any("check_pins.py" in e for e in errors)
@@ -93,7 +132,7 @@ def test_model_row_without_selftest_filename_fails():
         " (this table's inventory)",
         "the pin and script-docs self-tests",
     )
-    errors = check_script_docs.check(LINT, TEST, lint_row, reworded)
+    errors = check_script_docs.check(LINT, TEST_INVENTORY, lint_row, reworded)
     assert len(errors) == 3
     assert any("names no self-test filename" in e for e in errors)
     assert any("test_check_pins.py" in e for e in errors)
@@ -103,7 +142,7 @@ def test_model_row_without_selftest_filename_fails():
 def test_checker_invoked_with_arguments_still_demanded():
     lint_row, model_row = _rows()
     lint = LINT + " && python3 verification/check_roadmap.py --strict"
-    errors = check_script_docs.check(lint, TEST, lint_row, model_row)
+    errors = check_script_docs.check(lint, TEST_INVENTORY, lint_row, model_row)
     assert len(errors) == 1 and "check_roadmap.py" in errors[0]
 
 
@@ -111,7 +150,7 @@ def test_check_star_script_outside_lint_is_not_demanded():
     """check_reuse.py lives in check:reuse, not lint: never demanded here."""
     lint_row, model_row = _rows()
     assert "check_reuse.py" not in lint_row
-    assert check_script_docs.check(LINT, TEST, lint_row, model_row) == []
+    assert check_script_docs.check(LINT, TEST_INVENTORY, lint_row, model_row) == []
 
 
 def test_rows_found_by_label_cell_after_a_rewrite():
@@ -123,7 +162,7 @@ def test_rows_found_by_label_cell_after_a_rewrite():
     )
     readme = readme.replace("(this table's inventory)", "(the script inventory)")
     lint_row, model_row = _rows(readme)
-    assert check_script_docs.check(LINT, TEST, lint_row, model_row) == []
+    assert check_script_docs.check(LINT, TEST_INVENTORY, lint_row, model_row) == []
 
 
 def test_name_inside_a_longer_name_is_not_a_match():
@@ -134,15 +173,15 @@ def test_name_inside_a_longer_name_is_not_a_match():
     # the model row names test_check_pins.py, which must not vouch for a
     # lint-row demand of check_pins.py on the lint row itself:
     assert check_script_docs._name_in_text(model_row, "check_pins.py") is False
-    assert check_script_docs.check(LINT, TEST, lint_row, model_row) == []
+    assert check_script_docs.check(LINT, TEST_INVENTORY, lint_row, model_row) == []
 
 
 def test_repo_inventory_agrees():
-    """The real surfaces: package.json vs verification/README.md on this tree."""
+    """The real surfaces: package.json and verification/ vs verification/README.md."""
     assert check_script_docs.main([]) == 0
 
 
 def test_scripts_missing_in_package_json_demand_nothing():
-    """An empty scripts block still guards the rows, but demands no names."""
+    """A missing `lint` script still guards the row, but demands no names."""
     lint_row, model_row = _rows()
-    assert check_script_docs.check("", "", lint_row, model_row) == []
+    assert check_script_docs.check("", TEST_INVENTORY, lint_row, model_row) == []
