@@ -62,37 +62,20 @@ mkdir -p "${STAGE}"
 # ---- 1. mutated RTL sources and the four synthesized netlists -------------------------
 python3 "${HERE}/gen.py" --stage "${STAGE}"
 
-synth() {  # synth NAME RTL_KEYLADDER [DEFINE]
-  local name="$1" kl="$2"
-  local work="${STAGE}/synth_${name}"
-  mkdir -p "${work}"
-  python3 - "${work}" "${kl}" "${3:-}" <<'PY'
-import json, os, sys
-work, kl, define = sys.argv[1:]
-root = os.environ["REPO_ROOT_FOR_PY"]
-src = [os.path.join(root, "rtl/sha256/sha256_core.v"), os.path.join(root, "rtl/hmac/hmac_sha256.v"), kl]
-request = {"schema": "klt.synthesize.request/1", "engine": "yosys",
-           "sources": [os.path.relpath(s, work) for s in src], "hdl_toplevel": "keyladder",
-           "pdk": {"cell_library": "sky130_fd_sc_hd", "corner": "tt_025C_1v80"},
-           "constraints": {"clock_period_ns": None}}
-if define:
-    request["defines"] = {define: None}
-with open(os.path.join(work, "synth-request.json"), "w") as f:
-    json.dump(request, f, indent=2)
-PY
-  (cd "${work}" && klt synthesize synth-request.json --pdk sky130A --pdk-root "${PDK_ROOT}" \
-      --format json > synth.json)
-  local rid
-  rid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "${work}/synth.json")"
-  cp "${work}/.klt/synthesize/${rid}/keyladder_synth.v" "${STAGE}/net_${name}.v"
+# Each netlist comes from the one synthesize-and-stage step
+# (flow/common/synth_variant.py): it writes the request, runs `klt synthesize`,
+# and stages the netlist the response's netlist_path names.
+synth_variant() {  # synth_variant <work dir> <staged netlist> <toplevel> [--define D]... -- <sources>
+  python3 "${REPO_ROOT}/flow/common/synth_variant.py" "$@"
 }
-export REPO_ROOT_FOR_PY="${REPO_ROOT}"
+kl="${REPO_ROOT}/rtl/keyladder/keyladder.v"
+sha="${REPO_ROOT}/rtl/sha256/sha256_core.v"
+hmac="${REPO_ROOT}/rtl/hmac/hmac_sha256.v"
 echo "== synthesis (klt synthesize, tt_025C_1v80): clean + three mutants =="
-keyladder="${REPO_ROOT}/rtl/keyladder/keyladder.v"
-synth clean   "${keyladder}"
-synth negmask "${keyladder}" KL_NEG_MASK
-synth neglock "${keyladder}" KL_NEG_LOCK
-synth slotpath "${STAGE}/mut_slotpath.v"
+synth_variant "${STAGE}/synth_clean"    "${STAGE}/net_clean.v"    keyladder -- "${sha}" "${hmac}" "${kl}"
+synth_variant "${STAGE}/synth_negmask"  "${STAGE}/net_negmask.v"  keyladder --define KL_NEG_MASK -- "${sha}" "${hmac}" "${kl}"
+synth_variant "${STAGE}/synth_neglock"  "${STAGE}/net_neglock.v"  keyladder --define KL_NEG_LOCK -- "${sha}" "${hmac}" "${kl}"
+synth_variant "${STAGE}/synth_slotpath" "${STAGE}/net_slotpath.v" keyladder -- "${sha}" "${hmac}" "${STAGE}/mut_slotpath.v"
 
 python3 "${HERE}/gen.py" --stage "${STAGE}" \
   --netlist clean="${STAGE}/net_clean.v" --netlist negmask="${STAGE}/net_negmask.v" \

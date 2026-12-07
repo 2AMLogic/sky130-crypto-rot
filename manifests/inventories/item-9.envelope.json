@@ -66,7 +66,7 @@
         "role": "testbench",
         "path": "verification/formal/run.sh",
         "passed": true,
-        "content_hash": "sha256:5caf1ebf9d1741ee1e16566bd59ae4f5f330b11aec74dcb6194bf22bb626f39c"
+        "content_hash": "sha256:b01221c81d7f40b76e720ba34abada1948ca88660d55081b56c2c71114842a67"
       },
       {
         "check": "present",

@@ -34,8 +34,12 @@ REPO = Path(__file__).resolve().parents[2]
 # own_inputs() -- see its docstring.
 RECORD_LIB = "flow/common/record_lib.py"
 CORE_FLOW = "flow/common/core_flow.sh"
-NETLIST_PATH = "flow/common/netlist_path.py"  # core_flow.sh and check-fresh.sh import it (issue #337)
+NETLIST_PATH = "flow/common/netlist_path.py"  # core_flow.sh, check-fresh.sh and synth_variant.py import it (issue #337)
 CHECK_FRESH = "verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
+# The formal flows' one synthesize-and-stage step: verification/formal/run.sh,
+# keyladder/run.sh and crypto_rot_top/run.sh hand it every netlist they prove
+# (issue #404). Added to a record's inputs when the flow's own run.sh runs it.
+SYNTH_VARIANT = "flow/common/synth_variant.py"
 # The one reader of the pinned yosys.wasm digest: scripts/setup-env.sh runs it
 # against the pin, wasm_hash() runs it into every record (issue #356).
 YOWASP_DIGEST = "flow/common/yowasp_digest.py"
@@ -45,6 +49,9 @@ SETUP_ENV = "scripts/setup-env.sh"
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _SOURCES_CORE_FLOW = re.compile(r"^[ \t]*(?:source|\.)[ \t]+\S*" + re.escape(CORE_FLOW), re.M)
+# A driver running the synthesize-and-stage step: any line that is not a comment
+# and names it, whatever arguments it passes.
+_CALLS_SYNTH_VARIANT = re.compile(r"^[ \t]*(?!#)[^\n]*" + re.escape(SYNTH_VARIANT), re.M)
 
 # A generated record filename: <YYYYMMDD>-<HHMMSS>-<7-hex> as write_record() builds
 # it. The three hand-written independent-rerun records use a shorter shape and are
@@ -149,6 +156,11 @@ def _runs_core_flow(path: str) -> bool:
     return path.endswith("/run.sh") and bool(_SOURCES_CORE_FLOW.search((REPO / path).read_text()))
 
 
+def _calls_synth_variant(path: str) -> bool:
+    """True if `path` is a flow's run.sh that runs flow/common/synth_variant.py."""
+    return path.endswith("/run.sh") and bool(_CALLS_SYNTH_VARIANT.search((REPO / path).read_text()))
+
+
 def _git_lines(*args: str) -> list[str]:
     """NUL-separated output of a git command that must succeed, as a list.
 
@@ -219,10 +231,12 @@ def shared_inputs(inputs, generator=None) -> list:
     verification/vectors/*, spec/*. record_lib.py and setup-env.sh are always
     added by name -- every generator imports the first, and tool_versions() reads
     every pin it reports out of the second. core_flow.sh is added when the flow's own run.sh (one of the derived
-    own-directory files) sources it, so the record follows what the flow actually
-    runs rather than a hand-copied line. netlist_path.py is added when core_flow.sh
-    is, and also when the check-fresh.sh freshness script is an input, since both import it. yowasp_digest.py,
-    which every record's `yosys_wasm` field is read through, is always added. Entries
+    own-directory files) sources it, and synth_variant.py when a run.sh runs
+    it (the formal flows' synthesize-and-stage step), so the record follows
+    what the flow actually runs rather than a hand-copied line. netlist_path.py
+    is added when either is, and also when the check-fresh.sh freshness script
+    is an input, since all three import it. yowasp_digest.py, which every
+    record's `yosys_wasm` field is read through, is always added. Entries
     already present are not duplicated, so the result is idempotent, and
     setup-env.sh lands last, after the derived own-directory files and the other
     shared helpers.
@@ -231,8 +245,11 @@ def shared_inputs(inputs, generator=None) -> list:
     own = own_inputs(generator) if generator is not None else []
     effective = out + own
     extra = [CORE_FLOW] if any(_runs_core_flow(p) for p in effective) else []
-    # The reader is imported by core_flow.sh and by the freshness script, so it is
-    # an input whenever either is (a freshness verdict can change with it).
+    if any(_calls_synth_variant(p) for p in effective):
+        extra.append(SYNTH_VARIANT)
+    # The reader is imported by core_flow.sh, by the freshness script and by the
+    # synthesize-and-stage step, so it is an input whenever any of them is (a
+    # netlist's location can change with it).
     if extra or CHECK_FRESH in effective:
         extra.append(NETLIST_PATH)
     for path in own + extra + [RECORD_LIB, YOWASP_DIGEST, SETUP_ENV]:
