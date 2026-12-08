@@ -1,6 +1,6 @@
 {
-  "loom_version": "0.20.108",
-  "loom_commit": "b9bb7bb21b9d132ca6ef65c34d4537fb60c277f2",
+  "loom_version": "0.20.112",
+  "loom_commit": "31782140d5be0c65540df4f3009455e495514d4d",
   "requires_daemon": "0.20.107",
   "install_date": "2026-10-17",
   "loom_source_remote": "git@github.com:rjwalters/loom.git",
@@ -896,7 +896,9 @@
     ".loom/hooks/tests/test-guard-loom-workspace.sh",
     ".loom/hooks/tests/test-guard-mcp-tools.sh",
     ".loom/hooks/tests/test-methodology-inject.sh",
-    ".loom/hooks/tests/test-roll-pause.sh"
+    ".loom/hooks/tests/test-roll-pause.sh",
+    ".loom/scripts/hermit-backlog-candidates.sh",
+    ".loom/scripts/tests/test-hermit-backlog-candidates.sh"
   ],
-  "last_resync": "2026-12-07"
+  "last_resync": "2026-12-08"
 }
