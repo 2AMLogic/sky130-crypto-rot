@@ -5,8 +5,13 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-08
+
+- **PR #416**: chore(loom): resync installed Loom to v0.20.112
+
 ### 2026-12-07
 
+- **PR #415**: chore(loom): resync installed Loom to v0.20.108
 - **PR #413**: refactor(formal): stage netlist variants through one synthesize step
 - **PR #412**: refactor: read the committed netlist's digest through the shared streaming reader
 - **PR #411**: chore(loom): resync installed Loom to v0.20.103
