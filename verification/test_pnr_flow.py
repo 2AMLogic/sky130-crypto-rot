@@ -107,6 +107,15 @@ if [ "$#" -eq 1 ] && [ "$1" = "-" ]; then exit %(probe_rc)s; fi
 exec %(python)s "$@"
 """
 
+# A stand-in for the record generator: it logs its arguments, so a test can
+# tell which modes reach it and with what. The record itself is the
+# generator tests' subject, at the end of this module.
+_RECORD_STUB = """\
+import os, sys
+with open(os.environ["STUB_LOG"], "a") as fh:
+    fh.write("make_record " + " ".join(sys.argv[1:]) + "\\n")
+"""
+
 
 def _pnr_repo(tmp_path, *, probe_rc=0, fresh_rc=0):
     """A minimal repo around the REAL run.sh, with stub .venv tools.
@@ -301,6 +310,28 @@ def test_no_mode_is_a_usage_error_not_a_full_route(tmp_path):
     done = _pnr_run(repo, tmp_path)
     assert done.returncode == 2
     assert _pnr_log(tmp_path) == []
+
+
+@pytest.mark.parametrize("mode, records", [
+    (("--through-cts", "--record"), True),
+    (("--through-cts",), False),
+    (("--record",), False),
+    (("--record", "--local-full-route"), False),
+])
+def test_only_through_cts_record_reaches_the_record_generator(tmp_path, mode, records):
+    """`--through-cts --record` alone runs the record generator, on the
+    output directory the response was checked in; a scratch CTS run and
+    both full-route modes end at the response check (a full route's record
+    is #47's, not this script's). The generator is a stand-in that logs its
+    arguments: the record itself is the generator tests' subject."""
+    repo = _pnr_repo(tmp_path)
+    (repo / "flow/pnr/crypto_rot_top/make_record.py").write_text(_RECORD_STUB)
+    done = _pnr_run(repo, tmp_path, *mode)
+    assert done.returncode == 0, done.stderr
+    pdk_root = os.environ.get("PDK_ROOT") or os.path.join(os.environ["HOME"], ".ciel")
+    reached = [l for l in _pnr_log(tmp_path) if l.startswith("make_record ")]
+    assert reached == ([f"make_record --out-dir {_pnr_out(repo)} --pdk-root {pdk_root}"]
+                       if records else [])
 
 
 # --- the response contract: one read, the summary, the three refusals -----
