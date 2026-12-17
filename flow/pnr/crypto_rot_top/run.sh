@@ -265,9 +265,9 @@ PY
 }
 
 if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 0 ]; then
-  # The full-route contract. The capability refusal comes BEFORE the
-  # freshness guard: refusing is a usage decision, not a run, and must not
-  # spend two minutes of synthesis first.
+  # Bare --record is the full-route contract. The capability refusal comes
+  # BEFORE the freshness guard: refusing is a usage decision, not a run, and
+  # must not spend two minutes of synthesis first.
   if ! _batch_capable; then
     {
       echo "  installed klt refuses single-unit batch place-and-route:"
@@ -275,35 +275,35 @@ if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 
     } >&2
     fail "the full detailed route (issue #47) cannot be dispatched from this host: an explicit single-unit --backend batch place-and-route is refused by the installed klt pin (2AMLogic/klayout-tools#6897 -- the capability exists on klt main but in no release this repo pins; 2AMLogic/klayout-tools#6898 -- klt sets no OpenROAD thread count, so the route stays effectively single-threaded either way). A local detailed route of this design measured 4.5-6 h wall (issue #47's two unfinished attempts) and one already outlived its step holding the output lock, so no local route is started by default. Deliberate manual run in a window that fits ~6 h: ./flow/pnr/crypto_rot_top/run.sh --record --local-full-route"
   fi
-  _freshness
-  echo "== full route (klt place-and-route --backend batch, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
-  _derive_request "${OUT}/route-batch-request.json" \
-    "batch={\"job_timeout_s\": ${ROUTE_JOB_TIMEOUT_S}}"
-  ( cd "${REPO_ROOT}" && klt place-and-route "${OUT}/route-batch-request.json" \
-      --pdk sky130A --pdk-root "${PDK_ROOT}" --backend batch --format json ) \
-    > "${OUT}/pnr.json"
-  _check_response route
-  exit 0
 fi
 
-if [ "${RECORD}" = 1 ] && [ "${LOCAL_FULL_ROUTE}" = 1 ]; then
-  _freshness
-  echo "== full route, LOCAL (deliberate manual opt-in: ~6 h wall, effectively single-threaded) =="
-  ( cd "${REPO_ROOT}" && klt place-and-route "${REQUEST}" \
-      --pdk sky130A --pdk-root "${PDK_ROOT}" --backend local --format json ) \
-    > "${OUT}/pnr.json"
-  _check_response route
-  exit 0
-fi
-
-# --through-cts (with or without --record): the stage bound this issue lands.
+# The three modes share one guard, dispatch and response check (issue #424:
+# each had a copy per mode). The guard runs once; the mode then names the
+# request it dispatches, the backend, and the stage the response must report.
 _freshness
-echo "== place-and-route through CTS (klt place-and-route, target_stage cts) =="
-_derive_request "${OUT}/cts-request.json" 'target_stage="cts"'
-( cd "${REPO_ROOT}" && klt place-and-route "${OUT}/cts-request.json" \
-    --pdk sky130A --pdk-root "${PDK_ROOT}" --backend local --format json ) \
+if [ "${THROUGH_CTS}" = 1 ]; then
+  MODE_REQUEST="${OUT}/cts-request.json"; MODE_BACKEND="local"; MODE_STAGE="cts"
+  echo "== place-and-route through CTS (klt place-and-route, target_stage cts) =="
+  _derive_request "${MODE_REQUEST}" 'target_stage="cts"'
+elif [ "${LOCAL_FULL_ROUTE}" = 1 ]; then
+  MODE_REQUEST="${REQUEST}"; MODE_BACKEND="local"; MODE_STAGE="route"
+  echo "== full route, LOCAL (deliberate manual opt-in: ~6 h wall, effectively single-threaded) =="
+else
+  MODE_REQUEST="${OUT}/route-batch-request.json"; MODE_BACKEND="batch"; MODE_STAGE="route"
+  echo "== full route (klt place-and-route --backend batch, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
+  _derive_request "${MODE_REQUEST}" \
+    "batch={\"job_timeout_s\": ${ROUTE_JOB_TIMEOUT_S}}"
+fi
+( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" \
+    --pdk sky130A --pdk-root "${PDK_ROOT}" --backend "${MODE_BACKEND}" --format json ) \
   > "${OUT}/pnr.json"
-_check_response cts
+_check_response "${MODE_STAGE}"
+
+# A full route ends at the staged artifacts -- its record is #47's. Only
+# --through-cts (with or without --record) reaches the record step.
+if [ "${THROUGH_CTS}" = 0 ]; then
+  exit 0
+fi
 
 if [ "${RECORD}" = 1 ]; then
   echo "== record (verification/records/crypto-rot-top-pnr/) =="
