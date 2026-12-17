@@ -9,6 +9,11 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-16
+
+- **PR #421**: chore(loom): resync installed Loom to v0.20.144
+- **PR #419**: chore(loom): resync installed Loom to v0.20.136
+
 ### 2026-12-13
 
 - **PR #418**: chore(loom): resync installed Loom to v0.20.125
