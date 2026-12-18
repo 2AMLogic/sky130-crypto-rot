@@ -9,6 +9,11 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-17
+
+- **PR #425**: refactor(pnr): share guard, dispatch and response check across modes
+- **Issue #424** (closed): Share one dispatch sequence across the three crypto_rot_top P&R modes
+
 ### 2026-12-16
 
 - **PR #421**: chore(loom): resync installed Loom to v0.20.144
