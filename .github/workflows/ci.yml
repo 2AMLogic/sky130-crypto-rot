@@ -12,6 +12,10 @@
 # `netlist-freshness`: the committed crypto_rot_top netlist re-synthesized and
 # byte-compared (verification/rtl/crypto_rot_top/netlist/check-fresh.sh). It
 # makes no security claim.
+# `fv-report-freshness` (issue #296): the committed crypto_rot_top
+# functional-verification report checked against its input-hash envelope
+# (verification/rtl/crypto_rot_top/fv_report.py check) -- tool-light, no
+# simulator or PDK required.
 # What stays local: place-and-route, DRC, LVS, signoff (PDK-heavy beyond the
 # freshness synthesis), sha256 --million-a, verification/formal/keyladder and
 # verification/formal/crypto_rot_top.
@@ -23,7 +27,8 @@
 # `npm run test` and `npm run check:reuse` for the three tool-light jobs,
 # ./scripts/ci-verify.sh for `verify` (there is no `npm run verify`), and
 # verification/rtl/crypto_rot_top/netlist/check-fresh.sh for
-# `netlist-freshness`.
+# `netlist-freshness`, python3 verification/rtl/crypto_rot_top/fv_report.py
+# check for `fv-report-freshness`.
 name: CI
 
 on:
@@ -150,3 +155,29 @@ jobs:
         run: ./scripts/setup-env.sh
       - if: steps.changed.outputs.run == 'true'
         run: ./verification/rtl/crypto_rot_top/netlist/check-fresh.sh
+
+  # Check the report, request, HDL, cocotb module and golden inputs with
+  # Python's standard library. Exit 3 indicates the report needs a new run.
+  fv-report-freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changed
+        # Same shared gate as `verify` (issue #283), with this job's filter.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          out="$(./scripts/ci-changed.sh '^(rtl/|verification/|flow/|scripts/setup-env\.sh$|\.github/workflows/ci\.yml$)')"
+          echo "$out" >> "$GITHUB_OUTPUT"
+      - if: steps.changed.outputs.run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - if: steps.changed.outputs.run == 'true'
+        run: python3 verification/rtl/crypto_rot_top/fv_report.py check

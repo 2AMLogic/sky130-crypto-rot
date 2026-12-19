@@ -24,6 +24,7 @@
     "verification/rtl/aes/sim-request.json",
     "verification/rtl/aes/synth-request.json",
     "verification/rtl/aes/test_aes_core.py",
+    "verification/rtl/crypto_rot_top/fv_report.py",
     "verification/rtl/crypto_rot_top/make_record.py",
     "verification/rtl/crypto_rot_top/run.sh",
     "verification/rtl/crypto_rot_top/sim-request.json",
