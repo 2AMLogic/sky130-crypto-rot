@@ -151,40 +151,21 @@ if [ "${NETLIST}" = 1 ]; then
   mkdir -p "${STAGE}"
   cp "${LIB}" "${STAGE}/sky130_fd_sc_hd.lib"
 
-  # 1. Synthesize the five ctr_drbg variants and trng_if from their RTL.
-  synth() {  # synth NAME TOPLEVEL SOURCE [DEFINE [RESEED_INTERVAL]]
-    local name="$1" top="$2" src="$3"
-    local work="${STAGE}/synth_${name}"
-    mkdir -p "${work}"
-    python3 - "${work}" "${top}" "${src}" "${4:-}" "${5:-}" <<'PY'
-import json, os, sys
-work, top, src, define, interval = sys.argv[1:]
-request = {"schema": "klt.synthesize.request/1", "engine": "yosys",
-           "sources": [os.path.relpath(src, work)], "hdl_toplevel": top,
-           "pdk": {"cell_library": "sky130_fd_sc_hd", "corner": "tt_025C_1v80"},
-           "constraints": {"clock_period_ns": None}}
-if define:
-    request["defines"] = {define: None}
-if interval:
-    request["parameters"] = {"RESEED_INTERVAL": int(interval)}
-with open(os.path.join(work, "synth-request.json"), "w") as f:
-    json.dump(request, f, indent=2)
-PY
-    (cd "${work}" && klt synthesize synth-request.json --pdk sky130A --pdk-root "${PDK_ROOT}" \
-        --format json > synth.json)
-    local rid
-    rid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "${work}/synth.json")"
-    cp "${work}/.klt/synthesize/${rid}/${top}_synth.v" "${STAGE}/net_${name}.v"
-    echo "  synth ${name}: run ${rid}"
+  # 1. Synthesize the five ctr_drbg variants and trng_if from their RTL,
+  #    through the one synthesize-and-stage step (flow/common/synth_variant.py):
+  #    it writes the request, runs `klt synthesize`, and stages the netlist
+  #    the response's netlist_path names.
+  synth_variant() {  # synth_variant <work dir> <staged netlist> <toplevel> [--define D]... [--param N=V]... -- <sources>
+    python3 "${REPO_ROOT}/flow/common/synth_variant.py" "$@"
   }
   echo "-- synthesis (klt synthesize, tt_025C_1v80): clean + interval-1 + three mutants + trng_if --"
   drbg="${REPO_ROOT}/rtl/drbg/ctr_drbg.v"
-  synth clean        ctr_drbg "${drbg}"
-  synth interval     ctr_drbg "${drbg}" "" 1
-  synth neg_interval ctr_drbg "${drbg}" DRBG_NEG_INTERVAL 1
-  synth neg_seeded   ctr_drbg "${drbg}" DRBG_NEG_SEEDED
-  synth neg_zeroize  ctr_drbg "${drbg}" DRBG_NEG_ZEROIZE
-  synth if_clean   trng_if  "${REPO_ROOT}/rtl/trng_if/trng_if.v"
+  synth_variant "${STAGE}/synth_clean"        "${STAGE}/net_clean.v"        ctr_drbg -- "${drbg}"
+  synth_variant "${STAGE}/synth_interval"     "${STAGE}/net_interval.v"     ctr_drbg --param RESEED_INTERVAL=1 -- "${drbg}"
+  synth_variant "${STAGE}/synth_neg_interval" "${STAGE}/net_neg_interval.v" ctr_drbg --define DRBG_NEG_INTERVAL --param RESEED_INTERVAL=1 -- "${drbg}"
+  synth_variant "${STAGE}/synth_neg_seeded"   "${STAGE}/net_neg_seeded.v"   ctr_drbg --define DRBG_NEG_SEEDED -- "${drbg}"
+  synth_variant "${STAGE}/synth_neg_zeroize"  "${STAGE}/net_neg_zeroize.v"  ctr_drbg --define DRBG_NEG_ZEROIZE -- "${drbg}"
+  synth_variant "${STAGE}/synth_if_clean"     "${STAGE}/net_if_clean.v"     trng_if  -- "${REPO_ROOT}/rtl/trng_if/trng_if.v"
 
   # 2. splice the property text onto each netlist module (registers, literal
   #    encodings and the op_q binding are derived and machine-checked there).

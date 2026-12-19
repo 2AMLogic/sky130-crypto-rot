@@ -68,11 +68,6 @@ ROUTE_JOB_TIMEOUT_S="${ROUTE_JOB_TIMEOUT_S:-36000}"
 
 fail() { echo "pnr: $*" >&2; exit 1; }
 
-_repo_path() {  # _repo_path <file> <field>: a {path, scope:"repo"} envelope's repo-relative path
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); p=d[sys.argv[2]];
-print(p["path"] if isinstance(p, dict) and p.get("scope") == "repo" else "")' "$1" "$2"
-}
-
 THROUGH_CTS=0; RECORD=0; LOCAL_FULL_ROUTE=0
 for arg in "$@"; do
   case "${arg}" in
@@ -191,12 +186,21 @@ PY
 # audit of the DEF. The timing figures print as what they are: pre-route
 # estimates, data only (STA is #50). One Python process loads the response
 # once and reports the summaries and the refusals from that one document
-# (issue #372: eight shell-quoted expressions each re-opened it before).
+# (issue #372: eight shell-quoted expressions each re-opened it before), and
+# the stage's artifacts are verified from that same document (issue #400: a
+# shell path reader re-opened it once per artifact after this check). Through
+# CTS that is the DEF the record generator reads; after a full route the
+# GDS/DEF/post-route netlist, all three verified before the first is copied
+# out of gitignored scratch under layout/ together with the response, so a
+# multi-hour route's output cannot rot there. Staging is not a claim: no
+# record, no envelope, no manifest citation happens here -- the route record
+# and the item-2 attestation are #47's. Arguments: the response path, the
+# expected stage, and the repo root the repo-scoped envelopes resolve against.
 _check_response() {
-  python3 - "${OUT}/pnr.json" "$1" <<'PY'
-import json, sys
+  python3 - "${OUT}/pnr.json" "$1" "${REPO_ROOT}" <<'PY'
+import json, os, subprocess, sys
 
-response, stage = sys.argv[1], sys.argv[2]
+response, stage, repo = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(response))
 
 def fail(msg):
@@ -219,36 +223,51 @@ print("  power delivery:", placed["status"], "(tapcells", placed.get("tapcells")
       "endcaps", placed.get("endcaps"), "special_nets", placed.get("special_nets"),
       ")")
 print("  warnings:", d["warnings"])
+
+def repo_file(field):  # the file a {path, scope:"repo"} envelope names, or None
+    env = d.get(field)
+    if not (isinstance(env, dict) and env.get("scope") == "repo" and env.get("path")):
+        return None
+    # REPO_ROOT/path rather than os.path.join, as the shell reader resolved
+    # it: a repo-scoped path stays under the repo even when written absolute.
+    path = f"{repo}/{env['path']}"
+    return path if os.path.isfile(path) else None
+
+if stage == "cts":
+    # make_record.py reads and validates this DEF itself (_cts_def); here it
+    # only refuses a run that left none.
+    if repo_file("unrouted_def_path") is None:
+        fail("the CTS DEF is missing from the response (unrouted_def_path)")
+else:
+    # each routed artifact: its response field, its destination, its refusal
+    routed = (
+        ("gds_path", "layout/crypto_rot_top.gds", "routed GDS missing from the response"),
+        ("def_path", "layout/crypto_rot_top.def", "routed DEF missing from the response"),
+        ("verilog_path", "layout/crypto_rot_top_pnr.v", "post-route netlist missing from the response"),
+    )
+    staged = []  # (source, destination), collected whole before the first copy
+    for field, destination, refusal in routed:
+        path = repo_file(field)
+        if path is None:
+            fail(refusal)
+        staged.append((path, os.path.join(repo, destination)))
+    staged.append((response, os.path.join(repo, "layout/place-and-route-envelope.json")))
+    print("== staging the routed artifacts under layout/ ==", flush=True)
+    for src, dst in staged:
+        # cp keeps an existing destination's permissions when restaging.
+        rc = subprocess.run(["cp", src, dst]).returncode
+        if rc:
+            raise SystemExit(rc)
+    print("  route complete; staged layout/crypto_rot_top.{gds,def}, crypto_rot_top_pnr.v,")
+    print("  place-and-route-envelope.json. Remaining (#47): the route record and the")
+    print("  item-2 envelope + manifest citation -- neither is written by this issue.")
 PY
 }
 
-# _stage_full_route_artifacts -- copy the routed GDS/DEF/post-route netlist
-# and the response itself from scratch to their committed names under
-# layout/, so a multi-hour route's output cannot rot in gitignored scratch.
-# Staging is not a claim: no record, no envelope, no manifest citation
-# happens here -- the route record and the item-2 attestation are #47's.
-_stage_full_route_artifacts() {
-  local gds def vlg
-  gds="$(_repo_path "${OUT}/pnr.json" "gds_path")"
-  def="$(_repo_path "${OUT}/pnr.json" "def_path")"
-  vlg="$(_repo_path "${OUT}/pnr.json" "verilog_path")"
-  [ -n "${gds}" ] && [ -f "${REPO_ROOT}/${gds}" ] || fail "routed GDS missing from the response"
-  [ -n "${def}" ] && [ -f "${REPO_ROOT}/${def}" ] || fail "routed DEF missing from the response"
-  [ -n "${vlg}" ] && [ -f "${REPO_ROOT}/${vlg}" ] || fail "post-route netlist missing from the response"
-  echo "== staging the routed artifacts under layout/ =="
-  cp "${REPO_ROOT}/${gds}" "${REPO_ROOT}/layout/crypto_rot_top.gds"
-  cp "${REPO_ROOT}/${def}" "${REPO_ROOT}/layout/crypto_rot_top.def"
-  cp "${REPO_ROOT}/${vlg}" "${REPO_ROOT}/layout/crypto_rot_top_pnr.v"
-  cp "${OUT}/pnr.json" "${REPO_ROOT}/layout/place-and-route-envelope.json"
-  echo "  route complete; staged layout/crypto_rot_top.{gds,def}, crypto_rot_top_pnr.v,"
-  echo "  place-and-route-envelope.json. Remaining (#47): the route record and the"
-  echo "  item-2 envelope + manifest citation -- neither is written by this issue."
-}
-
 if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 0 ]; then
-  # The full-route contract. The capability refusal comes BEFORE the
-  # freshness guard: refusing is a usage decision, not a run, and must not
-  # spend two minutes of synthesis first.
+  # Bare --record is the full-route contract. The capability refusal comes
+  # BEFORE the freshness guard: refusing is a usage decision, not a run, and
+  # must not spend two minutes of synthesis first.
   if ! _batch_capable; then
     {
       echo "  installed klt refuses single-unit batch place-and-route:"
@@ -256,40 +275,35 @@ if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 
     } >&2
     fail "the full detailed route (issue #47) cannot be dispatched from this host: an explicit single-unit --backend batch place-and-route is refused by the installed klt pin (2AMLogic/klayout-tools#6897 -- the capability exists on klt main but in no release this repo pins; 2AMLogic/klayout-tools#6898 -- klt sets no OpenROAD thread count, so the route stays effectively single-threaded either way). A local detailed route of this design measured 4.5-6 h wall (issue #47's two unfinished attempts) and one already outlived its step holding the output lock, so no local route is started by default. Deliberate manual run in a window that fits ~6 h: ./flow/pnr/crypto_rot_top/run.sh --record --local-full-route"
   fi
-  _freshness
-  echo "== full route (klt place-and-route --backend batch, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
-  _derive_request "${OUT}/route-batch-request.json" \
-    "batch={\"job_timeout_s\": ${ROUTE_JOB_TIMEOUT_S}}"
-  ( cd "${REPO_ROOT}" && klt place-and-route "${OUT}/route-batch-request.json" \
-      --pdk sky130A --pdk-root "${PDK_ROOT}" --backend batch --format json ) \
-    > "${OUT}/pnr.json"
-  _check_response route
-  _stage_full_route_artifacts
-  exit 0
 fi
 
-if [ "${RECORD}" = 1 ] && [ "${LOCAL_FULL_ROUTE}" = 1 ]; then
-  _freshness
-  echo "== full route, LOCAL (deliberate manual opt-in: ~6 h wall, effectively single-threaded) =="
-  ( cd "${REPO_ROOT}" && klt place-and-route "${REQUEST}" \
-      --pdk sky130A --pdk-root "${PDK_ROOT}" --backend local --format json ) \
-    > "${OUT}/pnr.json"
-  _check_response route
-  _stage_full_route_artifacts
-  exit 0
-fi
-
-# --through-cts (with or without --record): the stage bound this issue lands.
+# The three modes share one guard, dispatch and response check (issue #424:
+# each had a copy per mode). The guard runs once; the mode then names the
+# request it dispatches, the backend, and the stage the response must report.
 _freshness
-echo "== place-and-route through CTS (klt place-and-route, target_stage cts) =="
-_derive_request "${OUT}/cts-request.json" 'target_stage="cts"'
-( cd "${REPO_ROOT}" && klt place-and-route "${OUT}/cts-request.json" \
-    --pdk sky130A --pdk-root "${PDK_ROOT}" --backend local --format json ) \
+if [ "${THROUGH_CTS}" = 1 ]; then
+  MODE_REQUEST="${OUT}/cts-request.json"; MODE_BACKEND="local"; MODE_STAGE="cts"
+  echo "== place-and-route through CTS (klt place-and-route, target_stage cts) =="
+  _derive_request "${MODE_REQUEST}" 'target_stage="cts"'
+elif [ "${LOCAL_FULL_ROUTE}" = 1 ]; then
+  MODE_REQUEST="${REQUEST}"; MODE_BACKEND="local"; MODE_STAGE="route"
+  echo "== full route, LOCAL (deliberate manual opt-in: ~6 h wall, effectively single-threaded) =="
+else
+  MODE_REQUEST="${OUT}/route-batch-request.json"; MODE_BACKEND="batch"; MODE_STAGE="route"
+  echo "== full route (klt place-and-route --backend batch, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
+  _derive_request "${MODE_REQUEST}" \
+    "batch={\"job_timeout_s\": ${ROUTE_JOB_TIMEOUT_S}}"
+fi
+( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" \
+    --pdk sky130A --pdk-root "${PDK_ROOT}" --backend "${MODE_BACKEND}" --format json ) \
   > "${OUT}/pnr.json"
-_check_response cts
-CTS_DEF="$(_repo_path "${OUT}/pnr.json" "unrouted_def_path")"
-[ -n "${CTS_DEF}" ] && [ -f "${REPO_ROOT}/${CTS_DEF}" ] \
-  || fail "the CTS DEF is missing from the response (unrouted_def_path)"
+_check_response "${MODE_STAGE}"
+
+# A full route ends at the staged artifacts -- its record is #47's. Only
+# --through-cts (with or without --record) reaches the record step.
+if [ "${THROUGH_CTS}" = 0 ]; then
+  exit 0
+fi
 
 if [ "${RECORD}" = 1 ]; then
   echo "== record (verification/records/crypto-rot-top-pnr/) =="

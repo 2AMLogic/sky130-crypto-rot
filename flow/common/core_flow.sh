@@ -586,11 +586,9 @@ verdict = {"define": define, "mutation": mutation, "mode": env["mode"], "seeds":
 # shim forces only D, and an enable that depends on state still being seeded on
 # the same capture edge is unknown there, so such a flop holds unknown through
 # the window instead of the drawn value. Counted so a record can say so.
-np = synth_doc.get("netlist_path")
-if isinstance(np, dict):
-    if np.get("scope") != "repo":
-        refuse(f"the control netlist path of {synth} is not repo-relative: {np}")
-    np = np.get("path")
+sys.path.insert(0, os.path.join(repo, "flow", "common"))
+from netlist_path import netlist_path
+np = netlist_path(synth_doc, f"gate-level negative control: a netlist that {mutation}")
 if not isinstance(np, str) or not os.path.isfile(os.path.join(repo, np)):
     refuse(f"the control netlist {np!r} of {synth} is not a repo-relative file")
 with open(os.path.join(repo, np), encoding="utf-8", errors="replace") as fh:

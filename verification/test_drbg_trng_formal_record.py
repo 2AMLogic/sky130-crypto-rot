@@ -31,6 +31,12 @@ generator keeps its own blanket guard (every keyladder task names a depth,
 including its prove ones) and is deliberately not aligned with this one
 (issue #224, out of scope).
 
+Issue #407: the record is rendered from the depth and the inconclusive
+progress the verdict read, never from the run's files again -- a config.sby
+or logfile.txt replaced after the verdict cannot put an unguarded `unbounded`
+or an unjudged step count into the append-only record. One test pins it by
+replacing both files at the post-verdict boundary.
+
 The two postures share the fixtures but drive the generator differently,
 each the only honest way to its subject. The verdict loop is inline in the
 generator's main() (the sibling has judge() factored out; this one does not,
@@ -441,6 +447,37 @@ def test_inconclusive_net_prove_at_its_depth_still_records(gen, monkeypatch, tmp
     assert "TIMEOUT -- reached depth 14, not proven" in body
     assert ("| `net_p9.sby` | `net_prove` | TIMEOUT -- reached depth 14, not proven"
             " | engine_0 (abc pdr) returned TIMEOUT | 20 |") in body
+
+
+def test_record_row_keeps_the_depth_and_progress_the_verdict_read(gen, monkeypatch, tmp_path):
+    """Issue #407: the record is rendered from the configured depth and the
+    inconclusive progress the judge read under its guards, and reads neither
+    file again. The run's config.sby and logfile.txt are replaced at the
+    post-verdict boundary (inside require_clean_inputs, the first call after
+    the verdict): the row must still state depth 20 and reached depth 14 --
+    never `unbounded` and step 99, values no guard checked -- and the whole
+    body must be the stable run's, byte for byte."""
+    out = _out_dir(tmp_path, [_row("net_p9.sby", "net_prove", "TIMEOUT")],
+                   configs={("net_p9.sby", "net_prove"): CONFIG["prove20"]})
+    d = _workdir(out, "net_p9.sby", "net_prove",
+                 logfile="##   Checking assertions in step 0..\n"
+                         "##   Checking assertions in step 14..\n"
+                         "## Status for engine_0: TIMEOUT\n")
+    calls = _stub_record_path(monkeypatch, gen)
+    assert _run_gen(gen, out, monkeypatch, check_only=False) == 0
+    stable = calls["write_record"][0][2]
+
+    def _require_after_the_run_was_replaced(*_a, **_k):
+        (d / "config.sby").write_text(CONFIG["prove_unbounded"])
+        (d / "logfile.txt").write_text("##   Checking assertions in step 99..\n")
+        return "0123456789abcdef"
+
+    monkeypatch.setattr(gen.rc, "require_clean_inputs", _require_after_the_run_was_replaced)
+    assert _run_gen(gen, out, monkeypatch, check_only=False) == 0
+    replaced = calls["write_record"][1][2]
+    assert ("| `net_p9.sby` | `net_prove` | TIMEOUT -- reached depth 14, not proven"
+            " | engine_0 (abc pdr) returned TIMEOUT | 20 |") in replaced
+    assert replaced == stable
 
 
 def test_record_wording_keeps_the_notes_drops_the_closed_gap(gen, monkeypatch, tmp_path):

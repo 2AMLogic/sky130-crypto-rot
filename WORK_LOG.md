@@ -3,7 +3,53 @@
 Chronological record of merged PRs and closed issues, maintained by the Guide
 triage role. Entries are grouped by date, newest first.
 
+## Archives
+
+- [2026-10](work_log/WORK_LOG_2026-10.md)
+
 ## Entries
+
+### 2026-12-17
+
+- **PR #425**: refactor(pnr): share guard, dispatch and response check across modes
+- **Issue #424** (closed): Share one dispatch sequence across the three crypto_rot_top P&R modes
+
+### 2026-12-16
+
+- **PR #421**: chore(loom): resync installed Loom to v0.20.144
+- **PR #419**: chore(loom): resync installed Loom to v0.20.136
+
+### 2026-12-13
+
+- **PR #418**: chore(loom): resync installed Loom to v0.20.125
+
+### 2026-12-08
+
+- **PR #416**: chore(loom): resync installed Loom to v0.20.112
+
+### 2026-12-07
+
+- **PR #415**: chore(loom): resync installed Loom to v0.20.108
+- **PR #413**: refactor(formal): stage netlist variants through one synthesize step
+- **PR #412**: refactor: read the committed netlist's digest through the shared streaming reader
+- **PR #411**: chore(loom): resync installed Loom to v0.20.103
+- **PR #410**: refactor(formal): render the DRBG/TRNG record from the depth and progress the verdict read
+- **PR #409**: test: npm run test globs test_*.py; CI model row checked vs disk
+- **PR #403**: refactor: check and stage artifacts from one place-and-route response
+- **PR #401**: chore(loom): resync installed Loom to v0.20.101
+- **Issue #408** (closed): Reuse the streaming SHA-256 reader in the top-level netlist freshness guard
+- **Issue #407** (closed): Reuse validated SymbiYosys depth and progress in the DRBG/TRNG formal record
+- **Issue #405** (closed): Remove the hand-kept pytest module list from package.json: let `npm run test` glob `verification/test_*.py`
+- **Issue #404** (closed): Use the shared netlist path reader in the three formal synth drivers: each rebuilds the path from `run_id` and hand-copies the klt synthesize request
+- **Issue #400** (closed): Use one place-and-route response for validation and artifact staging
+- **Issue #398** (closed): Use the shared netlist path reader in the power-up control judge: _POWER_UP_NEGCTL_PY still decodes the envelope itself
+- **Issue #397** (closed): Remove the seventh run.sh option-parser copy: crypto_rot_top should call core_flow_parse_opts
+- **PR #399**: refactor(verification): parse crypto_rot_top run.sh options with core_flow_parse_opts
+- **PR #402**: refactor: read the power-up control's netlist path through the shared reader
+
+### 2026-12-05
+
+- **PR #393**: chore(loom): resync installed Loom to v0.20.92
 
 ### 2026-12-04
 
@@ -338,25 +384,3 @@ triage role. Entries are grouped by date, newest first.
 
 - **PR #27**: Bump Repo Skills 0.24.3 -> 0.24.7
 
-### 2026-10-18
-
-- **PR #22**: feat(verification): add CTR_DRBG golden model with CAVP vectors
-- **Issue #16** (closed): Golden model: CTR_DRBG (SP 800-90A) with CAVP DRBG vectors
-- **PR #19**: feat(verification): SP 800-108 counter-mode HMAC-SHA-256 KDF model with CAVP vectors
-- **Issue #12** (closed): Golden model: SP 800-108 counter-mode KDF over HMAC-SHA-256 (CAVP KBKDF vectors)
-- **PR #20**: feat(verification): add FIPS 197 AES-128 golden model with vectors
-- **Issue #11** (closed): Golden model: AES block (FIPS 197 vectors)
-- **PR #15**: docs(spec): fix HMAC cost, P-number citations and bus-fault list
-- **Issue #14** (closed): spec: fix three small inconsistencies found reviewing the v1 spec (PR #10)
-- **Issue #5** (closed): Golden reference model and known-answer vectors for AES-128, SHA-256/HMAC, KDF and CTR_DRBG
-
-### 2026-10-17
-
-- **PR #13**: feat: add SHA-256 and HMAC-SHA-256 golden models with provenance-checked vectors
-- **PR #10**: docs(spec): ratify v1 target spec, TRNG interface and isolation properties
-- **PR #9**: feat: pinned toolchain provisioner and adder smoke flow with run record
-- **PR #8**: feat: pin sky130-modexp and vendor three reusable flow/LVS/sim files
-- **PR #1**: chore(loom): Install Loom 0.19.1180
-- **Issue #6** (closed): Port of sky130-modexp's digital flow and verification harness: adopt or record
-- **Issue #4** (closed): Pin the sky130A PDK and digital toolchain, and commit a smoke synthesis + simulation run
-- **Issue #2** (closed): Draft and ratify the target spec

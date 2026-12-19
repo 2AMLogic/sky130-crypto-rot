@@ -247,8 +247,32 @@ def test_shared_flow_helpers_are_effective_inputs(maker):
     assert record_lib.SETUP_ENV in effective
     sources = "flow/common/core_flow.sh" in (REPO / Path(maker).parent / "run.sh").read_text()
     assert (record_lib.CORE_FLOW in effective) is sources
-    # The reader follows core_flow.sh, and also the freshness script (both import it).
-    assert (record_lib.NETLIST_PATH in effective) is (sources or record_lib.CHECK_FRESH in effective)
+    # The synthesize-and-stage step follows the same rule (issue #404), read from
+    # the run.sh's code: a comment naming it is not a call.
+    run_sh = (REPO / Path(maker).parent / "run.sh").read_text()
+    calls = any(record_lib.SYNTH_VARIANT in line for line in run_sh.splitlines()
+                if not line.lstrip().startswith("#"))
+    assert (record_lib.SYNTH_VARIANT in effective) is calls
+    # The reader follows core_flow.sh, the step, and the freshness script (all three import it).
+    assert (record_lib.NETLIST_PATH in effective) is (
+        sources or calls or record_lib.CHECK_FRESH in effective)
+
+
+FORMAL_MAKERS = ("verification/formal/make_record.py",
+                 "verification/formal/keyladder/make_record.py",
+                 "verification/formal/crypto_rot_top/make_record.py")
+
+
+@pytest.mark.parametrize("maker", FORMAL_MAKERS)
+def test_synth_variant_step_and_its_reader_are_inputs_of_every_formal_generator(maker):
+    """Issue #404: each formal run.sh stages its netlists through
+    flow/common/synth_variant.py, which locates them through netlist_path.py;
+    a record written without hashing and guarding both would be the gap #124
+    closed, reopened for the three formal flows."""
+    effective = _effective(maker)
+    assert record_lib.SYNTH_VARIANT in effective
+    assert record_lib.NETLIST_PATH in effective
+    assert record_lib.NETLIST_PATH not in _load(maker).INPUTS, "derived, never hand-listed"
 
 
 @pytest.mark.parametrize("maker", ["flow/pnr/crypto_rot_top/make_record.py",
@@ -268,6 +292,7 @@ def test_generator_does_not_hand_list_the_shared_helpers(maker):
     assert record_lib.RECORD_LIB not in inputs
     assert record_lib.CORE_FLOW not in inputs
     assert record_lib.NETLIST_PATH not in inputs
+    assert record_lib.SYNTH_VARIANT not in inputs
     assert record_lib.YOWASP_DIGEST not in inputs
     assert record_lib.SETUP_ENV not in inputs
 
@@ -291,9 +316,32 @@ def test_shared_inputs_appends_the_helpers_and_is_idempotent():
 
 
 def test_shared_inputs_omits_core_flow_when_the_flow_does_not_source_it():
-    out = record_lib.shared_inputs(["verification/formal/run.sh"])
-    assert out == ["verification/formal/run.sh", record_lib.RECORD_LIB,
+    out = record_lib.shared_inputs(["flow/pnr/crypto_rot_top/run.sh"])
+    assert out == ["flow/pnr/crypto_rot_top/run.sh", record_lib.RECORD_LIB,
                    record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
+
+
+def test_shared_inputs_adds_the_synth_variant_step_to_a_run_sh_that_runs_it():
+    """Issue #404: a flow whose run.sh stages netlists through
+    flow/common/synth_variant.py hashes and guards the step, and with it the
+    reader the step locates every netlist through."""
+    out = record_lib.shared_inputs(["verification/formal/run.sh"])
+    assert out == ["verification/formal/run.sh", record_lib.SYNTH_VARIANT,
+                   record_lib.NETLIST_PATH, record_lib.RECORD_LIB,
+                   record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
+    assert record_lib.shared_inputs(out) == out
+
+
+def test_a_comment_naming_the_synth_variant_step_is_not_a_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(record_lib, "REPO", tmp_path)
+    run_sh = tmp_path / "verification/x/run.sh"
+    run_sh.parent.mkdir(parents=True)
+    helpers = [record_lib.RECORD_LIB, record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
+    run_sh.write_text("# flow/common/synth_variant.py would stage the netlists\n")
+    assert record_lib.shared_inputs(["verification/x/run.sh"]) == ["verification/x/run.sh", *helpers]
+    run_sh.write_text('python3 "${REPO_ROOT}/flow/common/synth_variant.py" "$@"  # the step\n')
+    assert record_lib.shared_inputs(["verification/x/run.sh"]) == [
+        "verification/x/run.sh", record_lib.SYNTH_VARIANT, record_lib.NETLIST_PATH, *helpers]
 
 
 def test_shared_inputs_derives_core_flow_from_the_derived_run_sh():
@@ -366,6 +414,38 @@ def test_dirty_input_guard_refuses_an_untracked_file_beside_the_generator(tmp_pa
     (d / "sim-new-request.json").write_text("{}\n")
     with pytest.raises(SystemExit, match="sim-new-request.json"):
         record_lib.require_clean_inputs([], d / "make_record.py")
+
+
+def test_dirty_input_guard_guards_the_synth_variant_step_for_a_flow_that_runs_it(tmp_path, monkeypatch):
+    """The step decides where every netlist of a flow that runs it comes from
+    (issue #404), so an uncommitted edit to it refuses that flow's record --
+    and only that flow's: a flow whose run.sh does not run it does not hash it."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    helpers = {record_lib.RECORD_LIB: "record_lib\n", record_lib.YOWASP_DIGEST: "reader\n",
+               record_lib.SETUP_ENV: "setup\n", record_lib.NETLIST_PATH: "reader\n"}
+    for rel, text in helpers.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    formal = tmp_path / "verification/formal"
+    (formal / "keyladder").mkdir(parents=True)
+    (formal / "make_record.py").write_text("x\n")
+    (formal / "run.sh").write_text('python3 "${REPO_ROOT}/flow/common/synth_variant.py" "$@"\n')
+    (formal / "keyladder/make_record.py").write_text("x\n")
+    (formal / "keyladder/run.sh").write_text("sby p5.sby\n")
+    step = tmp_path / record_lib.SYNTH_VARIANT
+    step.write_text("step\n")  # untracked on purpose
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "reset", "-q", "--", record_lib.SYNTH_VARIANT)
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    monkeypatch.setattr(record_lib, "REPO", tmp_path)
+
+    with pytest.raises(SystemExit, match="synth_variant.py"):
+        record_lib.require_clean_inputs([], formal / "make_record.py")
+    assert record_lib.require_clean_inputs([], formal / "keyladder/make_record.py")
+
+    _git(tmp_path, "add", record_lib.SYNTH_VARIANT)
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "step")
+    assert record_lib.require_clean_inputs([], formal / "make_record.py")
 
 
 # --- supersedes: the predecessor lookup (issue #137) -------------------------
