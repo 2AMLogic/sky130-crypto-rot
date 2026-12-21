@@ -16,7 +16,7 @@
 #
 # Byte-compare (not a normalized one) is sound here: two clean `klt synthesize`
 # runs of this request at different scratch paths produced byte-identical
-# netlists (verified 2026-11-17, pinned klayout-tools 0.8.0 + yowasp-yosys
+# netlists (verified 2026-11-17 on klayout-tools 0.8.0 + yowasp-yosys
 # 0.68.0.0.post1208, sky130A f6eeac7d; record
 # verification/records/crypto-rot-top-netlist-formal/).
 #
