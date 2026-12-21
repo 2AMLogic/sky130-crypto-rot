@@ -9,6 +9,18 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-21
+
+- **Issue #283** (closed): Merge queue: add the merge_group trigger and adapt the PR-metadata gates
+
+### 2026-12-19
+
+- **Issue #395** (closed): Track the Loom release that preserves checksum manifest paths on jq 1.6
+
+### 2026-12-18
+
+- **PR #422**: Bump Repo Skills 0.26.1 -> 0.29.20
+
 ### 2026-12-17
 
 - **PR #425**: refactor(pnr): share guard, dispatch and response check across modes
@@ -379,8 +391,4 @@ triage role. Entries are grouped by date, newest first.
 
 - **PR #18**: ci: add lint, model and reuse CI jobs with real npm check scripts
 - **Issue #7** (closed): CI skeleton: lint, reference-model tests and evidence-format checks on every PR
-
-### 2026-10-21
-
-- **PR #27**: Bump Repo Skills 0.24.3 -> 0.24.7
 
