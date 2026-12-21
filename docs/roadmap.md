@@ -5,7 +5,7 @@ and a CTR_DRBG seeded from `sky130-trng`) from a ratified spec toward DRC/LVS-cl
 an open flow, and its hard part is proving key isolation on the netlist rather than only in RTL.
 The deliverable it is driving toward now is T1 on the klayout-tools design-evidence checklist
 (tracker [#3](https://github.com/2AMLogic/sky130-crypto-rot/issues/3)): 3 of 11 items are met, 1 is
-not applicable, and every unmet item waits on one thing, the routed `crypto_rot_top` layout
+not applicable, and every unmet item depends on the routed `crypto_rot_top` layout
 ([#47](https://github.com/2AMLogic/sky130-crypto-rot/issues/47)).
 
 Status as of 2026-12-21, `main` @ `8f595ec`.
@@ -18,17 +18,20 @@ results of record are the append-only files under
 
 ## Where it stands
 
-The top level is integrated, synthesized and placed through clock-tree synthesis. Nothing is
-routed, so on the README's maturity ladder no rung from "layout DRC/LVS-clean" up is claimed.
+The top level is integrated and synthesized. The November 21 run placed the pre-upgrade netlist
+through clock-tree synthesis (CTS). The routed GDS and the README's "layout DRC/LVS-clean"
+milestone are still ahead.
 
 - **Spec ratified for v1**: `spec/target-spec.md`, `spec/trng-interface.md`,
   `spec/key-isolation-properties.md`, decision records 0001-0011 (0009 is the register map).
 - **Top-level RTL**: `rtl/crypto_rot_top.v` integrates the six blocks (`rtl/README.md`) behind the
   register bus and passes 7/7 tests through it: AES and HMAC known-answer vectors, fault and
   zeroize checks (`verification/records/crypto-rot-top-sim/`, #87 closed).
-- **Top-level netlist**: committed, 114694 instances, guarded by a CI freshness check; P-12 and P-2
-  are re-proven structurally on it, with a clear-term structural check for P-10 and a cone check
-  for P-14 (`verification/records/crypto-rot-top-netlist-formal/`, #88 closed).
+- **Top-level netlist.** PR #299 regenerated the committed netlist under klayout-tools 0.9.2
+  (SHA-256 prefix `57246b5b3675`). It has 114694 instances and a CI freshness check.
+  The November 17 run used the earlier netlist (`e16717679e42`) for its P-12 and P-2 structural
+  proofs, P-10 clear-term check and P-14 cone check.
+  [Formal record for #88](../verification/records/crypto-rot-top-netlist-formal/records/20261117-111612-2e684e7.md).
 - **Key isolation, per property** (bounds and abstractions are in the records):
   - P-5, P-6: proven on RTL and on the `keyladder` netlist (`verification/records/keyladder-formal/`).
   - P-7, P-8, P-9: proven on RTL and on the synthesized netlist at module level, AES abstracted
@@ -44,11 +47,11 @@ routed, so on the README's maturity ladder no rung from "layout DRC/LVS-clean" u
   (`verification/records/core-pre-layout-sta/`, #178 closed): `aes_core` worst setup slack
   +7.287 ns; `sha256_core` -1.567 ns (6 violating endpoints, fmax 46.4 MHz). It is a measurement,
   not a spec verdict; every timing row in the spec is still "target, unmeasured".
-- **Place-and-route flow**: committed (`layout/place-and-route.json`,
-  `flow/pnr/crypto_rot_top/`), with a through-CTS record: 134465 placed instances, core
-  1.8092 mm^2 at 41.43 % utilization, power delivery `complete`
-  (`verification/records/crypto-rot-top-pnr/`, #295 closed). The spec's area row is a
-  placeholder of 0.50 mm^2 (fallback 0.75 mm^2); the record reports against it and edits nothing.
+- **Place-and-route flow.** The November 21 run of the committed flow (`layout/place-and-route.json`,
+  `flow/pnr/crypto_rot_top/`) used netlist `e16717679e42`. At CTS it recorded 134465 placed
+  instances, a 1.8092 mm^2 core at 41.43 % utilization, and power delivery `complete` for that
+  stage. The spec's placeholder area budget is 0.50 mm^2 (fallback 0.75 mm^2).
+  [Through-CTS record for #295](../verification/records/crypto-rot-top-pnr/records/20261121-095455-1fbbfc0.md).
 - **T1 checklist** (`klt signoff`, klayout-tools 0.9.2): **3 of 11 met, 1 not applicable**
   (`manifests/sky130-crypto-rot.signoff.json`, `t1_met_count`).
 
@@ -74,8 +77,8 @@ been on the evidence machinery (shared readers, one flow driver, the klayout-too
 
 1. **Route `crypto_rot_top`** (#47 (open), the one `loom:very-important` issue). Done when the
    routed GDS is committed with the flow that produced it, an item-2 attestation pins it, and
-   `klt signoff` grades item 2 `met`. The flow is committed and proven through CTS; the detailed
-   route is the missing step and is held (see Blocked and waiting).
+   `klt signoff` grades item 2 `met`. The batch runner has klayout-tools 0.10.0. The fleet path
+   still needs the repository client upgrade and a completed single-unit batch route.
 2. **Land the functional half of item 5** (#296 (open), PR #298 (open)). Done when the
    `klt functional-verification` report for the top-level suite is committed with a CI freshness
    check and a test-to-spec-row table, without claiming item 5 `met`. The PR's remaining defect is
@@ -83,19 +86,23 @@ been on the evidence machinery (shared readers, one flow driver, the klayout-too
 
 ## Next
 
-All of these run on the routed layout, in this order of dependency:
+Once #47 (open) supplies the routed GDS, netlist, DEF and SPEF, three checks can start in parallel.
 
-- **DRC** (#48 (open)), **LVS** (#49 (open)) and **power delivery** (#53 (open)) on the routed GDS.
-- **Corner STA** (#50 (open)): `klt sta` on the post-route netlist with SPEF at every corner the
-  spec lists, at 50 MHz. If a corner does not close, the closing frequency is reported against the
-  25 MHz fallback row and the spec is left unedited.
+- **DRC** (#48 (open)) and **LVS** (#49 (open)) check the routed layout.
+- **Corner STA** (#50 (open)) runs `klt sta` on the routed timing inputs at every spec corner at 50 MHz.
+  If a corner misses the target, report its closing frequency against the 25 MHz fallback row.
+
+The remaining items depend on results from those checks.
+
+- **Power delivery** (#53 (open)) combines the routed ERC and place-and-route evidence with
+  `power_connectivity.status: match` from LVS (#49 (open)) to complete item 11.
 - **Post-layout verification** (#82 (open)) and the **characterization report** (#83 (open)), after
   #47 (open) and #50 (open).
 
 ## Later
 
 - **Area budget.** The 0.50 mm^2 row is a placeholder "to be re-set from the first SYNTH report".
-  The first placed result is 1.8092 mm^2 core. Re-setting the row is a spec change with a decision
+  The November 21 CTS run measured 1.8092 mm^2 core. Re-setting the row is a spec change with a decision
   record; no issue exists for it (see Open direction questions).
 - **Bus-level and remaining properties.** P-1 at the bus, P-4, P-10 and P-11 as recorded proofs
   have no issue. The top-level port and register names they are stated over now exist.
@@ -113,14 +120,16 @@ All of these run on the routed layout, in this order of dependency:
 
 ## Blocked and waiting
 
-- **#47 (layout)** waits on a fleet capability, not on this repository's code. The detailed route
-  of 134465 instances is estimated at 4.5 to 6 hours wall, which does not fit a sweep step, and the
-  committed flow refuses a full route unless it can dispatch a single unit to batch
-  (`flow/pnr/crypto_rot_top/README.md`). Per the park note on #47 the named blocker is
-  2AMLogic/2am#9238, and the route also needs this repository's klayout-tools pin raised from
-  0.9.2 to 0.10.0, for which no issue is filed (#3, progress check of 2026-12-07). The flow also
-  has a manual `--local-full-route` opt-in.
-- **#48, #49, #53, #50 (STA half), #82, #83** wait on #47.
+- **#47 (layout)** still carries the December 7 tracker hold on open 2AMLogic/2am#9238. On
+  December 15 the fleet deployed the new batch image and verified `klt 0.10.0` on a runner.
+  [Tracker hold](https://github.com/2AMLogic/sky130-crypto-rot/issues/47#issuecomment-7472428555)
+  · [Provisioning receipt](https://github.com/2AMLogic/2am/issues/9238#issuecomment-7722598034).
+  The repository still pins the client to 0.9.2 in `scripts/setup-env.sh`. The fleet route needs
+  a 0.10.0 client, refreshed item-1/9/10 attestations for that pin, and a verified single-unit
+  batch run that produces the routed artifacts. The flow also offers a manual
+  `--local-full-route` (estimated 4.5 to 6 hours). [Flow instructions](../flow/pnr/crypto_rot_top/README.md).
+- **#48, #49 and the STA half of #50** can start together after #47. Completing **#53** also
+  requires #49's power-connectivity result. **#82 and #83** require both #47 and #50.
 - **PR #298** (for #296) is held: its item-9 envelope needs a full cold-start re-attestation that
   the PR thread says the fleet could not run.
 
@@ -134,8 +143,8 @@ not drive architecture before the target closes.
 
 ## Open direction questions
 
-1. The first placed result is 1.8092 mm^2 core at 41.43 % utilization against a placeholder budget of 0.50 mm^2 (fallback 0.75 mm^2). Should the area row be re-set to the measured figure by a decision record before the route, or should the design be reduced toward the budget first?
+1. The November 21 CTS run on the pre-upgrade netlist measured 1.8092 mm^2 core at 41.43 % utilization against a placeholder budget of 0.50 mm^2 (fallback 0.75 mm^2). Should the area row be re-set to the measured figure by a decision record before the route, or should the design be reduced toward the budget first?
 2. `sha256_core` misses the 50 MHz target before layout (worst setup slack -1.567 ns at `ss_100C_1v60`, fmax 46.4 MHz). Should timing work on that core start now, or wait for the post-route STA in #50 and take the 25 MHz fallback row if it does not close?
-3. #47 is held on 2AMLogic/2am#9238. Should the route wait for it, or be run once by hand with `--local-full-route` (about 6 hours), and should the klayout-tools pin bump to 0.10.0 be filed and landed ahead of it?
+3. With the 0.10.0 runner deployed, should the client upgrade and re-attestation land ahead of #47 or as part of it? If the fleet route must wait for that work, should #47 use the manual local route?
 4. P-1 at the bus, P-4, P-10 and P-11 have no issue and no recorded proof. Should they be filed now that the top level exists, or after the T1 layout chain?
 5. While every unmet T1 item waits on #47, what should new proposals target: the property work in question 4, more consolidation of the evidence machinery, or nothing until the route lands?
