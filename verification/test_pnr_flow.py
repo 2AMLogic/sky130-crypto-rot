@@ -12,6 +12,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -27,7 +28,10 @@ _KLT_STUB = """#!%(python)s
 # Answers as `klt place-and-route` would for the request it was handed: the
 # stage comes from the request document itself and the input hash from the
 # netlist that document resolves -- so a derived request that stopped
-# resolving the committed netlist fails here, visibly.
+# resolving the committed netlist fails here, visibly. STUB_RESPONSE_PATCH
+# (a JSON object) is merged over that answer, so a refusal case -- an error
+# status, a run that stopped at another stage, incomplete power delivery --
+# is one environment variable away.
 import hashlib, json, os, sys
 with open(os.environ["STUB_LOG"], "a") as fh:
     fh.write("klt " + " ".join(sys.argv[1:]) + "\\n")
@@ -76,6 +80,7 @@ else:
     resp["def_path"] = envelope(paths["def"])
     resp["gds_path"] = envelope(paths["gds"])
     resp["verilog_path"] = envelope(paths["v"])
+resp.update(json.loads(os.environ.get("STUB_RESPONSE_PATCH", "{}")))
 json.dump(resp, sys.stdout, indent=2)
 """
 
@@ -93,9 +98,22 @@ _PY_PROBE_STUB = """#!/usr/bin/env bash
 # `python3 -` (stdin heredoc, the capability probe's exact shape -- nothing
 # else in run.sh invokes it that way) gets the controlled answer; every other
 # invocation is real Python, so the JSON helpers and the request derivation
-# stay code under test.
+# stay code under test. With STUB_PY_LOG set, every invocation is logged
+# first (the probe's included) as ONE line -- a newline inside a `-c`
+# program is flattened, so a log line is an invocation and a test can count
+# the Python processes run.sh starts and see their arguments.
+[ -z "${STUB_PY_LOG:-}" ] || echo "python3 ${*//$'\\n'/ }" >> "${STUB_PY_LOG}"
 if [ "$#" -eq 1 ] && [ "$1" = "-" ]; then exit %(probe_rc)s; fi
 exec %(python)s "$@"
+"""
+
+# A stand-in for the record generator: it logs its arguments, so a test can
+# tell which modes reach it and with what. The record itself is the
+# generator tests' subject, at the end of this module.
+_RECORD_STUB = """\
+import os, sys
+with open(os.environ["STUB_LOG"], "a") as fh:
+    fh.write("make_record " + " ".join(sys.argv[1:]) + "\\n")
 """
 
 
@@ -140,9 +158,18 @@ def _pnr_repo(tmp_path, *, probe_rc=0, fresh_rc=0):
     return repo
 
 
-def _pnr_run(repo, tmp_path, *args):
-    """Run the real run.sh from OUTSIDE the repo root, as an operator would."""
+def _pnr_run(repo, tmp_path, *args, response_patch=None, python_log=None):
+    """Run the real run.sh from OUTSIDE the repo root, as an operator would.
+
+    `response_patch` is merged over the klt stub's answer (a refusal case);
+    `python_log` names a file that receives one line per real Python
+    invocation run.sh makes.
+    """
     env = dict(os.environ, STUB_LOG=str(tmp_path / "calls.log"), STUB_REPO=str(repo))
+    if response_patch is not None:
+        env["STUB_RESPONSE_PATCH"] = json.dumps(response_patch)
+    if python_log is not None:
+        env["STUB_PY_LOG"] = str(python_log)
     env.pop("KLT_SIM_BACKEND", None)
     return subprocess.run(
         ["bash", str(repo / "flow/pnr/crypto_rot_top/run.sh"), *args],
@@ -176,6 +203,43 @@ def test_through_cts_bounds_the_stage_and_guards_freshness_first(tmp_path):
         "the derived request still resolves the committed netlist"
     pnr = json.loads(_pnr_out(repo, "pnr.json").read_text())
     assert pnr["stage_reached"] == "cts"
+
+
+def test_derived_request_checks_copy_bytes_and_uses_the_committed_path(tmp_path):
+    repo = _pnr_repo(tmp_path)
+    committed = repo / PNR_NETLIST
+    request = repo / "layout/place-and-route.json"
+    copy = request.parent / "netlist copy.v"
+    shutil.copy2(committed, copy)
+    doc = json.loads(request.read_text())
+    doc["netlist"] = copy.name
+    request.write_text(json.dumps(doc))
+
+    done = _pnr_run(repo, tmp_path, "--through-cts")
+    assert done.returncode == 0, done.stderr
+    derived = _pnr_out(repo, "cts-request.json")
+    netlist = json.loads(derived.read_text())["netlist"]
+    assert (derived.parent / netlist).resolve() == committed
+
+    with copy.open("r+b") as fh:
+        fh.write(b"X")
+    shutil.copystat(committed, copy)
+    (tmp_path / "calls.log").unlink()
+    done = _pnr_run(repo, tmp_path, "--through-cts")
+    assert done.returncode != 0
+    assert "is not the committed" in done.stderr
+    assert _pnr_log(tmp_path) == ["freshness-guard-ran"]
+
+
+def test_cmp_error_stops_dispatch(tmp_path):
+    repo = _pnr_repo(tmp_path)
+    cmp_stub = repo / ".venv/bin/cmp"
+    cmp_stub.write_text("#!/bin/sh\nexit 2\n")
+    cmp_stub.chmod(0o755)
+    done = _pnr_run(repo, tmp_path, "--record")
+    assert done.returncode != 0
+    assert "cmp exit 2" in done.stderr
+    assert _pnr_log(tmp_path) == ["freshness-guard-ran"]
 
 
 def test_a_stale_netlist_prevents_any_invocation_and_record(tmp_path):
@@ -248,6 +312,187 @@ def test_no_mode_is_a_usage_error_not_a_full_route(tmp_path):
     assert _pnr_log(tmp_path) == []
 
 
+@pytest.mark.parametrize("mode, records", [
+    (("--through-cts", "--record"), True),
+    (("--through-cts",), False),
+    (("--record",), False),
+    (("--record", "--local-full-route"), False),
+])
+def test_only_through_cts_record_reaches_the_record_generator(tmp_path, mode, records):
+    """`--through-cts --record` alone runs the record generator, on the
+    output directory the response was checked in; a scratch CTS run and
+    both full-route modes end at the response check (a full route's record
+    is #47's, not this script's). The generator is a stand-in that logs its
+    arguments: the record itself is the generator tests' subject."""
+    repo = _pnr_repo(tmp_path)
+    (repo / "flow/pnr/crypto_rot_top/make_record.py").write_text(_RECORD_STUB)
+    done = _pnr_run(repo, tmp_path, *mode)
+    assert done.returncode == 0, done.stderr
+    pdk_root = os.environ.get("PDK_ROOT") or os.path.join(os.environ["HOME"], ".ciel")
+    reached = [l for l in _pnr_log(tmp_path) if l.startswith("make_record ")]
+    assert reached == ([f"make_record --out-dir {_pnr_out(repo)} --pdk-root {pdk_root}"]
+                       if records else [])
+
+
+# --- the response contract: one read, the summary, the three refusals -----
+
+@pytest.mark.parametrize("mode, stage", [
+    (("--through-cts",), "cts"),
+    (("--record",), "route"),
+    (("--record", "--local-full-route"), "route"),
+])
+def test_one_python_process_reads_the_response_on_every_path(tmp_path, mode, stage):
+    """#372 folded eight shell-quoted status expressions into one
+    stdin-heredoc script, the response path and the expected stage its
+    arguments; #400 folds in the envelope lookups that stayed beside it --
+    the CTS DEF check, and the three routed artifacts the full route
+    verifies and stages -- which each re-opened the document through a
+    `python3 -c` path reader, one process per artifact. A successful CTS run
+    started two processes on the response and each full-route mode four;
+    each now starts one. The stub logs one line per invocation, so a reader
+    is any line naming the response."""
+    repo = _pnr_repo(tmp_path)
+    python_log = tmp_path / "python-calls.log"
+    done = _pnr_run(repo, tmp_path, *mode, python_log=python_log)
+    assert done.returncode == 0, done.stderr
+    readers = [call for call in python_log.read_text().splitlines()
+               if call.startswith("python3 ") and "pnr.json" in call]
+    assert readers == [f"python3 - {_pnr_out(repo, 'pnr.json')} {stage} {repo}"], \
+        ("exactly one script-on-stdin Python process is handed the response, "
+         f"the expected stage and the repo root: {readers}")
+
+
+@pytest.mark.parametrize("slack, printed", [(None, "None"), (-1.25, "-1.25")])
+def test_the_summary_reports_the_measurements_with_slack_labelled_pre_route(
+        tmp_path, slack, printed):
+    """The summary the operator reads on success: the measurements as the
+    response states them, the slack labelled a pre-route estimate whatever
+    its value (data only -- STA is #50; no timing claim is graded here), the
+    completed power audit."""
+    repo = _pnr_repo(tmp_path)
+    done = _pnr_run(repo, tmp_path, "--through-cts",
+                    response_patch={"worst_slack_ns": slack})
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    start = lines.index("status: ok stage_reached: cts")
+    assert lines[start:start + 5] == [
+        "status: ok stage_reached: cts",
+        "  die 1.25 um2, core 1.0 um2, utilization 41.7 %",
+        f"  worst setup slack {printed} ns (pre-route estimate, data only; "
+        "STA is #50)",
+        "  power delivery: complete (tapcells 40 endcaps 30 special_nets 2 )",
+        "  warnings: []",
+    ]
+
+
+@pytest.mark.parametrize("mode, expected_stage", [
+    (("--through-cts", "--record"), "cts"),
+    (("--record",), "route"),
+    (("--record", "--local-full-route"), "route"),
+])
+@pytest.mark.parametrize("case", ["error-status", "stage-mismatch",
+                                  "incomplete-power"])
+def test_a_refused_response_exits_one_with_its_diagnostic(
+        tmp_path, mode, expected_stage, case):
+    """The response contract is refused, not half-trusted, on every path
+    that checks it: a non-ok status, a run that reached any stage but
+    exactly the requested one, or incomplete power delivery in the audited
+    DEF each exit 1 with the one diagnostic and record or stage nothing."""
+    stopped = "place" if expected_stage == "cts" else "cts"
+    patch, diagnostic = {
+        "error-status": (
+            {"status": "error"},
+            "pnr: place-and-route did not complete (status error)"),
+        "stage-mismatch": (
+            {"stage_reached": stopped},
+            f"pnr: run stopped at stage {stopped}, not {expected_stage}"),
+        "incomplete-power": (
+            {"power": {"placed": {"status": "partial", "missing": ["tapcells"]}}},
+            "pnr: power delivery incomplete in the audited DEF: ['tapcells']"),
+    }[case]
+    repo = _pnr_repo(tmp_path)
+    done = _pnr_run(repo, tmp_path, *mode, response_patch=patch)
+    assert done.returncode == 1, done.stderr
+    assert done.stderr.splitlines()[-1] == diagnostic
+    assert not (repo / "verification/records").exists(), "nothing is recorded"
+    assert not (repo / "layout/crypto_rot_top.gds").exists(), "nothing is staged"
+    assert not (repo / "layout/place-and-route-envelope.json").exists()
+
+
+_ROUTED_ARTIFACTS = (  # response field, the diagnostic when its file is not there
+    ("gds_path", "pnr: routed GDS missing from the response"),
+    ("def_path", "pnr: routed DEF missing from the response"),
+    ("verilog_path", "pnr: post-route netlist missing from the response"),
+)
+_STAGED_OUTPUTS = ("crypto_rot_top.gds", "crypto_rot_top.def", "crypto_rot_top_pnr.v",
+                   "place-and-route-envelope.json")
+
+
+@pytest.mark.parametrize("mode", [("--record",), ("--record", "--local-full-route")])
+def test_restaging_full_route_preserves_destination_permissions(tmp_path, mode):
+    repo = _pnr_repo(tmp_path)
+    source = repo / "read-only.gds"
+    source.write_bytes(b"routed GDS")
+    source.chmod(0o444)
+    patch = {"gds_path": {"scope": "repo", "path": source.name}}
+    outputs = [repo / "layout" / name for name in _STAGED_OUTPUTS]
+    for output in outputs:
+        output.touch()
+        output.chmod(0o600)
+
+    for _ in range(2):
+        for output in outputs:
+            output.write_bytes(b"previous route")
+        done = _pnr_run(repo, tmp_path, *mode, response_patch=patch)
+        assert done.returncode == 0, done.stderr
+        for output in outputs:
+            assert stat.S_IMODE(output.stat().st_mode) == 0o600, output
+            assert output.read_bytes() != b"previous route", output
+        assert (repo / "layout/crypto_rot_top.gds").read_bytes() == source.read_bytes()
+
+
+@pytest.mark.parametrize("mode", [("--record",), ("--record", "--local-full-route")])
+@pytest.mark.parametrize("field, diagnostic", _ROUTED_ARTIFACTS)
+def test_a_missing_routed_artifact_stages_none_of_the_four_outputs(
+        tmp_path, mode, field, diagnostic):
+    """#400: the full route verifies all three sources before the first copy.
+    The stub writes every artifact; the patch points one of them at a file
+    that does not exist. For the post-route netlist, the last entry, the GDS
+    and the DEF have already passed, so a driver that copied as it checked
+    would leave them under layout/. The driver exits 1 with the artifact's
+    own diagnostic and none of the four outputs exists."""
+    absent = "flow/build/pnr/crypto_rot_top/.klt/absent"
+    repo = _pnr_repo(tmp_path)
+    done = _pnr_run(repo, tmp_path, *mode,
+                    response_patch={field: {"scope": "repo", "path": absent}})
+    assert done.returncode == 1, done.stderr
+    assert done.stderr.splitlines()[-1] == diagnostic
+    staged = [name for name in _STAGED_OUTPUTS if (repo / "layout" / name).exists()]
+    assert staged == [], f"a refused route stages nothing, not {staged}"
+
+
+@pytest.mark.parametrize("unrouted", [
+    None,
+    {"path": "flow/build/pnr/crypto_rot_top/.klt/absent.def"},
+    {"path": "elsewhere.cts.def", "scope": "scratch"},
+    {"path": "flow/build/pnr/crypto_rot_top/.klt/absent.def", "scope": "repo"},
+], ids=["null", "unscoped", "not repo-scoped", "missing file"])
+def test_a_missing_cts_def_exits_one_before_the_record(tmp_path, unrouted):
+    """#400: the CTS DEF check reads the one parsed response. The DEF must be
+    a repo-scoped envelope naming an existing file; otherwise the run
+    refuses with its diagnostic and never reaches the record generator (which
+    reads and validates the same DEF itself, make_record.py _cts_def)."""
+    repo = _pnr_repo(tmp_path)
+    python_log = tmp_path / "python-calls.log"
+    done = _pnr_run(repo, tmp_path, "--through-cts", "--record",
+                    response_patch={"unrouted_def_path": unrouted}, python_log=python_log)
+    assert done.returncode == 1, done.stderr
+    assert done.stderr.splitlines()[-1] == \
+        "pnr: the CTS DEF is missing from the response (unrouted_def_path)"
+    assert "make_record.py" not in python_log.read_text(), "no record is attempted"
+    assert not (repo / "verification/records").exists()
+
+
 # --- the P&R record generator: refusals and the honest-count/label rules ----
 
 def _pnr_record_module():
@@ -270,6 +515,200 @@ def test_count_def_components_reads_the_components_section(tmp_path):
     d.write_text("VERSION 5.8 ;\nEND DESIGN\n")
     with pytest.raises(SystemExit, match="COMPONENTS"):
         mod.count_def_components(d)
+
+
+_PEAK_PROBE = """
+import importlib.util, pathlib, sys, tracemalloc
+spec = importlib.util.spec_from_file_location("pnr_make_record", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+tracemalloc.start()
+tracemalloc.reset_peak()
+count = mod.count_def_components(pathlib.Path(sys.argv[2]))
+print(count, tracemalloc.get_traced_memory()[1])
+"""
+
+
+def _def_with_components(path, n):
+    path.write_text(f"COMPONENTS {n} ;\n" + "".join(
+        f"- inst_{i:06d} sky130_fd_sc_hd__buf_1 + PLACED ( "
+        f"{1000 + i % 900} {2000 + i // 900} ) N ;\n" for i in range(n))
+        + "END COMPONENTS\n" + f"NETS {n} ;\n" + "".join(
+        f"- net_{i:06d} ( PIN inst_{i:06d}/A ) ( PIN inst_{(i + 1) % n:06d}/X )\n"
+        for i in range(n)) + "END NETS\nEND DESIGN\n")
+    return path.stat().st_size
+
+
+def _counter_peak(path):
+    """(count, peak bytes) of one count_def_components call, measured in a
+    child process that starts tracing only after the module is loaded: no
+    earlier allocation (fixture construction, pytest, an ambient
+    PYTHONTRACEMALLOC) reaches the measurement."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONTRACEMALLOC"}
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _PEAK_PROBE,
+         str(REPO / "flow/pnr/crypto_rot_top/make_record.py"), str(path)],
+        capture_output=True, text=True, env=env, check=True)
+    count, peak = done.stdout.split()
+    return int(count), int(peak)
+
+
+def test_count_def_components_never_materialises_the_def(tmp_path):
+    """#377: the count reads one line at a time, so its peak allocation does
+    not grow with the file. The whole-file read it replaces -- one string
+    plus a line list -- grew ~2.8x the DEF's growth.
+
+    Two DEFs on the same filesystem are counted; whatever the IO buffer costs
+    (it follows the filesystem's block size) is the same for both, so only
+    growth with file size is bounded, and a fixed ceiling is not needed."""
+    small, large = tmp_path / "small.def", tmp_path / "large.def"
+    n_small, n_large = 10_000, 40_000
+    growth_bytes = (_def_with_components(large, n_large)
+                    - _def_with_components(small, n_small))
+    count_small, peak_small = _counter_peak(small)
+    count_large, peak_large = _counter_peak(large)
+    assert (count_small, count_large) == (n_small, n_large)
+    growth = peak_large - peak_small
+    assert growth < growth_bytes // 50, (
+        f"peak grew {growth} B ({peak_small} -> {peak_large}) "
+        f"for {growth_bytes} B more DEF")
+
+
+def test_count_def_components_stops_at_the_terminator(tmp_path):
+    """#377: iteration stops at END COMPONENTS; a tail well past the read-ahead is never decoded.
+
+    The tail is a NETS section whose `- ` entries would count as components
+    were the scan to continue, then bytes no UTF-8 reader can decode, well
+    past any read-ahead. The control shows the whole-file reader fails on
+    them; under a locale that decodes every byte the premise is unavailable.
+    """
+    mod = _pnr_record_module()
+    d = tmp_path / "top.cts.def"
+    d.write_bytes(b"COMPONENTS 2 ;\n- a sky130_fd_sc_hd__buf_1 ;\n"
+                  b"- b sky130_fd_sc_hd__dfxtp_1 ;\nEND COMPONENTS\n"
+                  + b"- net ( PIN a/A ) ( PIN b/D )\n" * 4096 + b"\xff\xfe")
+    try:
+        d.read_text()
+    except UnicodeDecodeError:
+        pass
+    else:
+        pytest.skip("the locale encoding decodes every byte: no undecodable tail")
+    assert mod.count_def_components(d) == 2
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("COMPONENTS 0 ;\nEND COMPONENTS\nEND DESIGN\n", 0),
+    ("VERSION 5.8 ;\r\nCOMPONENTS 3 ;\r\n"
+     "  - a sky130_fd_sc_hd__buf_1 + PLACED ( 1 2 ) N ;\r\n"
+     "- b sky130_fd_sc_hd__buf_2\r\n  + PLACED ( 3 4 ) FS ;\r\n"
+     "- c sky130_fd_sc_hd__dfxtp_1 ;\r\n"
+     "END COMPONENTS\r\n- d not_a_component ;\r\nEND DESIGN\r\n", 3),
+], ids=["empty section", "CRLF: indented entry, continuation, entry past the terminator"])
+def test_count_def_components_counts_empty_and_crlf_sections(tmp_path, text, expected):
+    """#377: an empty section counts zero; CRLF input counts an indented
+    entry and a placement continuation once each, and an entry after the
+    terminator stays outside the count. Written as bytes so the CRLF
+    survives on every platform."""
+    mod = _pnr_record_module()
+    d = tmp_path / "top.cts.def"
+    d.write_bytes(text.encode())
+    assert mod.count_def_components(d) == expected
+
+
+def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
+    """#368: the metadata's DEF digest and instance count are the prose's.
+
+    The committed CTS DEF carries 134,465 components. Reading it once per
+    representation bought a second whole-file hash and scan, and a second
+    chance for klt's scratch file to change between two readings of one
+    measurement. Everything but the DEF reading is stubbed: the real digest
+    and parser are wrapped, not replaced.
+    """
+    mod = _pnr_record_module()
+    monkeypatch.setattr(mod, "REPO", tmp_path)
+    cts_def = tmp_path / "flow/build/pnr/crypto_rot_top/.klt/top.cts.def"
+    cts_def.parent.mkdir(parents=True)
+    cts_def.write_bytes(b"COMPONENTS 2 ;\n- a sky130_fd_sc_hd__buf_1 ;\n"
+                        b"- b sky130_fd_sc_hd__dfxtp_1 ;\nEND COMPONENTS\n"
+                        + b"- net ( PIN a/A ) ( PIN b/D )\n" * 4096 + b"\xff\xfe")
+    (tmp_path / "layout").mkdir()
+    (tmp_path / "layout/place-and-route.json").write_text(json.dumps(
+        {"floorplan": {"utilization_pct": 40},
+         "constraints": {"clock_period_ns": 20}}))
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec/target-spec.md").write_text("| Area budget | x |\n")
+    fixture = tmp_path / "run"
+    fixture.mkdir()
+    (fixture / "freshness.txt").write_text("check-fresh: fresh (stub)\n")
+    (fixture / "pnr.json").write_text(json.dumps({
+        "status": "ok", "stage_reached": "cts", "hdl_toplevel": "crypto_rot_top",
+        "engine": "openroad", "engine_version": "stub", "seed": 20261123,
+        "die_area_um2": 1.25, "core_area_um2": 1.0, "utilization_pct": 41.7,
+        "worst_slack_ns": None, "warnings": [],
+        "unrouted_def_path": {"scope": "repo",
+                              "path": str(cts_def.relative_to(tmp_path))},
+        "power": {"placed": {"status": "complete", "tapcells": 40,
+                             "endcaps": 30, "special_nets": 2, "missing": []}},
+        "provenance": {
+            "klt_version": "0.8.0-stub",
+            "pdk": {"name": "sky130A", "version": "stub"},
+            "deck": {"name": "sky130_fd_sc_hd__tt_025C_1v80",
+                     "content_hash": "sha256:" + "0" * 64},
+            "input": {"content_hash": "sha256:" + "1" * 64},
+        },
+    }))
+
+    def spy(seen, real):
+        def wrapped(path):
+            seen.append(path)
+            return real(path)
+        return wrapped
+
+    hashed, counted, written = [], [], {}
+
+    def fake_write_record(experiment, rev, inputs, meta_extra, body, generator):
+        written.update(meta=meta_extra, body=body)
+
+    monkeypatch.setattr(mod.rc, "sha256", spy(hashed, mod.rc.sha256))
+    monkeypatch.setattr(mod, "count_def_components",
+                        spy(counted, mod.count_def_components))
+    monkeypatch.setattr(mod, "_netlist_meta", lambda pnr: {
+        "path": mod.NETLIST, "content_hash": "sha256:" + "1" * 64})
+    monkeypatch.setattr(mod.rc, "tool_versions", lambda: {
+        "klt_pin": "0.8.0", "yowasp_yosys": "stub", "yosys_wasm": "stub",
+        "ciel": "stub", "python": "stub"})
+    monkeypatch.setattr(mod.rc, "check_pdk", lambda root: None)
+    monkeypatch.setattr(mod.rc, "require_clean_inputs",
+                        lambda inputs, generator: "0" * 40)
+    monkeypatch.setattr(mod.rc, "write_record", fake_write_record)
+    monkeypatch.setattr(sys, "argv", [
+        "make_record.py", "--out-dir", str(fixture),
+        "--pdk-root", str(tmp_path / "pdk")])
+
+    assert mod.main() == 0
+    assert hashed.count(cts_def) == 1, "the DEF is hashed once, not once per representation"
+    assert counted == [cts_def], "its components are counted once"
+    cts = written["meta"]["cts_def"]
+    assert cts == {"path": str(cts_def.relative_to(tmp_path)),
+                   "content_hash": "sha256:" + hashlib.sha256(cts_def.read_bytes()).hexdigest(),
+                   "placed_instances": 2}
+    assert f"(`{cts['path']}`, {cts['content_hash']})" in written["body"], \
+        "the prose names the metadata's DEF and digest"
+    assert f"{cts['placed_instances']} placed instances" in written["body"], \
+        "and reports the metadata's count"
+    claim = next(line for line in written["body"].splitlines()
+                 if line.startswith("- **Claim**:"))
+    assert "verified to name the same committed bytes" in claim, \
+        "#390: the Claim describes the runner's byte-for-byte check"
+    assert "by hash" not in claim, "and names no comparison algorithm"
+    assert f"(`{mod.NETLIST}`, sha256:{'1' * 64})" in claim, \
+        "the netlist digest stays beside the path"
+
+
+def test_the_record_writer_holds_no_second_file_hasher():
+    src = (REPO / "flow/pnr/crypto_rot_top/make_record.py").read_text()
+    assert "hashlib" not in src
+    assert "rc.sha256(" in src
 
 
 def test_the_record_refuses_a_run_that_stopped_short_of_cts(tmp_path, capsys):

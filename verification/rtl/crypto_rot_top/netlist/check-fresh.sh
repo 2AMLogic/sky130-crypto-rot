@@ -54,11 +54,18 @@ LIB="${PDK_ROOT}/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1
 [ -f "${LIB}" ] || fail "liberty ${LIB} not found (PDK_ROOT=${PDK_ROOT})" 1
 
 # The committed envelope pins the committed netlist's hash; drift there is a
-# stale artifact before any synthesis is spent on it.
-python3 - "${COMMITTED}" "${ENVELOPE}" <<'PY' || fail "committed netlist hash differs from synthesize-envelope.json's netlist_sha256 (envelope and netlist disagree)" 3
-import hashlib, json, sys
+# stale artifact before any synthesis is spent on it. The digest is read
+# through flow/common/record_lib.py's sha256(), the streaming reader
+# flow/pnr/crypto_rot_top/make_record.py hashes this same netlist with, so
+# the committed netlist's sha256 has one implementation and the guard holds a
+# chunk of the file at a time rather than all of it (issue #408).
+python3 - "${COMMITTED}" "${ENVELOPE}" "${REPO_ROOT}" <<'PY' || fail "committed netlist hash differs from synthesize-envelope.json's netlist_sha256 (envelope and netlist disagree)" 3
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, os.path.join(sys.argv[3], "flow", "common"))
+import record_lib
 net, env = sys.argv[1], sys.argv[2]
-h = hashlib.sha256(open(net, "rb").read()).hexdigest()
+h = record_lib.sha256(Path(net)).removeprefix("sha256:")
 pinned = json.load(open(env)).get("netlist_sha256", "")
 # the response records bare hex; tolerate a "sha256:"-prefixed form too
 sys.exit(0 if h == pinned.removeprefix("sha256:") else 1)

@@ -34,8 +34,12 @@ REPO = Path(__file__).resolve().parents[2]
 # own_inputs() -- see its docstring.
 RECORD_LIB = "flow/common/record_lib.py"
 CORE_FLOW = "flow/common/core_flow.sh"
-NETLIST_PATH = "flow/common/netlist_path.py"  # core_flow.sh and check-fresh.sh import it (issue #337)
+NETLIST_PATH = "flow/common/netlist_path.py"  # core_flow.sh, check-fresh.sh and synth_variant.py import it (issue #337)
 CHECK_FRESH = "verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
+# The formal flows' one synthesize-and-stage step: verification/formal/run.sh,
+# keyladder/run.sh and crypto_rot_top/run.sh hand it every netlist they prove
+# (issue #404). Added to a record's inputs when the flow's own run.sh runs it.
+SYNTH_VARIANT = "flow/common/synth_variant.py"
 # The one reader of the pinned yosys.wasm digest: scripts/setup-env.sh runs it
 # against the pin, wasm_hash() runs it into every record (issue #356).
 YOWASP_DIGEST = "flow/common/yowasp_digest.py"
@@ -45,6 +49,9 @@ SETUP_ENV = "scripts/setup-env.sh"
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _SOURCES_CORE_FLOW = re.compile(r"^[ \t]*(?:source|\.)[ \t]+\S*" + re.escape(CORE_FLOW), re.M)
+# A driver running the synthesize-and-stage step: any line that is not a comment
+# and names it, whatever arguments it passes.
+_CALLS_SYNTH_VARIANT = re.compile(r"^[ \t]*(?!#)[^\n]*" + re.escape(SYNTH_VARIANT), re.M)
 
 # A generated record filename: <YYYYMMDD>-<HHMMSS>-<7-hex> as write_record() builds
 # it. The three hand-written independent-rerun records use a shorter shape and are
@@ -52,8 +59,15 @@ _SOURCES_CORE_FLOW = re.compile(r"^[ \t]*(?:source|\.)[ \t]+\S*" + re.escape(COR
 _RECORD_FILE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{7}\.md$")
 
 
+_HASH_CHUNK = 1 << 16
+
+
 def sha256(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
 
 
 # The pin-block assignment form of scripts/setup-env.sh: plain NAME="value",
@@ -142,6 +156,11 @@ def _runs_core_flow(path: str) -> bool:
     return path.endswith("/run.sh") and bool(_SOURCES_CORE_FLOW.search((REPO / path).read_text()))
 
 
+def _calls_synth_variant(path: str) -> bool:
+    """True if `path` is a flow's run.sh that runs flow/common/synth_variant.py."""
+    return path.endswith("/run.sh") and bool(_CALLS_SYNTH_VARIANT.search((REPO / path).read_text()))
+
+
 def _git_lines(*args: str) -> list[str]:
     """NUL-separated output of a git command that must succeed, as a list.
 
@@ -212,10 +231,12 @@ def shared_inputs(inputs, generator=None) -> list:
     verification/vectors/*, spec/*. record_lib.py and setup-env.sh are always
     added by name -- every generator imports the first, and tool_versions() reads
     every pin it reports out of the second. core_flow.sh is added when the flow's own run.sh (one of the derived
-    own-directory files) sources it, so the record follows what the flow actually
-    runs rather than a hand-copied line. netlist_path.py is added when core_flow.sh
-    is, and also when the check-fresh.sh freshness script is an input, since both import it. yowasp_digest.py,
-    which every record's `yosys_wasm` field is read through, is always added. Entries
+    own-directory files) sources it, and synth_variant.py when a run.sh runs
+    it (the formal flows' synthesize-and-stage step), so the record follows
+    what the flow actually runs rather than a hand-copied line. netlist_path.py
+    is added when either is, and also when the check-fresh.sh freshness script
+    is an input, since all three import it. yowasp_digest.py, which every
+    record's `yosys_wasm` field is read through, is always added. Entries
     already present are not duplicated, so the result is idempotent, and
     setup-env.sh lands last, after the derived own-directory files and the other
     shared helpers.
@@ -224,8 +245,11 @@ def shared_inputs(inputs, generator=None) -> list:
     own = own_inputs(generator) if generator is not None else []
     effective = out + own
     extra = [CORE_FLOW] if any(_runs_core_flow(p) for p in effective) else []
-    # The reader is imported by core_flow.sh and by the freshness script, so it is
-    # an input whenever either is (a freshness verdict can change with it).
+    if any(_calls_synth_variant(p) for p in effective):
+        extra.append(SYNTH_VARIANT)
+    # The reader is imported by core_flow.sh, by the freshness script and by the
+    # synthesize-and-stage step, so it is an input whenever any of them is (a
+    # netlist's location can change with it).
     if extra or CHECK_FRESH in effective:
         extra.append(NETLIST_PATH)
     for path in own + extra + [RECORD_LIB, YOWASP_DIGEST, SETUP_ENV]:
@@ -584,7 +608,12 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
                  ctx.gate_provenance, the Design-provenance sentence, which
                  still reads "No gate-level simulation was run." when there
                  was none; and ctx.gate_level, the Gate-level-simulation
-                 bullet, which is the empty string when there was none
+                 bullet, which is the empty string when there was none. For
+                 the power-up mode (issue #187) it carries ctx.power_up (the
+                 parsed flow/build/<core>/power-up.json) and
+                 ctx.power_up_control (the paired control's verdict file);
+                 both None on an ordinary run, and a body must say nothing
+                 about seeded power-up states when they are
     extra_check: optional callable(out_dir) -> (ok, verdict_text, data); the
                  verdict text is appended to the PASS/FAIL line and data is
                  exposed to body as ctx.extra
@@ -608,9 +637,26 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
     gate = json.loads(gate_path.read_text()) if gate_path.exists() else None
     gate_txt = "" if gate is None else f" gate-level={gate['status']}"
     ok = ok and (gate is None or gate["status"] == "pass")
+    # power-up.json exists only when run.sh --power-up ran; core_flow_finish
+    # removes it (and the control's verdict) first, so both are always this
+    # run's. A seeded run that failed on any seed fails the verdict, and so
+    # does a missing or missed paired control: the startup check's evidence is
+    # the control, and a power-up record without it would claim an untested
+    # check. An ordinary run has neither file and is judged as before.
+    power_path = args.out_dir / "power-up.json"
+    power = json.loads(power_path.read_text()) if power_path.exists() else None
+    ctrl_path = args.out_dir / "powerup-negctl-verdict.json"
+    power_ctrl = json.loads(ctrl_path.read_text()) if ctrl_path.exists() else None
+    if power is not None:
+        power_ok = power["status"] == "pass" and power_ctrl is not None and power_ctrl["status"] == "caught"
+        power_txt = (f" power-up={power['status']}"
+                     + (f" control={power_ctrl['status']}" if power_ctrl is not None else " control=missing"))
+        ok = ok and power_ok
+    else:
+        power_txt = ""
     extra_ok, extra_txt, extra = extra_check(args.out_dir) if extra_check else (True, "", None)
     ok = ok and extra_ok
-    print(f"{name}: simulation={sim['status']}{extra_txt}{gate_txt} synthesis={syn['status']} "
+    print(f"{name}: simulation={sim['status']}{extra_txt}{gate_txt}{power_txt} synthesis={syn['status']} "
           f"latches={st['latches']} -> {'PASS' if ok else 'FAIL'}")
     if not ok:
         return 1
@@ -652,12 +698,28 @@ def main(*, name, experiment, inputs, generator, author, body, extra_check=None,
             "testcases_run": sorted(gate["testcases"]),
             "testcases_not_run": gate["excluded"],
         }
+    if power is not None:
+        meta_extra["power_up"] = {
+            "mode": power["mode"],
+            "seeds": power["seeds"],
+            "clock": power["clock"],
+            "state_elements": power["state_elements"],
+            "d_nets": power["d_nets"],
+            "netlist_sha256": power["netlist_sha256"],
+            "sdf": power["sdf"],
+            "status": power["status"],
+            "runs": [{"testcase": tc, "seed": run["seed"], "status": run["status"],
+                      "results_xml": run["results_xml"]}
+                     for tc, case in sorted(power["testcases"].items()) for run in case["runs"]],
+            "negative_control": power_ctrl,
+        }
     log = REPO / f"verification/rtl/{name}/.klt/functional-verification/test_icarus.log"
     m = re.search(r"SUMMARY (.*)", log.read_text()) if log.exists() else None
     gate_provenance, gate_bullet = gate_level_bullets(gate, args.pdk_root, name)
     ctx = SimpleNamespace(args=args, sim=sim, syn=syn, prov=prov, versions=versions,
                           klt_provenance=klt_provenance_bullet(prov, versions), extra=extra,
                           gate=gate, gate_provenance=gate_provenance, gate_level=gate_bullet,
+                          power_up=power, power_up_control=power_ctrl,
                           summary=m.group(1).strip() if m else "see sim.json")
     tail = f"- **Timestamp / author**: {{timestamp}}, {author}.\n"
     write_record(experiment, rev, inputs, meta_extra, body(ctx) + tail, generator)

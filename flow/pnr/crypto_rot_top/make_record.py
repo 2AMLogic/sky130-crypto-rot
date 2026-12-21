@@ -29,7 +29,6 @@ recorded as data and never graded.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -64,10 +63,6 @@ INPUTS = (
 )
 
 
-def sha256_file(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def count_def_components(path: Path) -> int:
     """Entries of the DEF's COMPONENTS section: the placed-instance count.
 
@@ -76,16 +71,25 @@ def count_def_components(path: Path) -> int:
     query would count -- klt 0.8.0 does not thread a placed-instance number
     through its response (its own module docstring says so), so the DEF the
     response itself points at is the honest source.
+
+    Read one line at a time, stopping at `END COMPONENTS` (issue #377):
+    the committed record's DEF holds 134,465 components, and reading such
+    a file whole -- one string plus a line list -- peaked at ~34 MB (a
+    fixture of that shape, #377) to produce one integer. Iteration stops
+    at the terminator, though the text reader may decode part of the tail
+    when it fills its buffer; the record's DEF digest is a separate
+    whole-file hash.
     """
     count, inside = 0, False
-    for line in path.read_text().splitlines():
-        if line.startswith("COMPONENTS "):
-            inside = True
-            continue
-        if line.startswith("END COMPONENTS"):
-            break
-        if inside and line.lstrip().startswith("-"):
-            count += 1
+    with path.open() as lines:
+        for line in lines:
+            if line.startswith("COMPONENTS "):
+                inside = True
+                continue
+            if line.startswith("END COMPONENTS"):
+                break
+            if inside and line.lstrip().startswith("-"):
+                count += 1
     if not inside:
         raise SystemExit(f"pnr: {path} has no COMPONENTS section to count")
     return count
@@ -126,7 +130,7 @@ def _netlist_meta(pnr: dict) -> dict:
     """The committed netlist's meta, after refusing unless the flow placed
     exactly it: the response's pinned input hash must equal the committed
     netlist's bytes AND its committed envelope's pin."""
-    net_hash = sha256_file(REPO / NETLIST)
+    net_hash = rc.sha256(REPO / NETLIST)
     pinned = json.loads((REPO / NETLIST_ENVELOPE).read_text()).get(
         "netlist_sha256", "")
     if pinned.removeprefix("sha256:") != net_hash.removeprefix("sha256:"):
@@ -188,7 +192,7 @@ def record_body(ctx) -> str:
     placed = pnr["power"]["placed"]
     core_mm2 = pnr["core_area_um2"] / 1.0e6
     die_mm2 = pnr["die_area_um2"] / 1.0e6
-    return f"""- **Claim**: the committed crypto_rot_top gate-level netlist (`{NETLIST}`, {netlist['content_hash']}) was placed through clock-tree synthesis by the committed `klt place-and-route` request (`{REQUEST}`) with its stage bound derived to `target_stage: "cts"` (the derived document's only deltas: the stage and the netlist path re-anchored to the derived document's own directory -- verified by hash to name the same committed bytes), through OpenROAD's floorplan -> global/detailed placement -> clock-tree synthesis, on `sky130_fd_sc_hd` at liberty corner `tt_025C_1v80`, with the PDN (`power.preset` `sky130hd`) and tap cells placed and **no scan insertion performed** (the request carries no scan step and klt place-and-route emits none; spec/target-spec.md section 5 keeps v1 scan-free, decision record 0008). This is a **placed-through-CTS** claim and nothing beyond it: no route was run, no GDS exists, no DEF is committed, and T1 item 2 stays `unmet` / `no_evidence` -- the detailed route, its artifacts and its attestation are #47's. No security, key-isolation, side-channel, timing or certification claim is made (spec section 8).
+    return f"""- **Claim**: the committed crypto_rot_top gate-level netlist (`{NETLIST}`, {netlist['content_hash']}) was placed through clock-tree synthesis by the committed `klt place-and-route` request (`{REQUEST}`) with its stage bound derived to `target_stage: "cts"` (the derived document's only deltas: the stage and the netlist path re-anchored to the derived document's own directory -- verified to name the same committed bytes), through OpenROAD's floorplan -> global/detailed placement -> clock-tree synthesis, on `sky130_fd_sc_hd` at liberty corner `tt_025C_1v80`, with the PDN (`power.preset` `sky130hd`) and tap cells placed and **no scan insertion performed** (the request carries no scan step and klt place-and-route emits none; spec/target-spec.md section 5 keeps v1 scan-free, decision record 0008). This is a **placed-through-CTS** claim and nothing beyond it: no route was run, no GDS exists, no DEF is committed, and T1 item 2 stays `unmet` / `no_evidence` -- the detailed route, its artifacts and its attestation are #47's. No security, key-isolation, side-channel, timing or certification claim is made (spec section 8).
 - **Design provenance**: `klt synthesize`'s committed netlist (yosys -> `sky130_fd_sc_hd`, `tt_025C_1v80`, toplevel `{pnr['hdl_toplevel']}`), placed as-is; the freshness guard (`{CHECK_FRESH}`) re-synthesized and byte-compared it in this same invocation and passed: "{ctx.freshness}". CTS inserts clock buffers and the stage may resize gates, so the placed design's instance count exceeds the netlist's -- the count below is read from the run's own CTS DEF (`{ctx.cts_def_rel}`, {ctx.cts_def_hash}), not derived from either netlist.
 - **Run configuration**: `./scripts/setup-env.sh`, then `./flow/pnr/crypto_rot_top/run.sh --through-cts --record` (the documented cold-start interface; ~25 min effectively single-threaded OpenROAD on a fleet host: freshness ~2 min, floorplan ~1, placement ~21, CTS ~2). Floorplan: utilization method at {ctx.utilization_pct} % (the spec section 7 budget row's utilization), site `unithd`, 5 um core margin; clock constraint `clk` at {ctx.clock_ns} ns (the section 7 core-clock target); I/O pins on met2/met3; seed {pnr['seed']}. klt scratch lives under `flow/build/pnr/crypto_rot_top/.klt/` (gitignored, next to the derived request). `run.sh --record` (bare) is the full-route contract: explicit `--backend batch` with `batch.job_timeout_s` sized above the measured route time, refused on a pin without single-unit batch -- nothing local starts by default.
 - **Statistical convention**: deterministic (seeded request, pinned tools); no statistical row of the spec is touched, and this record satisfies no section 7 row: the area figures below are data against the placeholder budget, not a met row.
@@ -205,6 +209,11 @@ def record_body(ctx) -> str:
 def write_record(args, pnr: dict, freshness: str) -> int:
     netlist = _netlist_meta(pnr)
     cts_def = _cts_def(pnr)
+    cts_def_meta = {
+        "path": str(cts_def.relative_to(REPO)),
+        "content_hash": rc.sha256(cts_def),
+        "placed_instances": count_def_components(cts_def),
+    }
     prov = pnr["provenance"]
     request = json.loads((REPO / REQUEST).read_text())
     versions = rc.tool_versions()
@@ -221,10 +230,8 @@ def write_record(args, pnr: dict, freshness: str) -> int:
     )
     meta_extra = {
         "netlist": netlist,
-        "request": {"path": REQUEST, "content_hash": sha256_file(REPO / REQUEST)},
-        "cts_def": {"path": str(cts_def.relative_to(REPO)),
-                    "content_hash": sha256_file(cts_def),
-                    "placed_instances": count_def_components(cts_def)},
+        "request": {"path": REQUEST, "content_hash": rc.sha256(REPO / REQUEST)},
+        "cts_def": cts_def_meta,
         "stage": {"target_stage": "cts", "stage_reached": pnr["stage_reached"]},
         "metrics": {key: pnr.get(key) for key in (
             "die_area_um2", "core_area_um2", "utilization_pct",
@@ -241,9 +248,9 @@ def write_record(args, pnr: dict, freshness: str) -> int:
     ctx = SimpleNamespace(
         pnr=pnr, netlist=netlist, freshness=freshness,
         cts_def=cts_def,
-        cts_def_rel=str(cts_def.relative_to(REPO)),
-        cts_def_hash=sha256_file(cts_def),
-        instances=count_def_components(cts_def),
+        cts_def_rel=cts_def_meta["path"],
+        cts_def_hash=cts_def_meta["content_hash"],
+        instances=cts_def_meta["placed_instances"],
         utilization_pct=request["floorplan"]["utilization_pct"],
         clock_ns=request["constraints"]["clock_period_ns"],
         tools_bullet=tools_bullet,

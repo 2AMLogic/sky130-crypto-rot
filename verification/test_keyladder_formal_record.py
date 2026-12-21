@@ -32,7 +32,9 @@ guard the generator wiring. This file keeps the generator's own behaviour
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -188,3 +190,89 @@ def test_p5_prove_depth_knob_reaches_the_proofs_never_the_controls():
         assert value.isdigit() and int(value) >= 9, (
             f"p5 {task} depth {value!r} < 9: the KL_NEG_MASK counterexample sits "
             "at step 9, so the control would end UNKNOWN (issue #210)")
+
+
+def test_keyladder_generator_uses_shared_sha256_without_hashlib():
+    """Issue #388: the z3 pin digest goes through record_lib.sha256, not a
+    private hashlib.sha256(...read_bytes()) copy."""
+    src = (REPO / GENERATOR).read_text()
+    assert "hashlib" not in src
+    assert "record_lib.sha256(" in src
+
+
+def _populate_passing_stage(stage: Path, gen) -> None:
+    stage.mkdir()
+    for (sby, task), exp in gen.EXPECT.items():
+        d = stage / (sby if sby == "cover" else f"{sby}_{task}")
+        d.mkdir()
+        (d / "config.sby").write_text("[options]\ndepth 8\n")
+        (d / "status").write_text(("FAIL" if exp == "FAIL" else "PASS") + "\n")
+        (d / "logfile.txt").write_text("")
+        if exp == "FAIL":
+            (d / "engine_0").mkdir()
+            (d / "engine_0/trace.vcd").write_text("")
+    for name, want in gen.CONES.items():
+        (stage / f"cone_{name}.result.json").write_text(json.dumps(
+            {"status": want, "violations": [], "bits": {"s0": True}}))
+    (stage / "latency.txt").write_text("DERIVE_LATENCY_CYCLES=300 err=0\n")
+
+
+def _setup_record_run(gen, tmp_path: Path, monkeypatch, z3_pin_hex: str):
+    stage = tmp_path / "stage"
+    _populate_passing_stage(stage, gen)
+    z3 = tmp_path / ".venv/bin/z3"
+    z3.parent.mkdir(parents=True)
+    z3.write_bytes(b"z3bin" * 20000)
+
+    hashed: list[Path] = []
+    real_sha256 = gen.record_lib.sha256
+
+    def spy_sha256(path: Path) -> str:
+        hashed.append(path)
+        return real_sha256(path)
+
+    written: dict = {}
+
+    def fake_write_record(experiment, rev, inputs, meta_extra, body, generator):
+        written.update(meta=meta_extra, body=body)
+
+    monkeypatch.setattr(gen, "REPO", tmp_path)
+    monkeypatch.setattr(gen.record_lib, "check_pdk", lambda _pdk: None)
+    monkeypatch.setattr(gen.record_lib, "sha256", spy_sha256)
+    monkeypatch.setattr(gen.record_lib, "require_clean_inputs",
+                        lambda _inputs, generator=None: "deadbee")
+    monkeypatch.setattr(gen.record_lib, "tool_versions", lambda: {
+        "yowasp_yosys": "0.1", "yosys_wasm": "sha256:" + "a" * 64,
+        "klt_pin": "0.9.2", "icarus": "iverilog 12", "python": "3.12",
+    })
+    monkeypatch.setattr(gen.record_lib, "write_record", fake_write_record)
+    monkeypatch.setattr(gen, "run", lambda *cmd: "stub")
+    monkeypatch.setattr(gen, "pin",
+                        lambda name: z3_pin_hex if name == "Z3_BIN_SHA256" else "stub")
+    monkeypatch.setattr(sys, "argv", [
+        "make_record.py", "--stage", str(stage), "--pdk-root", str(tmp_path),
+    ])
+    return z3, hashed, written
+
+
+def test_z3_pin_digest_goes_through_record_lib_and_records_one_prefix(
+        gen, tmp_path, monkeypatch):
+    """Issue #388: compare against the bare hex pin and record z3_binary with
+    exactly one sha256: prefix."""
+    expected_hex = hashlib.sha256(b"z3bin" * 20000).hexdigest()
+    z3, hashed, written = _setup_record_run(gen, tmp_path, monkeypatch, expected_hex)
+
+    assert gen.main() == 0
+    assert hashed == [z3]
+    assert written["meta"]["tool_versions"]["z3_binary"] == f"sha256:{expected_hex}"
+    assert f"binary sha256:{expected_hex})" in written["body"]
+    assert "sha256:sha256:" not in written["body"]
+
+
+def test_z3_pin_mismatch_refuses_to_record(gen, tmp_path, monkeypatch):
+    z3, hashed, written = _setup_record_run(gen, tmp_path, monkeypatch, "0" * 64)
+
+    with pytest.raises(SystemExit, match="z3 binary does not match the pin"):
+        gen.main()
+    assert hashed == [z3]
+    assert not written

@@ -26,6 +26,22 @@
 #   ./verification/rtl/aes/run.sh --gate-level --negative-control
 #                                                       # synthesize the S-box-corrupted build and
 #                                                       # run the bench on THAT netlist: MUST fail
+#   ./verification/rtl/aes/run.sh --power-up           # the gate-level run, then the SAME bench once
+#                                                       # per committed seed with every flop's
+#                                                       # power-up value seeded (klt
+#                                                       # options.initial_state, mode random):
+#                                                       # one zeroize edge must clear state_q, rk_q,
+#                                                       # rnd_q, phase_q and done_q before the first
+#                                                       # vector, and the vectors must pass on every
+#                                                       # seed. Then its own negative control: a
+#                                                       # netlist with the rk_q zeroize assignment
+#                                                       # omitted MUST fail that startup check on at
+#                                                       # least one seed (issue #187)
+#   ./verification/rtl/aes/run.sh --power-up --record  # same, and the record carries the seeds, the
+#                                                       # per-seed verdicts and power-up states, and
+#                                                       # the seeds that detected the fault
+#   ./verification/rtl/aes/run.sh --power-up --negative-control
+#                                                       # the power-up control alone: MUST fail
 #
 # Exit 0 only if the simulation passed and the synthesis is ok with no latches.
 # Synthesis is a single corner (tt_025C_1v80), pre-P&R, cell area only; no STA,
@@ -37,7 +53,8 @@
 # --gate-level is pre-layout and carries no SDF, so it is a functional check of
 # the mapped gates, not a timing one; the SDF-annotated post-route run is issue
 # #82. It is deliberately NOT on CI's path (scripts/ci-verify.sh): it needs the
-# PDK's cell models, and --sim-only (what CI runs) never synthesizes.
+# PDK's cell models, and --sim-only (what CI runs) never synthesizes. --power-up
+# is a gate-level run with the flops seeded, so the same holds for it.
 
 set -euo pipefail
 
@@ -45,8 +62,18 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAME=aes
 source "${HERE}/../../../flow/common/core_flow.sh"
 
-GATE_LEVEL=0; TIMING=0
-CORE_FLOW_EXTRA_OPTS="--gate-level:GATE_LEVEL --timing:TIMING"
+GATE_LEVEL=0; TIMING=0; POWER_UP=0
+# The committed power-up seeds (issue #187): each one is a reproducible binary
+# pattern on every flop of the synthesized netlist, and the set is what the
+# power-up record's claim is scoped to. The core's only clock captures them.
+POWER_UP_SEEDS="1 2 3 4"
+POWER_UP_CLOCK="clk"
+# <define> <testcase> <what is omitted> <noun>: AES_NEG_PWRUP leaves rk_q out of
+# the zeroize branch of rtl/aes/aes_core.v. The first vector loads rk_q from
+# key_in, so only the startup check can catch it -- which is why the control
+# is judged on that assertion and not on a failing vector.
+POWER_UP_NEGCTL=(AES_NEG_PWRUP test_aes_core "omits the rk_q zeroize assignment" "zeroize clear")
+CORE_FLOW_EXTRA_OPTS="--gate-level:GATE_LEVEL --timing:TIMING --power-up:POWER_UP"
 core_flow_parse_opts "$@"
 if [ "${TIMING}" = 1 ]; then
   if [ "${SIM_ONLY}" = 1 ] || [ "${NEG}" = 1 ] || [ "${GATE_LEVEL}" = 1 ]; then
@@ -69,6 +96,10 @@ fi
 GATE_TESTCASES="test_aes_core"
 
 core_flow_setup
+# --power-up makes GATE_LEVEL 1, so its control is picked before the S-box one.
+if [ "${NEG}" = 1 ] && [ "${POWER_UP}" = 1 ]; then
+  core_flow_gate_negctl "${POWER_UP_NEGCTL[@]}" powerup-negctl
+fi
 if [ "${NEG}" = 1 ] && [ "${GATE_LEVEL}" = 1 ]; then
   core_flow_gate_negctl AES_NEG_CTRL test_aes_core \
     "AES_NEG_CTRL flips one S-box output bit" "S-box"

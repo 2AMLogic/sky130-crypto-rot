@@ -2,6 +2,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -119,6 +120,59 @@ def test_dirty_input_guard_guards_the_digest_reader(tmp_path, monkeypatch):
         record_lib.require_clean_inputs([])
 
 
+_HASH_PROBE = """
+import pathlib, sys, tracemalloc
+sys.path.insert(0, sys.argv[1])
+import record_lib
+tracemalloc.start()
+tracemalloc.reset_peak()
+digest = record_lib.sha256(pathlib.Path(sys.argv[2]))
+print(digest, tracemalloc.get_traced_memory()[1])
+"""
+
+_CHUNK = record_lib._HASH_CHUNK
+_ALL_BYTES = bytes(range(256))
+
+
+def _sha256_peak(path: Path) -> tuple[str, int]:
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONTRACEMALLOC"}
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _HASH_PROBE,
+         str(REPO / "flow/common"), str(path)],
+        capture_output=True, text=True, env=env, check=True)
+    digest, peak = done.stdout.split()
+    return digest, int(peak)
+
+
+@pytest.mark.parametrize("size", [0, 1, _CHUNK - 1, _CHUNK, _CHUNK + 1, 3 * _CHUNK + 1],
+                         ids=["empty", "one byte", "chunk-1", "chunk", "chunk+1", "3 chunks+1"])
+def test_sha256_is_the_digest_of_every_byte_through_eof(tmp_path, size):
+    path = tmp_path / "input.bin"
+    path.write_bytes((_ALL_BYTES * (size // 256 + 1))[:size])
+    assert record_lib.sha256(path) == \
+        "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_sha256_peak_does_not_grow_with_the_file(tmp_path):
+    small, large = tmp_path / "small.bin", tmp_path / "large.bin"
+    small.write_bytes(b"\x00" * _CHUNK)
+    large.write_bytes(b"\x00" * (64 * _CHUNK))
+    growth_bytes = large.stat().st_size - small.stat().st_size
+    digest_small, peak_small = _sha256_peak(small)
+    digest_large, peak_large = _sha256_peak(large)
+    assert digest_small == record_lib.sha256(small)
+    assert digest_large == record_lib.sha256(large)
+    growth = peak_large - peak_small
+    assert growth < growth_bytes // 50, (
+        f"peak grew {growth} B ({peak_small} -> {peak_large}) "
+        f"for {growth_bytes} B more input")
+
+
+def test_sha256_of_a_missing_file_raises_file_not_found(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        record_lib.sha256(tmp_path / "gone.bin")
+
+
 def _load(maker: str):
     """The make_record.py at repo-relative `maker`, imported under a unique name."""
     spec = importlib.util.spec_from_file_location(maker.replace("/", "_")[:-3], REPO / maker)
@@ -193,8 +247,32 @@ def test_shared_flow_helpers_are_effective_inputs(maker):
     assert record_lib.SETUP_ENV in effective
     sources = "flow/common/core_flow.sh" in (REPO / Path(maker).parent / "run.sh").read_text()
     assert (record_lib.CORE_FLOW in effective) is sources
-    # The reader follows core_flow.sh, and also the freshness script (both import it).
-    assert (record_lib.NETLIST_PATH in effective) is (sources or record_lib.CHECK_FRESH in effective)
+    # The synthesize-and-stage step follows the same rule (issue #404), read from
+    # the run.sh's code: a comment naming it is not a call.
+    run_sh = (REPO / Path(maker).parent / "run.sh").read_text()
+    calls = any(record_lib.SYNTH_VARIANT in line for line in run_sh.splitlines()
+                if not line.lstrip().startswith("#"))
+    assert (record_lib.SYNTH_VARIANT in effective) is calls
+    # The reader follows core_flow.sh, the step, and the freshness script (all three import it).
+    assert (record_lib.NETLIST_PATH in effective) is (
+        sources or calls or record_lib.CHECK_FRESH in effective)
+
+
+FORMAL_MAKERS = ("verification/formal/make_record.py",
+                 "verification/formal/keyladder/make_record.py",
+                 "verification/formal/crypto_rot_top/make_record.py")
+
+
+@pytest.mark.parametrize("maker", FORMAL_MAKERS)
+def test_synth_variant_step_and_its_reader_are_inputs_of_every_formal_generator(maker):
+    """Issue #404: each formal run.sh stages its netlists through
+    flow/common/synth_variant.py, which locates them through netlist_path.py;
+    a record written without hashing and guarding both would be the gap #124
+    closed, reopened for the three formal flows."""
+    effective = _effective(maker)
+    assert record_lib.SYNTH_VARIANT in effective
+    assert record_lib.NETLIST_PATH in effective
+    assert record_lib.NETLIST_PATH not in _load(maker).INPUTS, "derived, never hand-listed"
 
 
 @pytest.mark.parametrize("maker", ["flow/pnr/crypto_rot_top/make_record.py",
@@ -214,6 +292,7 @@ def test_generator_does_not_hand_list_the_shared_helpers(maker):
     assert record_lib.RECORD_LIB not in inputs
     assert record_lib.CORE_FLOW not in inputs
     assert record_lib.NETLIST_PATH not in inputs
+    assert record_lib.SYNTH_VARIANT not in inputs
     assert record_lib.YOWASP_DIGEST not in inputs
     assert record_lib.SETUP_ENV not in inputs
 
@@ -237,9 +316,32 @@ def test_shared_inputs_appends_the_helpers_and_is_idempotent():
 
 
 def test_shared_inputs_omits_core_flow_when_the_flow_does_not_source_it():
-    out = record_lib.shared_inputs(["verification/formal/run.sh"])
-    assert out == ["verification/formal/run.sh", record_lib.RECORD_LIB,
+    out = record_lib.shared_inputs(["flow/pnr/crypto_rot_top/run.sh"])
+    assert out == ["flow/pnr/crypto_rot_top/run.sh", record_lib.RECORD_LIB,
                    record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
+
+
+def test_shared_inputs_adds_the_synth_variant_step_to_a_run_sh_that_runs_it():
+    """Issue #404: a flow whose run.sh stages netlists through
+    flow/common/synth_variant.py hashes and guards the step, and with it the
+    reader the step locates every netlist through."""
+    out = record_lib.shared_inputs(["verification/formal/run.sh"])
+    assert out == ["verification/formal/run.sh", record_lib.SYNTH_VARIANT,
+                   record_lib.NETLIST_PATH, record_lib.RECORD_LIB,
+                   record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
+    assert record_lib.shared_inputs(out) == out
+
+
+def test_a_comment_naming_the_synth_variant_step_is_not_a_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(record_lib, "REPO", tmp_path)
+    run_sh = tmp_path / "verification/x/run.sh"
+    run_sh.parent.mkdir(parents=True)
+    helpers = [record_lib.RECORD_LIB, record_lib.YOWASP_DIGEST, record_lib.SETUP_ENV]
+    run_sh.write_text("# flow/common/synth_variant.py would stage the netlists\n")
+    assert record_lib.shared_inputs(["verification/x/run.sh"]) == ["verification/x/run.sh", *helpers]
+    run_sh.write_text('python3 "${REPO_ROOT}/flow/common/synth_variant.py" "$@"  # the step\n')
+    assert record_lib.shared_inputs(["verification/x/run.sh"]) == [
+        "verification/x/run.sh", record_lib.SYNTH_VARIANT, record_lib.NETLIST_PATH, *helpers]
 
 
 def test_shared_inputs_derives_core_flow_from_the_derived_run_sh():
@@ -312,6 +414,38 @@ def test_dirty_input_guard_refuses_an_untracked_file_beside_the_generator(tmp_pa
     (d / "sim-new-request.json").write_text("{}\n")
     with pytest.raises(SystemExit, match="sim-new-request.json"):
         record_lib.require_clean_inputs([], d / "make_record.py")
+
+
+def test_dirty_input_guard_guards_the_synth_variant_step_for_a_flow_that_runs_it(tmp_path, monkeypatch):
+    """The step decides where every netlist of a flow that runs it comes from
+    (issue #404), so an uncommitted edit to it refuses that flow's record --
+    and only that flow's: a flow whose run.sh does not run it does not hash it."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    helpers = {record_lib.RECORD_LIB: "record_lib\n", record_lib.YOWASP_DIGEST: "reader\n",
+               record_lib.SETUP_ENV: "setup\n", record_lib.NETLIST_PATH: "reader\n"}
+    for rel, text in helpers.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    formal = tmp_path / "verification/formal"
+    (formal / "keyladder").mkdir(parents=True)
+    (formal / "make_record.py").write_text("x\n")
+    (formal / "run.sh").write_text('python3 "${REPO_ROOT}/flow/common/synth_variant.py" "$@"\n')
+    (formal / "keyladder/make_record.py").write_text("x\n")
+    (formal / "keyladder/run.sh").write_text("sby p5.sby\n")
+    step = tmp_path / record_lib.SYNTH_VARIANT
+    step.write_text("step\n")  # untracked on purpose
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "reset", "-q", "--", record_lib.SYNTH_VARIANT)
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    monkeypatch.setattr(record_lib, "REPO", tmp_path)
+
+    with pytest.raises(SystemExit, match="synth_variant.py"):
+        record_lib.require_clean_inputs([], formal / "make_record.py")
+    assert record_lib.require_clean_inputs([], formal / "keyladder/make_record.py")
+
+    _git(tmp_path, "add", record_lib.SYNTH_VARIANT)
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "step")
+    assert record_lib.require_clean_inputs([], formal / "make_record.py")
 
 
 # --- supersedes: the predecessor lookup (issue #137) -------------------------
@@ -554,11 +688,14 @@ def _copy_setup_env(repo: Path) -> None:
     shutil.copyfile(REPO / record_lib.SETUP_ENV, repo / record_lib.SETUP_ENV)
 
 
-def _record(tmp_path: Path, monkeypatch, wasm: bytes | None) -> list:
+def _record(tmp_path: Path, monkeypatch, wasm: bytes | None, files=(), contexts=None) -> list:
     """record_lib.main() for a passing sim+synth run of `aes`, against the fake
     venv; returns what write_record() was given -- nothing, when the run
     refused before it. require_clean_inputs() alone is stubbed: the scratch
-    REPO is not a git checkout, and the guard is not what is under test."""
+    REPO is not a git checkout, and the guard is not what is under test.
+    `files` are extra JSON documents written into the run's out directory first
+    (a gate.json, a power-up.json, ...); `contexts`, when a list, collects the
+    ctx each body call received."""
     repo = _fake_venv(tmp_path, monkeypatch, wasm)
     _copy_setup_env(repo)
     out_dir = tmp_path / "out"
@@ -571,15 +708,22 @@ def _record(tmp_path: Path, monkeypatch, wasm: bytes | None) -> list:
         "provenance": {"klt_version": "1.2.3", "pdk": {"name": "sky130A", "version": "v"},
                        "deck": {"name": "tt", "content_hash": "sha256:d"},
                        "input": {"content_hash": "sha256:i"}}}))
+    for name, doc in files:
+        (out_dir / name).write_text(json.dumps(doc))
     pdk_root = tmp_path / "pdk"
     (pdk_root / "sky130A").mkdir(parents=True)
     (pdk_root / "sky130A/SOURCES").write_text("open_pdks " + record_lib.pin("CIEL_SKY130_VERSION") + "\n")
     writes = []
     monkeypatch.setattr(record_lib, "require_clean_inputs", lambda *_a, **_k: "0" * 40)
     monkeypatch.setattr(record_lib, "write_record", lambda *a, **_k: writes.append(a))
+
+    def body(ctx):
+        if contexts is not None:
+            contexts.append(ctx)
+        return "- **Claim**: x\n"
+
     record_lib.main(name="aes", experiment="exp", inputs=[],
-                    generator=REPO / "verification/rtl/aes/make_record.py", author="test",
-                    body=lambda ctx: "- **Claim**: x\n",
+                    generator=REPO / "verification/rtl/aes/make_record.py", author="test", body=body,
                     argv=["--out-dir", str(out_dir), "--pdk-root", str(pdk_root)])
     return writes
 
@@ -702,6 +846,124 @@ def test_gate_bullet_links_the_klayout_tools_tool_gap(tmp_path):
     assert "native `defines` field" in bullet
     assert "#4196" not in bullet
     assert record_lib._KLT_CHAIN_GAP in bullet
+
+
+# --- the power-up mode (issue #187) -------------------------------------------
+
+POWER_JSON = {
+    "netlist_path": "verification/rtl/aes/.klt/synthesize/run-abc/aes_core_synth.v",
+    "netlist_sha256": "f8e48e9b", "instance_count": 30204,
+    "cell_models": [], "defines": {"FUNCTIONAL": None, "UNIT_DELAY": "#1"}, "sdf": None,
+    "mode": "random", "seeds": [1, 2], "clock": "clk", "state_elements": 559, "d_nets": 559,
+    "status": "pass",
+    "testcases": {"test_aes_core": {
+        "status": "pass", "passed_count": 2, "failed_count": 0, "test_count": 2,
+        "tests": [{"name": "test_aes_core", "status": "pass", "sim_time_ns": 74850.0, "initial_state_seed": s}
+                  for s in (1, 2)],
+        "runs": [{"seed": s, "status": "pass",
+                  "results_xml": {"path": f"flow/build/aes/power-up-test_aes_core/.klt/x{s}.xml",
+                                  "scope": "repo", "sha256": f"sha256:{s}"},
+                  "power_up": f"zeroize_at=50.0ns checked_at=70.0ns rk_q=0x{s}"}
+                 for s in (1, 2)]}},
+    "excluded": {},
+}
+CONTROL_JSON = {
+    "define": "AES_NEG_PWRUP", "mutation": "omits the rk_q zeroize assignment",
+    "mode": "random", "seeds": [1, 2], "clock": "clk", "state_elements": 559, "d_nets": 559,
+    "netlist_sha256": "b" * 64,
+    "detecting": [{"seed": 1, "assertion": "startup zeroize: rk_q=0x3f (expected 0)"}],
+    "not_detecting": [2], "failed_elsewhere": [], "enable_flops": 128, "plain_flops": 431,
+    "status": "caught",
+}
+
+
+def _power(tmp_path, **over):
+    power = {**POWER_JSON, **over}
+    if not power["cell_models"]:
+        power["cell_models"] = _gate(tmp_path)["cell_models"]
+    return power
+
+
+def test_an_ordinary_record_carries_no_power_up_section(tmp_path, monkeypatch):
+    """A plain or gate-level run must never imply seeded power-up states."""
+    contexts = []
+    writes = _record(tmp_path, monkeypatch, WASM_BYTES,
+                     files=[("gate.json", _gate(tmp_path))], contexts=contexts)
+    assert len(writes) == 1 and contexts[0].power_up is None and contexts[0].power_up_control is None
+    assert "power_up" not in writes[0][3]
+
+
+def test_power_up_record_carries_the_seeds_klt_ran_and_the_control_that_bit(tmp_path, monkeypatch):
+    """AC4: mode, seeds, per-seed verdicts, netlist hash, no SDF, and the paired control."""
+    contexts = []
+    writes = _record(tmp_path, monkeypatch, WASM_BYTES,
+                     files=[("gate.json", _gate(tmp_path)), ("power-up.json", _power(tmp_path)),
+                            ("powerup-negctl-verdict.json", CONTROL_JSON)], contexts=contexts)
+    assert len(writes) == 1
+    assert contexts[0].power_up == _power(tmp_path) and contexts[0].power_up_control == CONTROL_JSON
+    meta = writes[0][3]["power_up"]
+    assert (meta["mode"], meta["seeds"], meta["clock"]) == ("random", [1, 2], "clk")
+    assert (meta["state_elements"], meta["d_nets"], meta["netlist_sha256"], meta["sdf"]) == (
+        559, 559, "f8e48e9b", None)
+    assert [(r["seed"], r["status"], r["results_xml"]["sha256"]) for r in meta["runs"]] == [
+        (1, "pass", "sha256:1"), (2, "pass", "sha256:2")]
+    assert meta["negative_control"] == CONTROL_JSON
+
+
+@pytest.mark.parametrize("power_over, control, verdict", [
+    ({"status": "fail"}, CONTROL_JSON, "power-up=fail control=caught"),
+    ({}, None, "power-up=pass control=missing"),
+    ({}, {**CONTROL_JSON, "status": "missed", "detecting": []}, "power-up=pass control=missed"),
+], ids=["seed-failed", "no-control", "control-missed"])
+def test_power_up_record_refuses_without_passing_seeds_and_a_caught_control(
+        tmp_path, monkeypatch, capsys, power_over, control, verdict):
+    """A startup check whose control did not bite is not evidence; neither is a
+    seeded run that failed on a seed."""
+    files = [("power-up.json", _power(tmp_path, **power_over))]
+    if control is not None:
+        files.append(("powerup-negctl-verdict.json", control))
+    assert _record(tmp_path, monkeypatch, WASM_BYTES, files=files) == []
+    assert f"simulation=pass {verdict} synthesis=ok latches=0 -> FAIL" in capsys.readouterr().out
+
+
+def _aes_maker():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("aes_make_record", REPO / "verification/rtl/aes/make_record.py")
+    maker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(maker)
+    return maker
+
+
+def test_aes_power_up_bullets_state_what_was_seeded_checked_and_caught(tmp_path):
+    """The AES record's power-up bullets, read from the two documents above."""
+    maker = _aes_maker()
+    assert maker.powerup_bullets(None, None) == "", "no power-up run, no power-up text"
+    text = maker.powerup_bullets(_power(tmp_path), CONTROL_JSON)
+    assert text.startswith("- **Power-up zeroize (seeded gate-level, issue #187)**:")
+    assert "mode `random`, seeds [1, 2], capture clock `clk`" in text
+    assert "`state_elements` 559 and `d_nets` 559, so every flop drew its own bit" in text
+    assert "296 of the 559 are flops Yosys derived" in text and "263 architectural register bits" in text
+    assert "`zeroize` asserted at t = 50.0ns" in text and "read at the settled falling edge t = 70.0ns" in text
+    assert "seed 1 PASS (at the zeroize edge: rk_q=0x1); seed 2 PASS (at the zeroize edge: rk_q=0x2)" in text
+    assert "passed on every seed (test_aes_core: 2/2 passed)" in text
+    assert "`options.sdf` is `null`" in text and "NO timing claim" in text
+    assert "- **Power-up negative control**:" in text and "built with `AES_NEG_PWRUP`" in text
+    assert "names the fault: 1; the first of them read `rk_q=0x3f` in `rk_q`" in text
+    assert "the register held a seeded value that zeroize did not clear" in text
+    assert "Seeds not detecting it: 2" in text
+    assert "a later vector failure is not accepted as this evidence" in text
+    assert "- **Why AES alone**:" in text and "`rst_n`" in text
+    assert "None" not in text
+
+
+def test_power_up_bullet_explains_an_unknown_control_register_from_the_netlist(tmp_path):
+    """The control build maps the omitted register to enable flops; the record says so."""
+    control = {**CONTROL_JSON,
+               "detecting": [{"seed": 1, "assertion": "startup zeroize: rk_q=" + "X" * 128 + " (expected 0)"}]}
+    text = _aes_maker().powerup_bullets(_power(tmp_path), control)
+    assert "read `rk_q = 128 unknown bits` in `rk_q` -- the register powered up unknown, not seeded" in text
+    assert "128 of its flops are enable flops (`edfxtp`" in text and "the other 431 are plain `dfxtp`" in text
+    assert "the shim forces only D" in text
 
 
 def test_at_least_two_cores_have_a_gate_level_mode():
