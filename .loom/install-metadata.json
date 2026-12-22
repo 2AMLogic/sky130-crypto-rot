@@ -1,7 +1,7 @@
 {
-  "loom_version": "0.20.144",
-  "loom_commit": "c360ba3ab1dd45e61e470838eaa199f7d4c84ce7",
-  "requires_daemon": "0.20.141",
+  "loom_version": "0.20.164",
+  "loom_commit": "bab1bf0451e0021cffe71a4c0ba13731e1e86303",
+  "requires_daemon": "0.20.152",
   "install_date": "2026-10-17",
   "loom_source_remote": "git@github.com:rjwalters/loom.git",
   "installed_files": [
@@ -1085,7 +1085,14 @@
     ".loom/scripts/tests/test-spawn-freehand.sh",
     ".loom/scripts/tests/test-spawn-sandbox-fallback.sh",
     ".loom/scripts/tests/test-spawn-sandbox.sh",
-    ".loom/hooks/roll-pause.sh"
+    ".loom/hooks/roll-pause.sh",
+    ".agents/skills/loom-champion/references/champion-pr-merge-part13.md",
+    ".loom/docs/content-creation-budget.md",
+    ".loom/scripts/lib/guard-probes.sh",
+    ".loom/scripts/tests/test-champion-capped-hold-setup.sh",
+    ".loom/scripts/tests/test-champion-epic-umbrella-hash-normalization.sh",
+    ".loom/scripts/tests/test-install-verify-tree-links.sh",
+    ".loom/scripts/tests/test-verify-install-check-links-fds.sh"
   ],
-  "last_resync": "2026-12-16"
+  "last_resync": "2026-12-22"
 }
