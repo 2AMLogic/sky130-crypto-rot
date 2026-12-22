@@ -11,6 +11,9 @@ triage role. Entries are grouped by date, newest first.
 
 ### 2026-12-21
 
+- **PR #428**: docs: refresh the roadmap to 2026-12-21
+- **PR #369**: docs: state klayout-tools 0.8.0 as verified history, not the pin
+- **Issue #303** (closed): core_flow.sh comments still name klayout-tools 0.8.0 as the pin after the 0.9.2 re-pin
 - **Issue #283** (closed): Merge queue: add the merge_group trigger and adapt the PR-metadata gates
 
 ### 2026-12-19
@@ -386,9 +389,4 @@ triage role. Entries are grouped by date, newest first.
 - **Issue #32** (closed): T1 item 10: commit a klt signoff block manifest, vendored checklist and signoff CI job as the verdict of record
 - **PR #35**: feat(rtl): SHA-256 hash core with KAT bench, negative control and synthesis record
 - **Issue #33** (closed): RTL: SHA-256 core (one round per cycle, hardware padding, 32-bit byte counter) with a cocotb KAT bench against verification/model/sha256.py
-
-### 2026-10-22
-
-- **PR #18**: ci: add lint, model and reuse CI jobs with real npm check scripts
-- **Issue #7** (closed): CI skeleton: lint, reference-model tests and evidence-format checks on every PR
 
