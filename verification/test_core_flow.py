@@ -587,6 +587,50 @@ def test_all_three_readers_refuse_an_unsupported_envelope_before_use(tmp_path, b
     assert not out.exists(), "an envelope the timing path refuses must not render a request"
 
 
+def test_the_freshness_guard_resolves_an_external_netlist_by_run_id(tmp_path):
+    """klt 0.10.0+ reports an output under a git-ignored directory as
+    {"path": null, "scope": "external"} (klayout-tools#9454), and the
+    freshness stage under flow/build/ is git-ignored. The gate and timing
+    readers still refuse that envelope; the guard instead takes the
+    response's run_id -- the one directory under .klt/synthesize/ that run
+    wrote, never a newest-first glob -- and binds the file found there by
+    the response's own netlist_sha256."""
+    run_dir = tmp_path / ".klt/synthesize/run-abc123"
+    run_dir.mkdir(parents=True)
+    netlist = run_dir / "crypto_rot_top_synth.v"
+    netlist.write_text("module m; endmodule\n")
+    report = tmp_path / "synth.json"
+    external = {"path": None, "scope": "external"}
+    report.write_text(json.dumps({
+        "status": "ok", "run_id": "run-abc123", "netlist_path": external,
+        "netlist_sha256": hashlib.sha256(netlist.read_bytes()).hexdigest()}))
+
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode == 0, fresh.stderr
+    assert fresh.stdout.strip() == str(netlist)
+
+    done, dest = _sta_request(tmp_path, report)
+    assert done.returncode != 0 and "not repo-relative" in done.stderr
+    assert not dest.exists()
+
+    report.write_text(json.dumps({"status": "ok", "netlist_path": external}))
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode != 0 and "not repo-relative" in fresh.stderr
+    assert fresh.stdout == "", "external without a run_id names no file"
+
+    report.write_text(json.dumps({
+        "status": "ok", "run_id": "run-abc123", "netlist_path": external,
+        "netlist_sha256": "0" * 64}))
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode != 0 and "netlist_sha256" in fresh.stderr
+    assert fresh.stdout == ""
+
+    report.write_text(json.dumps({
+        "status": "ok", "run_id": "../escape", "netlist_path": external}))
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode != 0 and "not repo-relative" in fresh.stderr
+
+
 def test_a_legacy_string_netlist_path_still_resolves_in_every_reader(tmp_path):
     report, netlist = _envelope_report(tmp_path, "placeholder")
     report.write_text(json.dumps({**json.loads(report.read_text()),

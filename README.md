@@ -144,7 +144,7 @@ The tier-verdict record is re-graded by `.github/workflows/signoff.yml`; to
 reproduce it (and the item-10 attestation) at the pinned `klayout-tools`:
 
 ```
-uvx --from "klayout-tools==0.9.2" klt signoff \
+uvx --from "klayout-tools==0.10.9" klt signoff \
     --manifest manifests/sky130-crypto-rot.json \
     --format json > manifests/sky130-crypto-rot.signoff.json
 ```

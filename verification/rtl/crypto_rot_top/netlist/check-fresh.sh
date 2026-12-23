@@ -96,14 +96,38 @@ export TMPDIR="${TMP}"
   || fail "klt synthesize failed; see ${STAGE}/synth.json" 1
 
 FRESH="$(python3 - "${STAGE}/synth.json" "${REPO_ROOT}" <<'PY'
-import json, os, sys
+import json, os, re, sys
+from pathlib import Path
 sys.path.insert(0, os.path.join(sys.argv[2], "flow", "common"))
+import record_lib
 from netlist_path import netlist_path
 d = json.load(open(sys.argv[1]))
 if d.get("status") != "ok":
     raise SystemExit("synthesis status: " + str(d.get("status")))
-np = netlist_path(d, "check-fresh")
-print(os.path.join(sys.argv[2], np) if isinstance(d["netlist_path"], dict) else np)
+np = d["netlist_path"]
+if isinstance(np, dict) and np.get("scope") == "external":
+    # klt 0.10.0+ reports an output under a git-ignored directory as
+    # {"path": null, "scope": "external"} (klayout-tools#9454), and this
+    # stage under flow/build/ is git-ignored. The run's own handle is then
+    # its run_id, which names the one directory under .klt/synthesize/ this
+    # run wrote -- never a newest-first glob, which a previous run could
+    # satisfy -- and the response's netlist_sha256 binds the file found there.
+    run_id = d.get("run_id")
+    if not (isinstance(run_id, str) and re.fullmatch(r"[A-Za-z0-9_-]+", run_id)):
+        netlist_path(d, "check-fresh")  # raises, naming the unusable envelope
+    path = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), ".klt",
+                        "synthesize", run_id, "crypto_rot_top_synth.v")
+    if not os.path.isfile(path):
+        raise SystemExit(f"check-fresh: run {run_id} wrote no crypto_rot_top_synth.v under its stage")
+    pinned = str(d.get("netlist_sha256") or "").removeprefix("sha256:")
+    if pinned and record_lib.sha256(Path(path)).removeprefix("sha256:") != pinned:
+        raise SystemExit("check-fresh: the netlist in run " + run_id
+                         + "'s stage does not hash to the response's netlist_sha256")
+else:
+    path = netlist_path(d, "check-fresh")
+    print(os.path.join(sys.argv[2], path) if isinstance(np, dict) else path)
+    raise SystemExit(0)
+print(path)
 PY
 )" || fail "could not resolve the fresh netlist path" 1
 [ -f "${FRESH}" ] || fail "fresh netlist ${FRESH} missing" 1

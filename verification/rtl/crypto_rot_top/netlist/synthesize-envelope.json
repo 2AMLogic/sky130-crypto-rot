@@ -5,10 +5,10 @@
   "hdl_toplevel": "crypto_rot_top",
   "parameters": {},
   "defines": {},
-  "run_id": "run-0af599ab95524a4a9a2c0f2ee8035edc",
+  "run_id": "run-9fcef90b39a5437380c2d423397b5e92",
   "status": "ok",
-  "instance_count": 114694,
-  "area_um2": 725368.1856,
+  "instance_count": 89164,
+  "area_um2": 629538.7776,
   "sequential_area_um2": 171090.3392,
   "instance_counts_by_type": {
     "sky130_fd_sc_hd__a2111o_1": 3,
@@ -67,7 +67,7 @@
     "sky130_fd_sc_hd__clkbuf_2": 3,
     "sky130_fd_sc_hd__clkinv_1": 56,
     "sky130_fd_sc_hd__clkinv_4": 2,
-    "sky130_fd_sc_hd__conb_1": 25603,
+    "sky130_fd_sc_hd__conb_1": 73,
     "sky130_fd_sc_hd__dfrtp_1": 81,
     "sky130_fd_sc_hd__dfstp_2": 5,
     "sky130_fd_sc_hd__dfxtp_1": 8416,
@@ -169,7 +169,7 @@
   "macro_instance_counts_by_type": {},
   "macro_instance_count": 0,
   "cells_without_area": [],
-  "leakage_power_nw": 303.81873389719993,
+  "leakage_power_nw": 221.10058928720014,
   "leakage_by_type_nw": {
     "sky130_fd_sc_hd__a2111o_1": 0.001675069,
     "sky130_fd_sc_hd__a2111oi_0": 0.0004219171,
@@ -371,12 +371,12 @@
       {
         "category": "other",
         "count": 28,
-        "text": "Replacing memory \\inv_mix_column$func$rtl/aes/aes_core.v:732$1332.m14 with list of registers. See rtl/aes/aes_core.v:711, rtl/aes/aes_core.v:709"
+        "text": "Replacing memory \\inv_mix_column$func$/home/ubuntu/GitHub/sky130-crypto-rot/.loom/worktrees/issue-47/rtl/aes/aes_core.v:732$1332.m14 with list of registers. See /home/ubuntu/GitHub/sky130-crypto-rot/.loom/worktrees/issue-47/rtl/aes/aes_core.v:711, /home/ubuntu/GitHub/sky130-crypto-rot/.loom/worktrees/issue-47/rtl/aes/aes_core.v:709"
       },
       {
         "category": "timing_unavailable",
         "count": 1,
-        "text": "The current invocation's ABC log has no readable stime summary; timing is null and any requested clock target remains unverified."
+        "text": "The current invocation's ABC log has no readable stime summary and its statistics dump cannot attribute a delay to this run; timing is null and any requested clock target remains unverified."
       }
     ]
   },
@@ -402,33 +402,41 @@
       }
     ],
     "script_path": {
-      "path": "flow/build/freshness/crypto_rot_top/.klt/synthesize/run-0af599ab95524a4a9a2c0f2ee8035edc/crypto_rot_top_memory_evidence.ys",
-      "scope": "repo"
+      "path": null,
+      "scope": "external"
     }
   },
   "blackbox_modules": [],
   "netlist_path": {
-    "path": "flow/build/freshness/crypto_rot_top/.klt/synthesize/run-0af599ab95524a4a9a2c0f2ee8035edc/crypto_rot_top_synth.v",
-    "scope": "repo"
+    "path": null,
+    "scope": "external"
   },
-  "netlist_sha256": "57246b5b3675c6659cf40cf3eb10c9322dfadb68a2d7a7458b20e552ce138b38",
+  "netlist_sha256": "e165d6ab5b373496fda75c3770351345b0a77ab2760e5518d5ba5901c836280d",
+  "netlist_sha256_banner_normalised": "68e840c36a5851c0172ad52a1b258dd40e89f05cb378eeab62566cad373559ae",
   "script_path": {
-    "path": "flow/build/freshness/crypto_rot_top/.klt/synthesize/run-0af599ab95524a4a9a2c0f2ee8035edc/synth_crypto_rot_top.ys",
-    "scope": "repo"
+    "path": null,
+    "scope": "external"
   },
   "run_script_path": {
-    "path": "flow/build/freshness/crypto_rot_top/.klt/synthesize/run-0af599ab95524a4a9a2c0f2ee8035edc/synth_crypto_rot_top.run.ys",
-    "scope": "repo"
+    "path": null,
+    "scope": "external"
   },
   "provenance": {
-    "klt_version": "0.9.2",
-    "klt_git_commit": "046ba74652fc096bd97071fc3237f7159dd40183",
-    "klt_reinstall_spec": "klayout-tools==0.9.2",
-    "klayout_version": "0.30.13",
+    "klt_version": "0.10.9",
+    "klt_git_commit": "af4268097dde4c1abbd3bc862dd3fa95b6c5e952",
+    "klt_reinstall_spec": "klayout-tools==0.10.9",
+    "klayout_version": "0.30.14",
     "pdk": {
       "name": "sky130A",
       "source": "--pdk-root flag",
-      "version": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"
+      "version": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+      "install": {
+        "sha256": "655ebdc75356ff8fc848a3238e6216453dfa3bbcbd8caa34ae4f3298156abeb8",
+        "version": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+        "via": "artifact-broker",
+        "synced": "2026-11-23T06:50:51Z"
+      },
+      "store_layout": "manager_family"
     },
     "deck": {
       "name": "sky130_fd_sc_hd__tt_025C_1v80",
@@ -436,7 +444,7 @@
       "released": false
     },
     "input": {
-      "content_hash": "sha256:014ba8bcb854160f701c23b752747594571da5b6043962db661bde717a7f66c8",
+      "content_hash": "sha256:a3ce97934f8018cdbca6315b20229241870e9504887b67a3b07edf3c0215187a",
       "role": "source"
     },
     "parameters": {},

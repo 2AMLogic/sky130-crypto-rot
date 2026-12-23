@@ -73,7 +73,7 @@
       "revision": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"
     },
     "tools": {
-      "klayout-tools": "0.9.2",
+      "klayout-tools": "0.10.9",
       "yowasp-yosys": "0.68.0.0.post1208",
       "icarus-verilog": "13.0",
       "cocotb": "2.1.0",
