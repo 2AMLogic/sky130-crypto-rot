@@ -32,7 +32,7 @@ rather than from prose.
   has no statistical row; it is not an entropy or side-channel claim.
 - The T1-T4 checklist the grader parses is the one bundled with the pinned
   klayout-tools release alone — no copy of it lives in this repo. It is
-  [`docs/design-evidence-tiers.md` at tag `v0.9.2`](https://github.com/2AMLogic/klayout-tools/blob/v0.9.2/docs/design-evidence-tiers.md)
+  [`docs/design-evidence-tiers.md` at tag `v0.10.9`](https://github.com/2AMLogic/klayout-tools/blob/v0.10.9/docs/design-evidence-tiers.md)
   upstream; the checklist changes only through a pin bump, which regenerates
   the record in the same PR.
 - **`sky130-crypto-rot.signoff.json`** — the **verdict of record**:
@@ -40,15 +40,17 @@ rather than from prose.
 
 ## Pinned tool
 
-`klayout-tools==0.9.2` (the first release with `--skip-local-only`; the
-`--attest 2 --input` mint path arrived in 0.9.0 and the attestation
-subcommand itself in 0.8.0). CI, the committed record and the
-`KLT_VERSION` flow pin in `scripts/setup-env.sh` all use the same release.
+`klayout-tools==0.10.9` (the pin since 2026-12-23: 0.10.1 or later is
+what a single-unit `klt place-and-route --backend batch` needs, and the
+`--attest 2 --input` mint path arrived in 0.9.0, `--skip-local-only` in
+0.9.2 and the attestation subcommand itself in 0.8.0). CI, the committed
+record and the `KLT_VERSION` flow pin in `scripts/setup-env.sh` all use the
+same release.
 
 ## Regenerate
 
 ```console
-uvx --from "klayout-tools==0.9.2" klt signoff \
+uvx --from "klayout-tools==0.10.9" klt signoff \
     --manifest manifests/sky130-crypto-rot.json \
     --format json > manifests/sky130-crypto-rot.signoff.json
 ```
@@ -61,7 +63,7 @@ commits the record in the same PR.
 ## Attest item 1
 
 ```console
-uvx --from "klayout-tools==0.9.2" klt signoff --attest 1 \
+uvx --from "klayout-tools==0.10.9" klt signoff --attest 1 \
     --inventory manifests/inventories/item-1.json \
     -o manifests/inventories/item-1.envelope.json
 ```
@@ -84,7 +86,7 @@ Re-attest when an RTL source, the request or the committed netlist changes
 ## Attest item 9
 
 ```console
-uvx --from "klayout-tools==0.9.2" klt signoff --attest 9 \
+uvx --from "klayout-tools==0.10.9" klt signoff --attest 9 \
     --inventory manifests/inventories/item-9.json \
     -o manifests/inventories/item-9.envelope.json
 ```
@@ -119,9 +121,9 @@ The full attestation above needs the bench toolchain and a GitHub credential.
 When only hashes drifted — an attested file changed (a `checks` entry), or the
 inventory was edited (its `provenance.input.content_hash`) — and no listed
 bench itself changed, refresh without the benches: run the command above with
-`--skip-local-only`. The pinned 0.9.2 is the first release carrying the flag
-(the 0.8.0 pin predates it, so a host whose provisioned `klt` is older must
-mint through a newer build — e.g. `uvx --from "klayout-tools==0.9.2"` — and
+`--skip-local-only`. The flag arrived in 0.9.2 (the 0.8.0 pin
+predated it, so a host whose provisioned `klt` is older must
+mint through a newer build — e.g. `uvx --from "klayout-tools==0.10.9"` — and
 confirm the option shows in `klt signoff --help` first). The flag does not
 run the `local_only` (`cold_start`) bench: it carries that bench's committed
 outcome from the existing envelope forward unchanged and recomputes every
@@ -142,7 +144,7 @@ verifying the result under the pin — mandatory, in the same PR as the
 refreshed envelope:
 
 ```console
-uvx --from "klayout-tools==0.9.2" klt signoff --attest 9 \
+uvx --from "klayout-tools==0.10.9" klt signoff --attest 9 \
     --inventory manifests/inventories/item-9.json \
     --check manifests/inventories/item-9.envelope.json
 ```

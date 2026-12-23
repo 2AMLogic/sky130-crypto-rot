@@ -31,7 +31,11 @@ _KLT_STUB = """#!%(python)s
 # resolving the committed netlist fails here, visibly. STUB_RESPONSE_PATCH
 # (a JSON object) is merged over that answer, so a refusal case -- an error
 # status, a run that stopped at another stage, incomplete power delivery --
-# is one environment variable away.
+# is one environment variable away. --submit-only answers with the manifest
+# a launch leaves behind; STUB_FLEET_EXTERNAL=1 makes a full route answer the
+# way a fleet runner does -- artifacts installed under .klt/place-and-route/,
+# every path {"path": null, "scope": "external"} (the runner has no git
+# checkout).
 import hashlib, json, os, sys
 with open(os.environ["STUB_LOG"], "a") as fh:
     fh.write("klt " + " ".join(sys.argv[1:]) + "\\n")
@@ -47,6 +51,15 @@ os.makedirs(scratch, exist_ok=True)
 repo = os.environ["STUB_REPO"]
 def envelope(path):
     return {"path": os.path.relpath(path, repo), "scope": "repo"}
+if "--submit-only" in sys.argv[1:]:
+    manifest = os.path.join(base, ".klt", "place-and-route", "par-submit.json")
+    os.makedirs(os.path.dirname(manifest), exist_ok=True)
+    with open(manifest, "w") as fh:
+        json.dump({"schema_version": 1, "job_id": "klt-par-stub"}, fh)
+    json.dump({"schema_version": 1, "status": "submitted", "job_id": "klt-par-stub",
+               "target_stage": stage, "launched_at": "2026-12-23T00:00:00Z",
+               "manifest_path": manifest}, sys.stdout, indent=2)
+    raise SystemExit(0)
 resp = {
     "status": "ok", "stage_reached": stage, "hdl_toplevel": "crypto_rot_top",
     "engine": "openroad", "engine_version": "stub",
@@ -73,13 +86,20 @@ if stage == "cts":
     resp["unrouted_def_path"] = envelope(cts_def)
 else:
     paths = {}
+    if os.environ.get("STUB_FLEET_EXTERNAL") == "1":
+        scratch = os.path.join(base, ".klt", "place-and-route")
+        os.makedirs(scratch, exist_ok=True)
     for ext in ("def", "gds", "v"):
         paths[ext] = os.path.join(scratch, "crypto_rot_top." + ext)
         with open(paths[ext], "w") as fh:
             fh.write("stub " + ext + "\\n")
-    resp["def_path"] = envelope(paths["def"])
-    resp["gds_path"] = envelope(paths["gds"])
-    resp["verilog_path"] = envelope(paths["v"])
+    if os.environ.get("STUB_FLEET_EXTERNAL") == "1":
+        external = {"path": None, "scope": "external"}
+        resp["def_path"] = resp["gds_path"] = resp["verilog_path"] = dict(external)
+    else:
+        resp["def_path"] = envelope(paths["def"])
+        resp["gds_path"] = envelope(paths["gds"])
+        resp["verilog_path"] = envelope(paths["v"])
 resp.update(json.loads(os.environ.get("STUB_RESPONSE_PATCH", "{}")))
 json.dump(resp, sys.stdout, indent=2)
 """
@@ -148,6 +168,9 @@ def _pnr_repo(tmp_path, *, probe_rc=0, fresh_rc=0):
         "not a result) | 0.75 mm^2 |\n")
     venv_bin = repo / ".venv/bin"
     venv_bin.mkdir(parents=True)
+    # The record generator is always a stand-in that logs its arguments: the
+    # record itself is the generator tests' subject, at the end of this module.
+    (flow / "make_record.py").write_text(_RECORD_STUB)
     klt = venv_bin / "klt"
     klt.write_text(_KLT_STUB % {"python": sys.executable})
     klt.chmod(0o755)
@@ -158,18 +181,23 @@ def _pnr_repo(tmp_path, *, probe_rc=0, fresh_rc=0):
     return repo
 
 
-def _pnr_run(repo, tmp_path, *args, response_patch=None, python_log=None):
+def _pnr_run(repo, tmp_path, *args, response_patch=None, python_log=None,
+             fleet_external=False):
     """Run the real run.sh from OUTSIDE the repo root, as an operator would.
 
     `response_patch` is merged over the klt stub's answer (a refusal case);
     `python_log` names a file that receives one line per real Python
-    invocation run.sh makes.
+    invocation run.sh makes; `fleet_external` makes a full route answer the
+    way a fleet runner does (paths `external`, artifacts under the install
+    directory).
     """
     env = dict(os.environ, STUB_LOG=str(tmp_path / "calls.log"), STUB_REPO=str(repo))
     if response_patch is not None:
         env["STUB_RESPONSE_PATCH"] = json.dumps(response_patch)
     if python_log is not None:
         env["STUB_PY_LOG"] = str(python_log)
+    if fleet_external:
+        env["STUB_FLEET_EXTERNAL"] = "1"
     env.pop("KLT_SIM_BACKEND", None)
     return subprocess.run(
         ["bash", str(repo / "flow/pnr/crypto_rot_top/run.sh"), *args],
@@ -184,6 +212,17 @@ def _pnr_log(tmp_path):
 def _pnr_out(repo, name=""):
     out = repo / "flow/build/pnr/crypto_rot_top"
     return out / name if name else out
+
+
+def _batch_request(repo):
+    """The derived batch request: beside the committed netlist, because the
+    batch backend uploads the request's own directory and refuses a netlist
+    outside it."""
+    return repo / "verification/rtl/crypto_rot_top/netlist/route-batch-request.json"
+
+
+def _batch_manifest(repo):
+    return repo / "verification/rtl/crypto_rot_top/netlist/.klt/place-and-route/par-submit.json"
 
 
 def test_through_cts_bounds_the_stage_and_guards_freshness_first(tmp_path):
@@ -224,7 +263,7 @@ def test_derived_request_checks_copy_bytes_and_uses_the_committed_path(tmp_path)
     with copy.open("r+b") as fh:
         fh.write(b"X")
     shutil.copystat(committed, copy)
-    (tmp_path / "calls.log").unlink()
+    (tmp_path / "calls.log").unlink(missing_ok=True)
     done = _pnr_run(repo, tmp_path, "--through-cts")
     assert done.returncode != 0
     assert "is not the committed" in done.stderr
@@ -258,8 +297,8 @@ def test_full_route_refuses_without_single_unit_batch(tmp_path):
     done = _pnr_run(repo, tmp_path, "--record")
     assert done.returncode != 0
     assert "--local-full-route" in done.stderr, "the refusal names the opt-in"
-    assert "klayout-tools#6897" in done.stderr
-    assert "klayout-tools#6898" in done.stderr
+    assert "0.10.1 or later" in done.stderr, "and the pin that ends it"
+    assert "klayout-tools#5799" in done.stderr
     assert not [l for l in _pnr_log(tmp_path) if l.startswith("klt ")], \
         "no local route call, no batch dispatch"
     assert not _pnr_out(repo, "pnr.json").exists(), "no record evidence either"
@@ -275,13 +314,101 @@ def test_full_route_batches_once_the_pin_supports_it(tmp_path):
     assert log[0] == "freshness-guard-ran", "guard first on the batch path too"
     klt_line = next(l for l in log if l.startswith("klt "))
     assert "--backend batch" in klt_line, "the dispatch is explicit batch"
-    req = json.loads(_pnr_out(repo, "route-batch-request.json").read_text())
+    assert "--wait-for-capacity 600" in klt_line, \
+        "a full fleet is waited for, not reported as a failure"
+    req = json.loads(_batch_request(repo).read_text())
     assert req["target_stage"] == "route"
-    assert req["batch"]["job_timeout_s"] == 36000, \
-        "the timeout is sized above the 4.5-6 h measured route estimate"
+    assert req["batch"]["job_timeout_s"] == 6900, \
+        "under the heavy profile's 7200 s ceiling, so klt's own timeout fires first"
+    # the batch backend uploads the request's directory and refuses a netlist
+    # outside it: the derived request sits beside the committed netlist and
+    # names that file
+    assert req["netlist"] == "crypto_rot_top_synth.v"
+    assert (_batch_request(repo).parent / req["netlist"]).resolve() \
+        == (repo / PNR_NETLIST).resolve()
+    # the thread count is the committed request's, not the driver's local bound
+    assert req["threads"] == json.loads(PNR_REQUEST.read_text())["threads"]
+    assert "--threads" not in klt_line
+    assert not _pnr_out(repo, "route-batch-request.json").exists(), \
+        "nothing batch-shaped is derived under flow/build/"
     # the expensive output is staged out of gitignored scratch
     assert (repo / "layout/crypto_rot_top.gds").exists()
     assert (repo / "layout/place-and-route-envelope.json").exists()
+
+
+def test_a_fleet_report_with_external_paths_stages_from_the_install_dir(tmp_path):
+    """A fleet runner has no git checkout, so klt reports the job's own
+    outputs as external even after installing them under the request
+    directory's .klt/place-and-route/. The driver stages them from there, by
+    the names klt documents, instead of refusing a completed route -- and
+    says so on stdout."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    done = _pnr_run(repo, tmp_path, "--record", fleet_external=True)
+    assert done.returncode == 0, done.stderr
+    installed = repo / "verification/rtl/crypto_rot_top/netlist/.klt/place-and-route"
+    for staged, name in (("crypto_rot_top.gds", "crypto_rot_top.gds"),
+                         ("crypto_rot_top.def", "crypto_rot_top.def"),
+                         ("crypto_rot_top_pnr.v", "crypto_rot_top.v")):
+        assert (repo / "layout" / staged).read_text() == (installed / name).read_text()
+    for field in ("gds_path", "def_path", "verilog_path"):
+        assert f"{field}: external in the fleet report" in done.stdout
+
+
+def test_submit_only_launches_and_attach_collects(tmp_path):
+    """The full-route contract split across sessions: --submit-only launches
+    the job, records its manifest and stages and records nothing; a second
+    launch is refused while that manifest stands (the first job may still
+    hold a fleet slot); --attach collects, stages and records exactly as the
+    blocking form."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    (repo / "flow/pnr/crypto_rot_top/make_record.py").write_text(_RECORD_STUB)
+    done = _pnr_run(repo, tmp_path, "--record", "--submit-only")
+    assert done.returncode == 0, done.stderr
+    assert "job klt-par-stub" in done.stdout
+    klt_line = next(l for l in _pnr_log(tmp_path) if l.startswith("klt "))
+    assert "--backend batch --submit-only --wait-for-capacity 600" in klt_line
+    assert _batch_manifest(repo).exists()
+    assert not (repo / "layout/crypto_rot_top.gds").exists(), "nothing to stage yet"
+    assert not _pnr_out(repo, "pnr.json").exists()
+
+    (tmp_path / "calls.log").unlink(missing_ok=True)
+    done = _pnr_run(repo, tmp_path, "--record", "--submit-only")
+    assert done.returncode != 0
+    assert "already on record" in done.stderr
+    assert _pnr_log(tmp_path) == [], "refused before the guard spends any synthesis"
+
+    (tmp_path / "calls.log").unlink(missing_ok=True)
+    done = _pnr_run(repo, tmp_path, "--record", "--attach")
+    assert done.returncode == 0, done.stderr
+    log = _pnr_log(tmp_path)
+    klt_line = next(l for l in log if l.startswith("klt "))
+    assert f"--backend batch --attach {_batch_manifest(repo)}" in klt_line
+    assert "--wait-for-capacity" not in klt_line, "attach launches nothing to wait for"
+    assert (repo / "layout/crypto_rot_top.gds").exists()
+    reached = [l for l in log if l.startswith("make_record ")]
+    pdk_root = os.environ.get("PDK_ROOT") or os.path.join(os.environ["HOME"], ".ciel")
+    assert reached == [f"make_record --route --out-dir {_pnr_out(repo)} --pdk-root {pdk_root}"]
+
+
+def test_attach_without_a_submitted_job_is_a_usage_error(tmp_path):
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    done = _pnr_run(repo, tmp_path, "--record", "--attach")
+    assert done.returncode != 0
+    assert "--record --submit-only" in done.stderr
+    assert _pnr_log(tmp_path) == [], "refused before the guard runs"
+
+
+def test_local_modes_bound_their_threads_and_the_fleet_does_not(tmp_path):
+    """The committed request asks for every vCPU ("max"), right for a fleet
+    worker and wrong for a shared host: both local modes override it with
+    the driver's LOCAL_THREADS (default 2)."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    for mode in (("--through-cts",), ("--record", "--local-full-route")):
+        (tmp_path / "calls.log").unlink(missing_ok=True)
+        done = _pnr_run(repo, tmp_path, *mode)
+        assert done.returncode == 0, done.stderr
+        klt_line = next(l for l in _pnr_log(tmp_path) if l.startswith("klt "))
+        assert "--backend local --threads 2" in klt_line, mode
 
 
 def test_local_full_route_opt_in_runs_the_committed_request_unchanged(tmp_path):
@@ -312,36 +439,36 @@ def test_no_mode_is_a_usage_error_not_a_full_route(tmp_path):
     assert _pnr_log(tmp_path) == []
 
 
-@pytest.mark.parametrize("mode, records", [
-    (("--through-cts", "--record"), True),
-    (("--through-cts",), False),
-    (("--record",), False),
-    (("--record", "--local-full-route"), False),
+@pytest.mark.parametrize("mode, flags", [
+    (("--through-cts", "--record"), ""),
+    (("--through-cts",), None),
+    (("--record",), "--route "),
+    (("--record", "--local-full-route"), "--route "),
 ])
-def test_only_through_cts_record_reaches_the_record_generator(tmp_path, mode, records):
-    """`--through-cts --record` alone runs the record generator, on the
-    output directory the response was checked in; a scratch CTS run and
-    both full-route modes end at the response check (a full route's record
-    is #47's, not this script's). The generator is a stand-in that logs its
-    arguments: the record itself is the generator tests' subject."""
-    repo = _pnr_repo(tmp_path)
+def test_only_record_modes_reach_the_record_generator(tmp_path, mode, flags):
+    """Every --record mode runs the record generator, on the output
+    directory the response was checked in; the full-route modes select the
+    route record with --route, and a scratch CTS run ends at the response
+    check. The generator is a stand-in that logs its arguments: the record
+    itself is the generator tests' subject."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
     (repo / "flow/pnr/crypto_rot_top/make_record.py").write_text(_RECORD_STUB)
     done = _pnr_run(repo, tmp_path, *mode)
     assert done.returncode == 0, done.stderr
     pdk_root = os.environ.get("PDK_ROOT") or os.path.join(os.environ["HOME"], ".ciel")
     reached = [l for l in _pnr_log(tmp_path) if l.startswith("make_record ")]
-    assert reached == ([f"make_record --out-dir {_pnr_out(repo)} --pdk-root {pdk_root}"]
-                       if records else [])
+    assert reached == ([] if flags is None else
+                       [f"make_record {flags}--out-dir {_pnr_out(repo)} --pdk-root {pdk_root}"])
 
 
 # --- the response contract: one read, the summary, the three refusals -----
 
-@pytest.mark.parametrize("mode, stage", [
-    (("--through-cts",), "cts"),
-    (("--record",), "route"),
-    (("--record", "--local-full-route"), "route"),
+@pytest.mark.parametrize("mode, stage, backend", [
+    (("--through-cts",), "cts", "local"),
+    (("--record",), "route", "batch"),
+    (("--record", "--local-full-route"), "route", "local"),
 ])
-def test_one_python_process_reads_the_response_on_every_path(tmp_path, mode, stage):
+def test_one_python_process_reads_the_response_on_every_path(tmp_path, mode, stage, backend):
     """#372 folded eight shell-quoted status expressions into one
     stdin-heredoc script, the response path and the expected stage its
     arguments; #400 folds in the envelope lookups that stayed beside it --
@@ -351,15 +478,18 @@ def test_one_python_process_reads_the_response_on_every_path(tmp_path, mode, sta
     started two processes on the response and each full-route mode four;
     each now starts one. The stub logs one line per invocation, so a reader
     is any line naming the response."""
-    repo = _pnr_repo(tmp_path)
+    repo = _pnr_repo(tmp_path, probe_rc=0)
     python_log = tmp_path / "python-calls.log"
     done = _pnr_run(repo, tmp_path, *mode, python_log=python_log)
     assert done.returncode == 0, done.stderr
     readers = [call for call in python_log.read_text().splitlines()
                if call.startswith("python3 ") and "pnr.json" in call]
-    assert readers == [f"python3 - {_pnr_out(repo, 'pnr.json')} {stage} {repo}"], \
+    stage_dir = repo / "verification/rtl/crypto_rot_top/netlist/.klt/place-and-route"
+    assert readers == [f"python3 - {_pnr_out(repo, 'pnr.json')} {stage} {repo} "
+                       f"{backend} {stage_dir}"], \
         ("exactly one script-on-stdin Python process is handed the response, "
-         f"the expected stage and the repo root: {readers}")
+         f"the expected stage, the repo root, the backend and the batch "
+         f"install directory: {readers}")
 
 
 @pytest.mark.parametrize("slack, printed", [(None, "None"), (-1.25, "-1.25")])
@@ -703,6 +833,127 @@ def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
     assert "by hash" not in claim, "and names no comparison algorithm"
     assert f"(`{mod.NETLIST}`, sha256:{'1' * 64})" in claim, \
         "the netlist digest stays beside the path"
+
+
+def test_the_route_record_binds_each_staged_artifact_once(tmp_path, monkeypatch,
+                                                          capsys):
+    """A full route's record hashes each staged artifact once -- metadata
+    and prose share the value -- reads the instance count from the routed
+    DEF, carries the fleet job's identity, and states that P-12 was not
+    re-run on the post-route netlist. Everything but the artifact reading is
+    stubbed; the real digest and parser are wrapped, not replaced."""
+    mod = _pnr_record_module()
+    monkeypatch.setattr(mod, "REPO", tmp_path)
+    (tmp_path / "layout").mkdir()
+    (tmp_path / "layout/place-and-route.json").write_text(json.dumps(
+        {"floorplan": {"utilization_pct": 40},
+         "constraints": {"clock_period_ns": 20}}))
+    routed_def = tmp_path / "layout/crypto_rot_top.def"
+    routed_def.write_bytes(b"COMPONENTS 1 ;\n"
+                           b"- a sky130_fd_sc_hd__buf_1 ;\nEND COMPONENTS\n")
+    for rel in ("layout/crypto_rot_top.gds", "layout/crypto_rot_top_pnr.v",
+                "layout/place-and-route-envelope.json"):
+        (tmp_path / rel).write_text("stub " + rel + "\n")
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec/target-spec.md").write_text("| Area budget | x |\n")
+    fixture = tmp_path / "run"
+    fixture.mkdir()
+    (fixture / "freshness.txt").write_text("check-fresh: fresh (stub)\n")
+    (fixture / "pnr.json").write_text(json.dumps({
+        "status": "ok", "stage_reached": "route", "hdl_toplevel": "crypto_rot_top",
+        "engine": "openroad", "engine_version": "stub", "seed": 1,
+        "die_area_um2": 1.25, "core_area_um2": 1.0, "utilization_pct": 41.7,
+        "worst_slack_ns": -0.5, "spef_sta": {"worst_slack_ns": -0.5},
+        "gds_dbu_um": 0.001, "warnings": [],
+        "environment": {"backend": "batch", "threads": 16, "remote": {
+            "job_id": "klt-par-stub", "instance_type": "m7i.4xlarge",
+            "runner_klt_version": "0.10.0", "state": "done"}},
+        "power": {"placed": {"status": "complete", "tapcells": 40,
+                             "endcaps": 30, "special_nets": 2, "missing": []}},
+        "provenance": {
+            "klt_version": "0.10.9-stub",
+            "pdk": {"name": "sky130A", "version": "stub"},
+            "deck": {"name": "sky130_fd_sc_hd__tt_025C_1v80",
+                     "content_hash": "sha256:" + "0" * 64},
+            "input": {"content_hash": "sha256:" + "1" * 64},
+        },
+    }))
+
+    def spy(seen, real):
+        def wrapped(path):
+            seen.append(path)
+            return real(path)
+        return wrapped
+
+    hashed, counted, written = [], [], {}
+
+    def fake_write_record(experiment, rev, inputs, meta_extra, body, generator):
+        written.update(meta=meta_extra, body=body)
+
+    monkeypatch.setattr(mod.rc, "sha256", spy(hashed, mod.rc.sha256))
+    monkeypatch.setattr(mod, "count_def_components",
+                        spy(counted, mod.count_def_components))
+    monkeypatch.setattr(mod, "_netlist_meta", lambda pnr: {
+        "path": mod.NETLIST, "content_hash": "sha256:" + "1" * 64})
+    monkeypatch.setattr(mod.rc, "tool_versions", lambda: {
+        "klt_pin": "0.10.9", "yowasp_yosys": "stub", "yosys_wasm": "stub",
+        "ciel": "stub", "python": "stub"})
+    monkeypatch.setattr(mod.rc, "check_pdk", lambda root: None)
+    monkeypatch.setattr(mod.rc, "require_clean_inputs",
+                        lambda inputs, generator: "0" * 40)
+    monkeypatch.setattr(mod.rc, "write_record", fake_write_record)
+    monkeypatch.setattr(sys, "argv", [
+        "make_record.py", "--route", "--out-dir", str(fixture),
+        "--pdk-root", str(tmp_path / "pdk")])
+
+    assert mod.main() == 0
+    for rel, what in mod.ROUTED:
+        assert hashed.count(tmp_path / rel) == 1, f"{rel} is hashed once"
+        digest = "sha256:" + hashlib.sha256((tmp_path / rel).read_bytes()).hexdigest()
+        assert written["meta"]["routed_artifacts"][rel] == digest
+        assert f"`{rel}` ({what}): `{digest}`" in written["body"]
+    assert counted == [routed_def], "the routed DEF alone is counted, once"
+    assert written["meta"]["routed_def"]["placed_instances"] == 1
+    assert written["meta"]["routed_def"]["content_hash"] \
+        == written["meta"]["routed_artifacts"]["layout/crypto_rot_top.def"]
+    assert written["meta"]["environment"] == {
+        "backend": "batch", "threads": 16,
+        "remote": {"job_id": "klt-par-stub", "instance_type": "m7i.4xlarge",
+                   "runner_klt_version": "0.10.0"}}, \
+        "the job's identity is carried, its transient state is not"
+    body = written["body"]
+    assert "P-12 (no scan, no key readback) was **not** re-run" in body
+    assert "deferred to #49" in body
+    assert "no regeneration claim" in body
+    assert "This is a **routed** claim and nothing beyond it" in body
+    assert "the fleet runner's klt `0.10.0`" in body
+    assert "SPEF-extracted: True" in body
+
+    (tmp_path / "layout/crypto_rot_top.gds").unlink()
+    with pytest.raises(SystemExit) as refused:
+        mod.main()
+    assert refused.value.code == 1
+    assert "the routed GDS is not staged at layout/crypto_rot_top.gds" \
+        in capsys.readouterr().err
+
+
+def test_the_route_record_refuses_a_run_that_stopped_before_the_route(
+        tmp_path, monkeypatch, capsys):
+    mod = _pnr_record_module()
+    monkeypatch.setattr(mod, "REPO", tmp_path)
+    fixture = tmp_path / "run"
+    fixture.mkdir()
+    (fixture / "freshness.txt").write_text("check-fresh: fresh (stub)\n")
+    (fixture / "pnr.json").write_text(json.dumps(
+        {"status": "ok", "stage_reached": "cts"}))
+    monkeypatch.setattr(sys, "argv", [
+        "make_record.py", "--route", "--out-dir", str(fixture),
+        "--pdk-root", str(tmp_path / "pdk")])
+    with pytest.raises(SystemExit) as refused:
+        mod.main()
+    assert refused.value.code == 1
+    assert "did not complete through route (status 'ok', stage_reached 'cts')" \
+        in capsys.readouterr().err
 
 
 def test_the_record_writer_holds_no_second_file_hasher():

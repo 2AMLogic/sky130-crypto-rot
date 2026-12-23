@@ -24,7 +24,7 @@
         "role": "hygiene",
         "path": ".github/workflows/signoff.yml",
         "passed": true,
-        "content_hash": "sha256:637e956c4905ac1b4a8b2baf55c614d563382810f6ae7f16ef856ddf7ba23528"
+        "content_hash": "sha256:280e9dfdf82981c3a37ba13f5770347edae96abdbe6bbf95b8b0965a896a7eb1"
       },
       {
         "check": "present",
@@ -38,7 +38,7 @@
         "role": "hygiene",
         "path": "README.md",
         "passed": true,
-        "content_hash": "sha256:48a2a6f1aeeb479d19ce6d7b7504ff3173d02069f63cf9e97c7c302ceba68e1d"
+        "content_hash": "sha256:4f95b611692f380d1b71ce0380e3364efdf86d6b2febabf4643bb1926a988cf0"
       },
       {
         "check": "command",
@@ -82,11 +82,14 @@
         "passed": true,
         "local_only": true
       }
-    ]
+    ],
+    "description": "T1 item 10 (repo hygiene): README, LICENSE and both CI workflows exist, and the commands CI/ci.yml runs exit 0. Format and known-answer correctness only; no security claim."
   },
   "provenance": {
-    "klt_version": "0.9.2",
-    "klayout_version": null,
+    "klt_version": "0.10.9",
+    "klt_git_commit": "af4268097dde4c1abbd3bc862dd3fa95b6c5e952",
+    "klt_reinstall_spec": "klayout-tools==0.10.9",
+    "klayout_version": "0.30.14",
     "pdk": null,
     "deck": null,
     "input": {
