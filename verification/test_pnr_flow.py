@@ -835,6 +835,127 @@ def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
         "the netlist digest stays beside the path"
 
 
+def test_the_route_record_binds_each_staged_artifact_once(tmp_path, monkeypatch,
+                                                          capsys):
+    """A full route's record hashes each staged artifact once -- metadata
+    and prose share the value -- reads the instance count from the routed
+    DEF, carries the fleet job's identity, and states that P-12 was not
+    re-run on the post-route netlist. Everything but the artifact reading is
+    stubbed; the real digest and parser are wrapped, not replaced."""
+    mod = _pnr_record_module()
+    monkeypatch.setattr(mod, "REPO", tmp_path)
+    (tmp_path / "layout").mkdir()
+    (tmp_path / "layout/place-and-route.json").write_text(json.dumps(
+        {"floorplan": {"utilization_pct": 40},
+         "constraints": {"clock_period_ns": 20}}))
+    routed_def = tmp_path / "layout/crypto_rot_top.def"
+    routed_def.write_bytes(b"COMPONENTS 1 ;\n"
+                           b"- a sky130_fd_sc_hd__buf_1 ;\nEND COMPONENTS\n")
+    for rel in ("layout/crypto_rot_top.gds", "layout/crypto_rot_top_pnr.v",
+                "layout/place-and-route-envelope.json"):
+        (tmp_path / rel).write_text("stub " + rel + "\n")
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec/target-spec.md").write_text("| Area budget | x |\n")
+    fixture = tmp_path / "run"
+    fixture.mkdir()
+    (fixture / "freshness.txt").write_text("check-fresh: fresh (stub)\n")
+    (fixture / "pnr.json").write_text(json.dumps({
+        "status": "ok", "stage_reached": "route", "hdl_toplevel": "crypto_rot_top",
+        "engine": "openroad", "engine_version": "stub", "seed": 1,
+        "die_area_um2": 1.25, "core_area_um2": 1.0, "utilization_pct": 41.7,
+        "worst_slack_ns": -0.5, "spef_sta": {"worst_slack_ns": -0.5},
+        "gds_dbu_um": 0.001, "warnings": [],
+        "environment": {"backend": "batch", "threads": 16, "remote": {
+            "job_id": "klt-par-stub", "instance_type": "m7i.4xlarge",
+            "runner_klt_version": "0.10.0", "state": "done"}},
+        "power": {"placed": {"status": "complete", "tapcells": 40,
+                             "endcaps": 30, "special_nets": 2, "missing": []}},
+        "provenance": {
+            "klt_version": "0.10.9-stub",
+            "pdk": {"name": "sky130A", "version": "stub"},
+            "deck": {"name": "sky130_fd_sc_hd__tt_025C_1v80",
+                     "content_hash": "sha256:" + "0" * 64},
+            "input": {"content_hash": "sha256:" + "1" * 64},
+        },
+    }))
+
+    def spy(seen, real):
+        def wrapped(path):
+            seen.append(path)
+            return real(path)
+        return wrapped
+
+    hashed, counted, written = [], [], {}
+
+    def fake_write_record(experiment, rev, inputs, meta_extra, body, generator):
+        written.update(meta=meta_extra, body=body)
+
+    monkeypatch.setattr(mod.rc, "sha256", spy(hashed, mod.rc.sha256))
+    monkeypatch.setattr(mod, "count_def_components",
+                        spy(counted, mod.count_def_components))
+    monkeypatch.setattr(mod, "_netlist_meta", lambda pnr: {
+        "path": mod.NETLIST, "content_hash": "sha256:" + "1" * 64})
+    monkeypatch.setattr(mod.rc, "tool_versions", lambda: {
+        "klt_pin": "0.10.9", "yowasp_yosys": "stub", "yosys_wasm": "stub",
+        "ciel": "stub", "python": "stub"})
+    monkeypatch.setattr(mod.rc, "check_pdk", lambda root: None)
+    monkeypatch.setattr(mod.rc, "require_clean_inputs",
+                        lambda inputs, generator: "0" * 40)
+    monkeypatch.setattr(mod.rc, "write_record", fake_write_record)
+    monkeypatch.setattr(sys, "argv", [
+        "make_record.py", "--route", "--out-dir", str(fixture),
+        "--pdk-root", str(tmp_path / "pdk")])
+
+    assert mod.main() == 0
+    for rel, what in mod.ROUTED:
+        assert hashed.count(tmp_path / rel) == 1, f"{rel} is hashed once"
+        digest = "sha256:" + hashlib.sha256((tmp_path / rel).read_bytes()).hexdigest()
+        assert written["meta"]["routed_artifacts"][rel] == digest
+        assert f"`{rel}` ({what}): `{digest}`" in written["body"]
+    assert counted == [routed_def], "the routed DEF alone is counted, once"
+    assert written["meta"]["routed_def"]["placed_instances"] == 1
+    assert written["meta"]["routed_def"]["content_hash"] \
+        == written["meta"]["routed_artifacts"]["layout/crypto_rot_top.def"]
+    assert written["meta"]["environment"] == {
+        "backend": "batch", "threads": 16,
+        "remote": {"job_id": "klt-par-stub", "instance_type": "m7i.4xlarge",
+                   "runner_klt_version": "0.10.0"}}, \
+        "the job's identity is carried, its transient state is not"
+    body = written["body"]
+    assert "P-12 (no scan, no key readback) was **not** re-run" in body
+    assert "deferred to #49" in body
+    assert "no regeneration claim" in body
+    assert "This is a **routed** claim and nothing beyond it" in body
+    assert "the fleet runner's klt `0.10.0`" in body
+    assert "SPEF-extracted: True" in body
+
+    (tmp_path / "layout/crypto_rot_top.gds").unlink()
+    with pytest.raises(SystemExit) as refused:
+        mod.main()
+    assert refused.value.code == 1
+    assert "the routed GDS is not staged at layout/crypto_rot_top.gds" \
+        in capsys.readouterr().err
+
+
+def test_the_route_record_refuses_a_run_that_stopped_before_the_route(
+        tmp_path, monkeypatch, capsys):
+    mod = _pnr_record_module()
+    monkeypatch.setattr(mod, "REPO", tmp_path)
+    fixture = tmp_path / "run"
+    fixture.mkdir()
+    (fixture / "freshness.txt").write_text("check-fresh: fresh (stub)\n")
+    (fixture / "pnr.json").write_text(json.dumps(
+        {"status": "ok", "stage_reached": "cts"}))
+    monkeypatch.setattr(sys, "argv", [
+        "make_record.py", "--route", "--out-dir", str(fixture),
+        "--pdk-root", str(tmp_path / "pdk")])
+    with pytest.raises(SystemExit) as refused:
+        mod.main()
+    assert refused.value.code == 1
+    assert "did not complete through route (status 'ok', stage_reached 'cts')" \
+        in capsys.readouterr().err
+
+
 def test_the_record_writer_holds_no_second_file_hasher():
     src = (REPO / "flow/pnr/crypto_rot_top/make_record.py").read_text()
     assert "hashlib" not in src
