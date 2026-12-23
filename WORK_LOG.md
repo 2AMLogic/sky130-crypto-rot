@@ -11,6 +11,7 @@ triage role. Entries are grouped by date, newest first.
 
 ### 2026-12-22
 
+- **PR #433**: chore(loom): resync installed Loom to v0.20.165
 - **PR #430**: chore(loom): resync installed Loom to v0.20.164
 
 ### 2026-12-21
@@ -386,11 +387,4 @@ triage role. Entries are grouped by date, newest first.
 - **Issue #43** (closed): T1 item 1 (design sources): AES-128 encrypt/decrypt core RTL, one round per cycle, with FIPS 197 KAT bench
 - **PR #58**: feat(rtl): add HMAC-SHA-256 sequencer around sha256_core
 - **Issue #54** (closed): T1 item 1 (design sources): HMAC-SHA-256 RTL around sha256_core, RFC 4231 KATs (incl. long keys)
-
-### 2026-10-23
-
-- **PR #34**: ci: grade T1 evidence tier with a committed klt signoff record
-- **Issue #32** (closed): T1 item 10: commit a klt signoff block manifest, vendored checklist and signoff CI job as the verdict of record
-- **PR #35**: feat(rtl): SHA-256 hash core with KAT bench, negative control and synthesis record
-- **Issue #33** (closed): RTL: SHA-256 core (one round per cycle, hardware padding, 32-bit byte counter) with a cocotb KAT bench against verification/model/sha256.py
 
