@@ -9,6 +9,13 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-24
+
+- **PR #436**: Bump Repo Skills 0.29.20 -> 0.29.29
+- **PR #441**: verification: re-prove the crypto_rot_top netlist properties on the committed netlist
+- **PR #439**: chore(loom): resync installed Loom to v0.20.176
+- **Issue #437** (closed): Netlist-level formal property records do not cover the committed gate-level netlist
+
 ### 2026-12-23
 
 - **PR #435**: feat: re-pin klt to 0.10.9 and dispatch the full route to the fleet
