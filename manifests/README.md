@@ -163,13 +163,16 @@ klt signoff --attest 10 --inventory manifests/inventories/item-10.json \
 ```
 
 The inventory's audit commands call `npm run test` and `npm run check:reuse`,
-which need `pytest` on the `python3` that `klt` runs under; run `klt` from a
-venv that has both (not bare `uvx`, whose `python3` has no `pytest`). The
-envelope records the hashes of README.md, LICENSE and both workflows, so
-re-attest after editing any of them, then put the envelope's
-`provenance.input.content_hash` in the manifest and regenerate the record.
-All three commands are marked `local_only`, so this re-attest runs them but the
-CI envelope gate below does not (see "Freshness is CI-enforced").
+which need `pytest` on the `python3` they resolve. Since klt 0.10 the
+attestation strips the venv `klt` itself runs from off `PATH` for a declared
+command (klayout-tools#4192), so a venv that has both is not enough on its
+own: the commands see the next `python3` on `PATH`. Run the pinned `klt` from
+one venv with a `pytest`-carrying venv ahead of it on `PATH` (bare `uvx` has
+no `pytest` either). The envelope records the hashes of README.md, LICENSE and
+both workflows, so re-attest after editing any of them, then put the
+envelope's `provenance.input.content_hash` in the manifest and regenerate the
+record. All three commands are marked `local_only`, so this re-attest runs
+them but the CI envelope gate below does not (see "Freshness is CI-enforced").
 
 ## Freshness is CI-enforced
 
