@@ -9,6 +9,11 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-23
+
+- **PR #435**: feat: re-pin klt to 0.10.9 and dispatch the full route to the fleet
+- **Issue #438** (closed): synthesize-envelope.json commits an absolute worktree path where it used to commit a repo-relative one
+
 ### 2026-12-22
 
 - **PR #433**: chore(loom): resync installed Loom to v0.20.165
