@@ -8,8 +8,9 @@
 //   * the gate conditions are 0009 "Gate meanings", over engine busy/ready
 //     outputs, the message serializer (ser_q) and the ladder's own key-load
 //     state (f_loading = keyladder state S_LOAD);
-//   * an "operation" is the RTL header's definition (from #87): an engine busy,
-//     a key-load sequence open, or an HMAC message word being serialized.
+//   * an "operation" is the span record 0013 fixes (the RTL header's
+//     definition, from #87): an engine busy, a key-load sequence open, or an
+//     HMAC message word being serialized.
 // DUT names are used only for what is observed (outputs, fault_cls_q,
 // zcause_q, state_q, the zeroize nets) and for those three state inputs.
 
@@ -20,28 +21,16 @@
     wire [6:0] ref_a   = adr_i[6:0];
 `include "ref_decode.vh"
 
-    // 0009: "HMAC_CTRL with only the CLEAR bit set is exempt". Read here as:
-    // CLEAR set and START clear (SLOT has no effect without START).
-`ifdef P11_LITERAL_CLEAR
-    // The literal reading: the SLOT field bits are not set either.
-    wire ref_clear_only = dat_i[1] & ~dat_i[0] & (dat_i[5:4] == 2'd0);
-`else
+    // 0009: "HMAC_CTRL with only the CLEAR bit set is exempt". 0013: CLEAR
+    // set and START clear; SLOT and the reserved bits are not examined.
     wire ref_clear_only = dat_i[1] & ~dat_i[0];
-`endif
 
-    // FINDING (see the record): 0009 gates AES_DIN (0x12-0x15) on AES busy, the
-    // RTL does not. The proofs exclude exactly that case; the finding_* tasks
-    // (P11_STRICT_AES_DIN) keep it in and fail.
-`ifdef P11_STRICT_AES_DIN
-    wire ref_known_aes_din = 1'b0;
-`else
-    wire ref_known_aes_din = (ref_a >= 7'h12) && (ref_a <= 7'h15);
-`endif
-
+    // ref_g_aes is 0x10-0x15, so an AES_DIN write while AES is busy is
+    // class 3 like an AES_CTRL one (0009 table; the F1 fix, #449).
     wire ref_c1 = ref_sel & (ref_hi | ~ref_defined);
     wire ref_c2 = ref_wr & ~ref_hi & ref_ro;
     wire ref_c3 = ref_wr & ~ref_hi &
-                  ( (ref_g_aes  & aes_busy & ~ref_known_aes_din)
+                  ( (ref_g_aes  & aes_busy)
                   | (ref_g_hmac & hmac_busy & ~((ref_a == REF_HMAC_CTRL) & ref_clear_only))
                   | (ref_g_feed & (ser_q | ~hmac_in_ready))
                   | (ref_g_kdf  & kdf_busy)
@@ -50,6 +39,9 @@
     wire ref_c4 = ref_rd & ~ref_hi & ref_wo;
     wire ref_viol = ref_c1 | ref_c2 | ref_c3 | ref_c4;
 
+    // the operation span of 0013, edges included: no engine busy, no load
+    // open and nothing serializing means no operation, in the cycle of a
+    // command write as in the first cycle after one
     wire ref_op = aes_busy | hmac_busy | kdf_busy | drbg_busy | f_loading | ser_q;
     reg  ref_seen;    // a violation was already refused in the current operation
     wire ref_second = ref_viol & ref_seen & ref_op;
@@ -90,7 +82,8 @@
         p11_1_refused_zero:  assert (dat_o == 32'd0);
     end
     // ...and nothing else is refused (so the monitor and the block agree on
-    // what a violation is, which statements 3-5 rely on).
+    // what a violation is, which statements 3-5 rely on): the CLEAR exemption
+    // included, an abort the block must accept while HMAC is busy.
     always @* if (rst_n && err_o) p11_1_only_violations: assert (ref_viol);
     always @(posedge clk) if (f_step) begin
         if ($past(ref_c1)) p11_1_fault_cls1: assert (fault_cls_q[0]);
@@ -138,37 +131,23 @@
 `endif
 
 `ifdef P11_5
-    // Statement 5: a single violation outside a key load does not zeroize.
+    // Statement 5: a single violation outside a key load does not zeroize,
+    // for every master: back-to-back accesses included, and a violation in
+    // the first cycle after an operation in which one was already refused
+    // (ref_seen & ~ref_op is that cycle). No assumption is placed on stb_i.
     wire f_single = ref_viol & ~f_loading & ~(ref_seen & ref_op);
-    // the master of 0005 drops stb_i for one cycle after each transfer
-    reg f_sel_d;
-    initial f_sel_d = 1'b0;
-    always @(posedge clk) f_sel_d <= ref_sel;
-    always @* if (f_sel_d) assume (!stb_i);
-`ifndef P11_NO_GUARD
-    // Qualification (see the record): once an operation in which a violation
-    // was refused ends, two cycles without an access, and no new operation
-    // beginning in the second.
-    wire f_end = ref_seen & ~ref_op;
-    reg  f_tail;
-    initial f_tail = 1'b0;
-    always @(posedge clk) f_tail <= rst_n & f_end;
-    always @* if (f_end || f_tail) assume (!ref_sel);
-    always @* if (f_tail) assume (!ref_op);
-`endif
     always @(posedge clk) if (f_step && $past(f_single)) begin
         p11_5_no_reload: assert (zrun_q == ($past(zrun_q) == 2'd0 ? 2'd0 : $past(zrun_q) - 2'd1));
         p11_5_no_zcause: assert (!zcause_q[2] || $past(zcause_q[2]));
         p11_5_no_fault_z: assert (state_q != 3'd5 || $past(state_q) == 3'd5);
     end
 `ifndef P11_NO_INV
-    // induction strengthening: under the qualification, the block remembers a
-    // violation only when the monitor does, in the guard cycles, or in the one
-    // cycle after a transfer, where the master cannot access
+    // induction strengthening: the block's window flag and the monitor's
+    // count agree, so the block escalates exactly when the monitor requires
     always @* if (rst_n) begin
         p11_5_inv_load: assert (f_inv_load);
         p11_5_inv_seen: assert (!ref_seen || fault_q);
-        p11_5_inv_fault: assert (!fault_q || ref_seen || f_tail || f_sel_d);
+        p11_5_inv_fault: assert (!fault_q || ref_seen);
     end
 `endif
 `endif
@@ -195,5 +174,11 @@
         cov_recovery:   cover (f_was_fault && state_q == 3'd1);
         cov_single_no_zeroize: cover ($past(ref_viol, 2) && !zr && !zcause_q[2] && state_q == 3'd1);
         cov_clear_exempt: cover ($past(ack_o && we_i && adr_i == 16'h0020 && dat_i[1:0] == 2'b10 && hmac_busy));
+        // CLEAR with SLOT set is the same abort (0013)
+        cov_clear_slot_exempt: cover ($past(ack_o && we_i && adr_i == 16'h0020 && dat_i[1:0] == 2'b10 && dat_i[5:4] != 2'd0 && hmac_busy));
+        cov_aes_din_busy: cover ($past(err_o && we_i && adr_i == 16'h0012 && aes_busy) && fault_cls_q[2]);
+        // the trailing edge of 0013: a violation in the first cycle after an
+        // operation that already had one is a first violation
+        cov_after_op_no_zeroize: cover ($past(ref_viol && ref_seen && !ref_op) && !zr && !zcause_q[2]);
     end
 `endif

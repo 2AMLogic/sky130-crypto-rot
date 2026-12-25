@@ -1,9 +1,9 @@
 # p11.sby -- P-11 on the bus front end (issue #444). Sources are staged by gen.py.
 #   p1..p6        the six statements (mode prove: BMC + k-induction, unbounded)
 #   cover         non-vacuity
-#   neg_*         a defect that must make the matching property fail
-#   finding_*     a property under a stricter reading of the spec text; FAILS on
-#                 this RTL (reported, not adjusted away)
+#   neg_*         a defect that must make the matching property fail; the
+#                 aes_din / window / clear controls restore the three defects
+#                 #449 closed (record 0013)
 [tasks]
 p1 p
 p2 two p
@@ -19,10 +19,11 @@ neg_p3_second ctl
 neg_p4_keyload ctl
 neg_p5_always ctl
 neg_p6_unstick ctl
-finding_p1_aes_din ctl
-finding_p4_aes_din ctl
-finding_p1_literal_clear ctl
-finding_p5_window ctl
+neg_p1_aes_din ctl
+neg_p4_aes_din ctl
+neg_p5_window ctl
+neg_p1_clear_exempt ctl
+neg_p1_clear_wide ctl
 
 [options]
 cover: mode cover
@@ -50,10 +51,11 @@ neg_p3_second: read_verilog -formal -sv -DP11_NO_INV -DP11_ESC -DP11_ESC_TRIGGER
 neg_p4_keyload: read_verilog -formal -sv -DP11_NO_INV -DP11_ESC -DP11_ESC_TRIGGER=ref_inload top_keyload.v
 neg_p5_always: read_verilog -formal -sv -DP11_NO_INV -DP11_5 top_always.v
 neg_p6_unstick: read_verilog -formal -sv -DP11_NO_INV -DP11_6 top_unstick.v
-finding_p1_aes_din: read_verilog -formal -sv -DP11_NO_INV -DP11_1 -DP11_STRICT_AES_DIN top_clean.v
-finding_p4_aes_din: read_verilog -formal -sv -DP11_NO_INV -DP11_ESC -DP11_ESC_TRIGGER=ref_inload -DP11_STRICT_AES_DIN top_clean.v
-finding_p1_literal_clear: read_verilog -formal -sv -DP11_NO_INV -DP11_1 -DP11_LITERAL_CLEAR top_clean.v
-finding_p5_window: read_verilog -formal -sv -DP11_NO_INV -DP11_5 -DP11_NO_GUARD top_clean.v
+neg_p1_aes_din: read_verilog -formal -sv -DP11_NO_INV -DP11_1 top_aesdin.v
+neg_p4_aes_din: read_verilog -formal -sv -DP11_NO_INV -DP11_ESC -DP11_ESC_TRIGGER=ref_inload top_aesdin.v
+neg_p5_window: read_verilog -formal -sv -DP11_NO_INV -DP11_5 top_window.v
+neg_p1_clear_exempt: read_verilog -formal -sv -DP11_NO_INV -DP11_1 top_clearx.v
+neg_p1_clear_wide: read_verilog -formal -sv -DP11_NO_INV -DP11_1 top_clearwide.v
 read_verilog -formal -sv keyladder_f.v hmac_abstract.v engines_abstract.v
 ~two: prep -flatten -top crypto_rot_top
 two: prep -flatten -top p11_miter
@@ -87,6 +89,10 @@ top_second.v
 top_keyload.v
 top_always.v
 top_unstick.v
+top_aesdin.v
+top_window.v
+top_clearx.v
+top_clearwide.v
 keyladder_f.v
 hmac_abstract.v
 engines_abstract.v

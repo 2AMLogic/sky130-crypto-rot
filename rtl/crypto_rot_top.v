@@ -16,21 +16,24 @@
 // cyc_i && stb_i and the master drops stb_i the next cycle. adr_i is a word
 // address; any bit above [6] makes the access undefined (class 1). Violation
 // classes (section 5): 1 undefined address, 2 write to a read-only register,
-// 3 write while the addressed engine is busy (per the 0009 Gate column;
-// HMAC_CTRL with only the CLEAR bit set is exempt), 4 read of a write-only
-// location. Every refused access returns err_o with dat zero, sets the
-// matching FAULT_CLS bit and the ERROR pending bit, and never reaches the
-// engine.
+// 3 write while the addressed engine is busy (per the 0009 Gate column,
+// AES_DIN included; HMAC_CTRL with CLEAR set and START clear is exempt
+// whatever SLOT holds, record 0013), 4 read of a write-only location. Every
+// refused access returns err_o with dat zero, sets the matching FAULT_CLS bit
+// and the ERROR pending bit, and never reaches the engine.
 //
 // Operation model (section 5 escalation; this is the definition #87 states
-// against the bus front end): an operation is the span in which an engine is
-// busy, a key-load sequence is open, or an HMAC message word is being
-// serialized. The first violation inside an operation sets FAULT status and
-// is refused; a SECOND violation inside the same operation, or ANY violation
-// while a key-load sequence is open, escalates: every key slot and the DRBG
-// state are zeroized and STATE = FAULT_ZEROIZED until a software ZEROIZE.
-// The engine command registers are AES_CTRL, HMAC_CTRL, HMAC_MSG_CTL,
-// HMAC_MSG_DATA, KDF_CTRL, KEY_LOAD and DRBG_CTRL.
+// against the bus front end, and record 0013 fixes its edges): an operation
+// is the span in which an engine is busy, a key-load sequence is open, or an
+// HMAC message word is being serialized. The first violation inside an
+// operation sets FAULT status and is refused; a SECOND violation inside the
+// same operation, or ANY violation while a key-load sequence is open,
+// escalates: every key slot and the DRBG state are zeroized and STATE =
+// FAULT_ZEROIZED until a software ZEROIZE. The window is that span exactly:
+// it opens when an engine, the ladder's load state or the serializer reports
+// busy, not at the command write, and it closes when the last of them is
+// done, so a violation in the first cycle after an operation is a first
+// violation whatever was refused inside it.
 //
 // Zeroize (section 5): the zeroize level ZR is asserted by reset (rs2 low),
 // the synchronized TRNG alarm, the software ZEROIZE command (CTRL bit 0: a
@@ -218,10 +221,13 @@ module crypto_rot_top (
     // ------------------------------------------------------------------
     // violation classes (0009 "Section 5 violation classes are decidable")
     // ------------------------------------------------------------------
+    // HMAC_CTRL CLEAR exemption (0009, record 0013): CLEAR set and START
+    // clear. SLOT and the reserved bits are not looked at: without START they
+    // have no effect, so the write is the abort and is accepted while busy.
     wire hmac_clear_only = wr & d_hmac_ctrl & dat_i[1] & ~dat_i[0];
     wire cls1 = sel & (hi | ~defined);
     wire cls2 = wr & defined & acc_ro;
-    wire cls3 = (wr & d_aes_ctrl & aes_busy)
+    wire cls3 = (wr & (d_aes_ctrl | d_aes_din) & aes_busy)
               | (wr & d_hmac_ctrl & hmac_busy & ~hmac_clear_only)
               | (wr & (d_msg_ctl | d_msg_data) & (ser_active | ~hmac_in_ready))
               | (wr & d_kdf_ctrl & kdf_busy)
@@ -244,11 +250,14 @@ module crypto_rot_top (
     // operation window and escalation (see header)
     // ------------------------------------------------------------------
     wire eng_busy = aes_busy | hmac_busy | kdf_busy | drbg_busy;
-    wire cmd_wr = hit & wr & (d_aes_ctrl | d_hmac_ctrl | d_kdf_ctrl | d_drbg_ctrl
-                            | d_msg_ctl | d_msg_data | d_key_load);
-    wire op_now = eng_busy | load_seq_q | ser_active | cmd_wr;
-    reg  fault_q;                      // a violation inside the current operation
-    wire escalate_now = viol & (fault_q | (load_seq_q & kdf_busy));
+    wire key_load_open = load_seq_q & kdf_busy;   // the ladder is in its load state
+    wire op_now = eng_busy | key_load_open | ser_active;
+    // fault_q is set by a refused violation while an operation is on and
+    // cleared on the first clock edge with none on, so it is still high in
+    // the cycle after the operation ends. It counts only while an operation
+    // is on NOW: that cycle is then inside the same operation.
+    reg  fault_q;                      // a violation was refused in this operation
+    wire escalate_now = viol & op_now & (fault_q | key_load_open);
     always @(posedge clk or negedge rst_n)
         if (!rst_n)            fault_q <= 1'b0;
         else if (escalate_now) fault_q <= 1'b0;

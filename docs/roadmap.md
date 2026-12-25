@@ -39,8 +39,9 @@ milestone are still ahead.
   - P-1: bounded only at the key-ladder boundary (RTL depth 24, netlist depth 10); at the bus it
     is not re-proven on the full netlist. P-3 is not claimed as a separate proof. A P-10 proof does
     not exist on RTL or netlist. P-13 (netlist-to-RTL equivalence) is not started.
-  - P-11: proven on RTL only, engines abstracted, except an `AES_DIN` write while AES is busy and
-    a qualified single-violation statement (`verification/records/bus-fault-formal/`, #449).
+  - P-11: proven on RTL only, engines abstracted, with no exception: the three the first record
+    named (#449) are closed by the RTL and decision record 0013
+    (`verification/records/bus-fault-formal/`, #444).
 - **Gate-level simulation**: the AES and SHA-256 vectors pass on the `klt synthesize` netlists
   (`aes-core-sim-synth`, `sha256-core-sim-synth` records, #179 closed).
 - **TRNG interface**: `drbg_top` passes against the sibling's RTL at the `reuse.lock.json` pin
@@ -107,9 +108,8 @@ The remaining items depend on results from those checks.
   The November 21 CTS run measured 1.8092 mm^2 core. Re-setting the row is a spec change with a decision
   record; no issue exists for it (see Open direction questions).
 - **Bus-level and remaining properties.** P-11 has a recorded RTL proof with the engines
-  abstracted and named exceptions (`verification/records/bus-fault-formal/`, #444); the RTL and
-  spec differences it found are #449. P-1 at the bus, P-4 (#445) and P-10 (#443) have no recorded
-  proof.
+  abstracted and no exception (`verification/records/bus-fault-formal/`, #444 and #449). P-1 at
+  the bus, P-4 (#445) and P-10 (#443) have no recorded proof.
 - **P-13, sequential equivalence of netlist to RTL.** Does `klt equiv` scale to the full design
   with its key schedule? If not, the properties are re-run on each netlist rather than carried
   (spec, P-13). After routing this includes the post-route netlist.

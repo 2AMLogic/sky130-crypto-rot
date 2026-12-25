@@ -70,7 +70,7 @@ def once(text: str, old: str, new: str) -> str:
 KEEP = ("rs1 rs2 g1 g2 a1 a2 alarm_d load_seq_q aes_req_q aes_dec_q aes_done_s "
         "aes_deny_s aes_done_d aes_slot_q aes_din_q hmac_req_q hmac_deny_s macv_d "
         "hmac_slot_q ctl_nb_q ctl_last_q ctl_empty_q ser_wq ser_iq ser_q ctx_q "
-        "kdf_done_s kdf_err_s kdf_errc_s drbg_done_s drbg_err_s irq_mask_q "
+        "kdf_done_s kdf_err_s kdf_errc_s drbg_done_s drbg_err_s drbg_gen_s irq_mask_q "
         "irq_done_q irq_alarm_q f_kl").split()
 # f_doc, most significant first. The last DOC_FREE bits may differ after any
 # refused access (bit 0 is the fault-window flag); the rest only on escalation.
@@ -132,10 +132,21 @@ MUTANTS = {
     "datgate": ("assign dat_o = viol ? 32'd0 : rdata;", "assign dat_o = rdata;"),
     "cmdpath": ("wire cmd_derive  = kdf_ctrl_wr & dat_i[0];",
                 "wire cmd_derive  = wr & d_kdf_ctrl & dat_i[0];"),
-    "second": ("viol & (fault_q | (load_seq_q & kdf_busy));", "viol & (load_seq_q & kdf_busy);"),
-    "keyload": ("viol & (fault_q | (load_seq_q & kdf_busy));", "viol & fault_q;"),
-    "always": ("viol & (fault_q | (load_seq_q & kdf_busy));", "viol;"),
+    "second": ("wire escalate_now = viol & op_now & (fault_q | key_load_open);",
+               "wire escalate_now = viol & op_now & key_load_open;"),
+    "keyload": ("wire escalate_now = viol & op_now & (fault_q | key_load_open);",
+                "wire escalate_now = viol & op_now & fault_q;"),
+    "always": ("wire escalate_now = viol & op_now & (fault_q | key_load_open);", "wire escalate_now = viol;"),
     "unstick": ("ST_FAULT_Z:    if (sw_zeroize_wr)", "ST_FAULT_Z:    if (sw_zeroize_wr || !viol)"),
+    # the three defects #449 closed (record 0013), each restored on its own
+    "aesdin": ("wire cls3 = (wr & (d_aes_ctrl | d_aes_din) & aes_busy)",
+               "wire cls3 = (wr & d_aes_ctrl & aes_busy)"),
+    "window": ("wire escalate_now = viol & op_now & (fault_q | key_load_open);",
+               "wire escalate_now = viol & (fault_q | key_load_open);"),
+    "clearx": ("wire hmac_clear_only = wr & d_hmac_ctrl & dat_i[1] & ~dat_i[0];",
+               "wire hmac_clear_only = 1'b0;"),
+    "clearwide": ("wire hmac_clear_only = wr & d_hmac_ctrl & dat_i[1] & ~dat_i[0];",
+                  "wire hmac_clear_only = wr & d_hmac_ctrl & dat_i[1];"),
 }
 
 

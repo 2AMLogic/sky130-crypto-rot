@@ -62,7 +62,8 @@ from the table so this list is checked.
 
 - `AES`: the `aes_core` `busy` output is high.
 - `HMAC`: the `hmac_sha256` `busy` output is high. `HMAC_CTRL` with only the
-  `CLEAR` bit set is exempt (abort must work while busy).
+  `CLEAR` bit set is exempt (abort must work while busy): `CLEAR` set and
+  `START` clear, whatever `SLOT` holds (0013).
 - `HMAC-FEED`: a message word is still being serialized into `in_data`, or
   `HMAC_STATUS.MSG_READY` (`in_ready`) is low for any other reason, including
   no operation having been started. This reuses class 3; no fifth class is
@@ -234,6 +235,6 @@ write to `STATUS` is class 2; an access to an unmapped offset between windows
 - The "second violation within one operation" escalation in section 5 is
   observed through `FAULT_CLS` and `ZCAUSE` bit 2; this record does not
   define "operation" more tightly than section 5 does. #87 states that
-  definition against the bus front end.
+  definition against the bus front end, and 0013 fixes its edges.
 - A passing lint is a table-consistency claim only. It is not a security
   claim; P-1..P-4 and P-11 are separate properties.
