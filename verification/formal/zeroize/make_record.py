@@ -150,30 +150,24 @@ def judge_net(r: dict) -> str | None:
 
 def survivors(stage: Path, task: str, layout: list[tuple[str, int, int]]) -> list[str]:
     """The P-10 registers that are nonzero in the last cycle of a failing
-    trace, read from sby's VCD (f_key's last value)."""
+    trace, read from sby's VCD (f_key's last value; a VCD binary value drops
+    its leading zeros, so it is padded back to the declared width)."""
     vcds = sorted((stage / f"p10_{task}" / "engine_0").glob("trace*.vcd"))
     if not vcds:
         return []
-    text = vcds[0].read_text().splitlines()
-    ident, value = None, None
-    for line in text:
-        if line.startswith("$var wire") and line.rstrip().endswith("f_key") or (
-                ident is None and line.startswith("$var wire") and " f_key " in line):
-            parts = line.split()
-            if "f_key" in parts:
-                ident = parts[3]
-        elif ident and line.startswith("b") and line.split()[1:2] == [ident]:
-            value = line.split()[0][1:]
+    ident, width, value = None, None, None
+    for line in vcds[0].read_text().splitlines():
+        parts = line.split()
+        if line.startswith("$var wire") and "f_key" in parts:
+            ident, width = parts[3], int(parts[2])
+        elif ident and line.startswith("b") and parts[1:2] == [ident]:
+            value = parts[0][1:]
     if ident is None or value is None:
         return []
-    bits = value.replace("x", "0")
-    width = len(bits)
+    bits = value.replace("x", "0").rjust(width, "0")
     out = []
     for name, pos, w in layout:
-        lo, hi = pos, pos + w - 1
-        if hi >= width:
-            continue
-        if any(bits[width - 1 - b] == "1" for b in range(lo, hi + 1)):
+        if any(bits[width - 1 - b] == "1" for b in range(pos, pos + w)):
             out.append(name)
     return out
 
