@@ -94,8 +94,14 @@ def collect(d: Path, task: str) -> dict:
     log = (d / "logfile.txt").read_text()
     r["failed"] = sorted(set(re.findall(r"Assert failed in \w+: (\w+)", log)))
     r["reached"] = len(set(re.findall(r"Reached cover statement in step \d+ at \S+: (p10_cov_\w+)", log)))
-    r["trace"] = any((d / "engine_0").glob("trace*.vcd"))
+    # smtbmc writes a VCD trace; the abc engines (aigsmt none) an AIGER witness
+    r["trace"] = any((d / "engine_0").glob("trace*.vcd")) or any((d / "engine_0").glob("trace*.aiw"))
     r["steps"] = sby_steps_checked(log)
+    eng = d / "engine_0" / "logfile.txt"
+    if r["steps"] is None and eng.exists():
+        m = re.search(r"was asserted in frame (\d+)", eng.read_text())
+        if m:
+            r["steps"] = int(m.group(1))
     # the k at which the induction closed: the last step it tried before its pass
     ind = log.split("engine_0.induction:")[-1] if "engine_0.induction:" in log else ""
     tried = re.findall(r"Trying induction in step (\d+)", ind)
@@ -152,7 +158,7 @@ def survivors(stage: Path, task: str, layout: list[tuple[str, int, int]]) -> lis
     """The P-10 registers that are nonzero in the last cycle of a failing
     trace, read from sby's VCD (f_key's last value; a VCD binary value drops
     its leading zeros, so it is padded back to the declared width)."""
-    vcds = sorted((stage / f"p10_{task}" / "engine_0").glob("trace*.vcd"))
+    vcds = sorted((stage / f"p10_run_{task}" / "engine_0").glob("trace*.vcd"))
     if not vcds:
         return []
     ident, width, value = None, None, None
@@ -192,11 +198,11 @@ def main() -> int:
     sby_text = (HERE_DIR / "p10.sby").read_text()
     tasks = [ln.split()[0] for ln in
              sby_text.split("[tasks]\n")[1].split("\n[options]")[0].splitlines() if ln.strip()]
-    ok = sorted(tasks) == sorted(EXPECT) and covers == len(layout)
+    ok = sorted(tasks) == sorted(EXPECT) and covers == len(gen.COVERS_REAL)
     if not ok:
         print("p10.sby [tasks] and EXPECT disagree, or the covers do not match the list")
 
-    runs = [collect(st / f"p10_{t}", t) for t in EXPECT]
+    runs = [collect(st / f"p10_run_{t}", t) for t in EXPECT]
     print("zeroize (P-10) formal:")
     for r in runs:
         why = judge(r, covers)
@@ -214,7 +220,7 @@ def main() -> int:
     net = []
     net_finding = False
     if (nst / "bind.txt").exists():
-        net = [collect(nst / f"p10_{t}", t) for t in NET_EXPECT]
+        net = [collect(nst / f"p10_net_run_{t}", t) for t in NET_EXPECT]
         print("netlist attempt:")
         for r in net:
             why = judge_net(r)
