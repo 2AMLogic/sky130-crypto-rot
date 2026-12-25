@@ -9,7 +9,7 @@ The synthesis request itself is the pre-existing
 
 | File | What it is |
 |---|---|
-| `crypto_rot_top_synth.v` | the netlist (89196 instances, `tt_025C_1v80`, pre-P&R). Not hand-edited: regenerate, never patch. |
+| `crypto_rot_top_synth.v` | the netlist (89265 instances, `tt_025C_1v80`, pre-P&R). Not hand-edited: regenerate, never patch. |
 | `synthesize-envelope.json` | the `klt synthesize` response of the run that produced the committed netlist (its `netlist_sha256` pins the netlist; `run_id`/scratch paths are that run's provenance, not reproducible). |
 | `flow-log.ys` | the synthesis script that run recorded (a copy of the response's `run_script_path` artifact): the flow log the P-12 scan/DFT check reads. |
 | `check-fresh.sh` | the freshness check: re-runs the committed request and byte-compares against the committed netlist. Exit `0` fresh, `3` stale (the `klt netlist --check` convention), other = hard error. This is the `derived` check of `manifests/inventories/item-1.json`. |
