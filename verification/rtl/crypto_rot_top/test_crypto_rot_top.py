@@ -132,6 +132,28 @@ class Bus:
     async def read(self, addr):
         return await self.xfer(0, addr)
 
+    async def write_then_read(self, waddr, data, raddr):
+        """A write and a read on consecutive cycles, no idle cycle between.
+        Returns (write err, read data)."""
+        d = self.d
+        await FallingEdge(d.clk)
+        d.cyc_i.value = 1
+        d.stb_i.value = 1
+        d.we_i.value = 1
+        d.adr_i.value = waddr
+        d.dat_i.value = data
+        await RisingEdge(d.clk)
+        werr = bit(d.err_o)
+        await FallingEdge(d.clk)
+        d.we_i.value = 0
+        d.adr_i.value = raddr
+        await RisingEdge(d.clk)
+        rdata = bit(d.dat_o)
+        await FallingEdge(d.clk)
+        d.cyc_i.value = 0
+        d.stb_i.value = 0
+        return werr, rdata
+
 
 class Top:
     """Shared helpers: reset, stub, status polling, engine operations."""
@@ -298,6 +320,40 @@ class Top:
                 return None, "DOUT read faulted"
             out += w.to_bytes(4, "big")
         return out, None
+
+    async def aes_dout(self):
+        out = []
+        for i in range(4):
+            w, e = await self.bus.read(AES_DOUT + i)
+            self.check(e == 0, "AES_DOUT read faulted")
+            out.append(w)
+        return from_words(out)
+
+    async def aes_start_watch(self, value, when):
+        """Write AES_CTRL, then read AES_STATUS from the very next cycle until
+        the operation ends: DONE must be 0 on every read that is BUSY or
+        precedes it, and 1 afterwards."""
+        err, st = await self.bus.write_then_read(AES_CTRL, value, AES_STATUS)
+        self.check(err == 0, f"{when}: start faulted")
+        self.check(st & 0x6 == 0, f"{when}: first AES_STATUS read {st:#x}")
+        busy_seen = 0
+        for _ in range(5_000):
+            st, _ = await self.bus.read(AES_STATUS)
+            if st & 1:
+                busy_seen += 1
+                self.check(st == 1, f"{when}: AES_STATUS {st:#x} while busy")
+            elif busy_seen:
+                break
+            else:
+                self.check(st == 0, f"{when}: AES_STATUS {st:#x} before busy")
+        self.check(busy_seen > 0, f"{when}: never busy")
+        for _ in range(3):                 # sticky, and a read does not clear
+            st, _ = await self.bus.read(AES_STATUS)
+            self.check(st == 2, f"{when}: AES_STATUS {st:#x} after completion")
+
+    async def irq_done(self):
+        v, _ = await self.bus.read(IRQ_PEND)
+        return v & 1
 
     async def feed_gap(self):
         """Let the serializer drain: the FEED gate refuses a word written while
@@ -731,6 +787,68 @@ async def test_kats(dut):
     await clear_faults(t)
 
     assert not t.fails, "first failing check: " + t.fails[0]
+
+
+@cocotb.test()
+async def test_aes_done(dut):
+    """AES_STATUS.DONE is sticky only until the next START (0009; #446)."""
+    t = Top(dut)
+    await t.reset()
+    key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
+    t.check(await t.kdf_load(0, 0b0001, key + bytes(16)) is None, "load slot 0")
+    for i, w in enumerate(words(FIPS_PT)):
+        await t.bus.write(AES_DIN + i, w)
+    want = model_aes.encrypt_block(key, FIPS_PT)
+    start = 0 << 4 | 1                     # slot 0, encrypt
+    denied = 0 << 4 | 1 << 1 | 1           # slot 0 is encrypt-only
+
+    # back to back: each operation hides the previous DONE and raises its own
+    for n in ("first", "second", "third"):
+        await t.bus.write(IRQ_PEND, 1)
+        t.check(await t.irq_done() == 0, f"{n}: IRQ_PEND.DONE did not clear")
+        await t.aes_start_watch(start, f"{n} operation")
+        t.check(await t.aes_dout() == want, f"{n}: AES_DOUT")
+        t.check(await t.irq_done() == 1, f"{n}: IRQ_PEND.DONE not raised")
+        await t.bus.write(IRQ_PEND, 1)
+        await t.cycles(20)
+        t.check(await t.irq_done() == 0, f"{n}: IRQ_PEND.DONE raised twice")
+
+    # denied start: DENY, no DONE, no interrupt; AES_DOUT keeps the last
+    # permitted result (the core is not restarted)
+    err, st = await t.bus.write_then_read(AES_CTRL, denied, AES_STATUS)
+    t.check(err == 0 and st & 0x2 == 0, f"denied: first read {err} {st:#x}")
+    for _ in range(40):
+        st, _ = await t.bus.read(AES_STATUS)
+        t.check(st == 4, f"denied: AES_STATUS {st:#x}")
+    t.check(await t.irq_done() == 0, "denied: IRQ_PEND.DONE raised")
+    t.check(await t.aes_dout() == want, "denied: AES_DOUT changed")
+    await t.aes_start_watch(start, "operation after a denied start")
+
+    # a START written on the very cycle the previous operation completes.
+    # Writes while busy are refused (one class 3 violation per operation, no
+    # escalation), so the first accepted delay is that cycle.
+    for delay in range(100):
+        await clear_faults(t)
+        t.check(await t.bus.write(AES_CTRL, start) == 0, "sweep: start faulted")
+        await t.cycles(delay)
+        err, st = await t.bus.write_then_read(AES_CTRL, start, AES_STATUS)
+        if not err:
+            t.check(st & 0x2 == 0, f"start at completion: first read {st:#x}")
+            for _ in range(100):
+                st, _ = await t.bus.read(AES_STATUS)
+                if not st & 1:
+                    break
+                t.check(st == 1, f"start at completion: {st:#x} while busy")
+            t.check(st == 2, f"start at completion: ends {st:#x}")
+            break
+        await t.poll_clear(AES_STATUS, 1, 100)
+    else:
+        t.check(False, "sweep never got a start accepted")
+    t.check(delay > 0, "sweep never saw a busy refusal")
+
+    for v in t.drain_proto():
+        t.check(False, v)
+    assert not t.fails, "first failing check: " + t.fails[0] + " | " + "; ".join(t.fails)
 
 
 @cocotb.test()

@@ -305,6 +305,7 @@ module crypto_rot_top (
     wire aes_denied   = aes_req_q & rel_deny;
     wire aes_swallow  = aes_req_q & ~rel_deny & aes_busy;   // see header
     wire aes_start    = aes_req_q & ~rel_deny & ~aes_busy;
+    wire aes_done_ev  = aes_done & ~aes_done_d;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -312,6 +313,11 @@ module crypto_rot_top (
             aes_done_s <= 1'b0; aes_deny_s <= 1'b0; aes_done_d <= 1'b0;
         end else begin
             aes_done_d <= aes_done;
+            // DONE is set by the completion edge, not by the core's level
+            // flag: aes_done stays high until the core accepts the next start,
+            // and indefinitely after a denied one. The clears below follow, so
+            // a START or zeroize on the completion cycle wins.
+            if (aes_done_ev) aes_done_s <= 1'b1;
             if (zr) begin
                 aes_req_q  <= 1'b0;
                 aes_done_s <= 1'b0;
@@ -326,11 +332,8 @@ module crypto_rot_top (
                 aes_req_q <= 1'b0;
                 if (aes_denied || aes_swallow) aes_deny_s <= 1'b1;
             end
-            if (aes_done) aes_done_s <= 1'b1;
         end
     end
-
-    wire aes_done_ev = aes_done & ~aes_done_d;
 
     // AES_DIN window (0x12-0x15, WO): word 0 is the most significant
     always @(posedge clk) begin
