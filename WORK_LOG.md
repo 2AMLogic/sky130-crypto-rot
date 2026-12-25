@@ -9,6 +9,13 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-25
+
+- **PR #450**: Prove P-11 on the bus front end; report where the RTL and the spec differ
+- **PR #452**: verification: drop the hand-kept self-test list from the CI model row
+- **Issue #444** (closed): Prove P-11: a bus violation exposes no key material and the defined escalation zeroizes
+- **Issue #432** (closed): Drop the hand-kept self-test list from the CI model row in verification/README.md (operator decision)
+
 ### 2026-12-24
 
 - **PR #436**: Bump Repo Skills 0.29.20 -> 0.29.29
