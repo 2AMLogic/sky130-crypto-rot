@@ -1,0 +1,115 @@
+# p10.sby -- P-10 on crypto_rot_top (issue #443). Sources are staged by gen.py
+# (scratch copies of the RTL with observation ports; no file under rtl/ is
+# edited). run.sh substitutes @REAL@ (_f: the real datapath), @ABS@ (_fa: the
+# same copies with the AES/SHA-256 round functions unconstrained; every
+# register, control path and clear branch is the real RTL) and, for the
+# clear-removed controls, @REALM@ (the real-datapath aes_core copy whose
+# state_q keeps its value through zeroize).
+#   prove             the two statements on the real datapath, mode prove (BMC
+#                     from reset + k-induction): the claim
+#   prove_abstract    the same on the round-abstracted copies: a cross-check
+#   cover             vacuity, round-abstracted model, and
+#   cover_real        vacuity, real datapath: every register of p10_covers.v
+#                     (those a slot release, a derivation start or a seed word
+#                     loads) nonzero by a loaded path within the depth. A
+#                     formal cover is tractable only to this depth here; the
+#                     registers a whole hash, derivation or DRBG instantiate
+#                     loads are witnessed in simulation (vacuity_tb.v)
+#   neg_sw            TOP_NEG_ZEROIZE (the ladder's zeroize input disconnected):
+#   neg_esc             slots must survive a software ZEROIZE / an escalation /
+#   neg_alarm           an alarm -- each with the other sources assumed away
+#   neg_*_clear       u_aes.state_q's clear removed: it must survive each of
+#                     the four events, reset included (TOP_NEG_ZEROIZE cannot
+#                     show the reset case: the ladder also clears on !rst_n)
+#   neg_early_direct  the response claimed in the zr cycle: bound 1 is tight
+#   neg_early_reg     the response claimed one cycle after zr: bound 2 is tight
+[tasks]
+prove
+prove_abstract
+cover
+cover_real
+neg_sw ctl
+neg_esc ctl
+neg_alarm ctl
+neg_reset_clear ctl
+neg_sw_clear ctl
+neg_esc_clear ctl
+neg_alarm_clear ctl
+neg_early_direct ctl
+neg_early_reg ctl
+
+[options]
+timeout 1500
+prove: mode prove
+prove: depth 12
+prove_abstract: mode prove
+prove_abstract: depth 12
+cover: mode cover
+cover: depth @COVER_DEPTH@
+cover_real: mode cover
+cover_real: depth @COVER_DEPTH@
+ctl: mode bmc
+ctl: depth @CTL_DEPTH@
+
+[engines]
+smtbmc z3
+
+[script]
+# The DUT sources are read WITHOUT -formal: read_verilog -formal also defines the
+# FORMAL macro, which would switch on the RTL's own `ifdef FORMAL assertions
+# (P-7/P-8 in ctr_drbg); those are proven from reset elsewhere and are not
+# one-step inductive from an arbitrary state, so they would fail the induction.
+# The (* anyseq *) abstraction is honoured regardless. Only the wrapper, which
+# carries the assertions, is read with -formal.
+# -DTOP_NEG_ZEROIZE is an RTL define and goes with the DUT; the P10_* defines
+# belong to the wrapper.
+prove: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+prove: read_verilog -formal -sv fv_p10.v
+prove_abstract: read_verilog -sv sha256_core@ABS@.v hmac_sha256@ABS@.v keyladder@ABS@.v aes_core@ABS@.v ctr_drbg@ABS@.v trng_if@ABS@.v drbg_top@ABS@.v crypto_rot_top@ABS@.v
+prove_abstract: read_verilog -formal -sv fv_p10.v
+cover: read_verilog -sv sha256_core@ABS@.v hmac_sha256@ABS@.v keyladder@ABS@.v aes_core@ABS@.v ctr_drbg@ABS@.v trng_if@ABS@.v drbg_top@ABS@.v crypto_rot_top@ABS@.v
+cover: read_verilog -formal -sv -DP10_COVER -DP10_CLEAN_INIT fv_p10.v
+cover_real: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+cover_real: read_verilog -formal -sv -DP10_COVER -DP10_CLEAN_INIT fv_p10.v
+neg_sw: read_verilog -sv -DTOP_NEG_ZEROIZE sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_sw: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_NO_RESET -DP10_NO_ALARM -DP10_NO_ESC fv_p10.v
+neg_esc: read_verilog -sv -DTOP_NEG_ZEROIZE sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_esc: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_NO_RESET -DP10_NO_ALARM -DP10_NO_SW fv_p10.v
+neg_alarm: read_verilog -sv -DTOP_NEG_ZEROIZE sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_alarm: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_NO_RESET -DP10_NO_SW -DP10_NO_ESC fv_p10.v
+neg_reset_clear: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REALM@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_reset_clear: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_NO_ALARM -DP10_NO_SW -DP10_NO_ESC fv_p10.v
+neg_sw_clear: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REALM@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_sw_clear: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_NO_RESET -DP10_NO_ALARM -DP10_NO_ESC fv_p10.v
+neg_esc_clear: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REALM@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_esc_clear: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_NO_RESET -DP10_NO_ALARM -DP10_NO_SW fv_p10.v
+neg_alarm_clear: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REALM@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_alarm_clear: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_NO_RESET -DP10_NO_SW -DP10_NO_ESC fv_p10.v
+neg_early_direct: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_early_direct: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_EARLY_DIRECT fv_p10.v
+neg_early_reg: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_early_reg: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_EARLY_REG fv_p10.v
+prep -flatten -top fv_p10
+
+[files]
+sha256_core_fa.v
+sha256_core_f.v
+hmac_sha256_fa.v
+hmac_sha256_f.v
+keyladder_fa.v
+keyladder_f.v
+aes_core_fa.v
+aes_core_f.v
+aes_core_fam.v
+aes_core_fm.v
+ctr_drbg_fa.v
+ctr_drbg_f.v
+trng_if_fa.v
+trng_if_f.v
+drbg_top_fa.v
+drbg_top_f.v
+crypto_rot_top_fa.v
+crypto_rot_top_f.v
+fv_p10.v
+p10_defs.vh
+p10_covers.v
