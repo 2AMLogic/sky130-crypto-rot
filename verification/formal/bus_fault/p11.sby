@@ -38,7 +38,7 @@ ctl: depth 16
 # with the default encoding z3
 # does not finish the miter's base case (p2, neg_p2_cmdpath) at step 8 -- more
 # than 20 minutes, no result -- where the earlier record's design did. With
-# this encoding every task meets its expectation; p2 proves in about 5 min (#449).
+# this encoding every task meets its expectation; p2 proves in about 4 min (#449).
 smtbmc --stbv z3
 
 [script]
