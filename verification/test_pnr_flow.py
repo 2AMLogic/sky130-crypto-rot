@@ -1,4 +1,4 @@
-"""Tests for the crypto_rot_top place-and-route runner and record generator.
+"""Tests for the crypto_rot_top place-and-route runner and record generator (issue #295).
 
 The runner tests exercise the real run.sh with stub tools. They check that
 netlist freshness is verified before klt runs, the CTS request resolves the
