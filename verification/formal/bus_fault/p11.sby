@@ -34,7 +34,12 @@ ctl: mode bmc
 ctl: depth 16
 
 [engines]
-smtbmc z3
+# --stbv (each module's state as a bit vector, not an uninterpreted sort):
+# with the default encoding z3
+# does not finish the miter's base case (p2, neg_p2_cmdpath) at step 8 -- more
+# than 20 minutes, no result -- where the earlier record's design did. With
+# this encoding every task meets its expectation; p2 proves in about 5 min (#449).
+smtbmc --stbv z3
 
 [script]
 p1: read_verilog -formal -sv -DP11_1 top_clean.v
