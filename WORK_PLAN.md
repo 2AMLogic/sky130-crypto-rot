@@ -4,7 +4,7 @@ This snapshot records GitHub labels at the time shown below. The Guide regenerat
 the region between the markers. For project milestones, see the [roadmap](docs/roadmap.md).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-24T13:31:15Z (snapshot; compare against live labels)_
+_Generated: 2026-12-25T04:30:43Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -27,7 +27,7 @@ _None._
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-_None._
+- **#432**: Drop the hand-kept self-test list from the CI model row in verification/README.md (operator decision)
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -60,10 +60,11 @@ Issues carrying `loom:curated`.
 - **#3**: Track the gap to T1 (klayout-tools design-evidence-tiers.md) *(curated)*
 - **#47**: T1 item 2 (layout): routed crypto_rot_top GDS from a committed klt place-and-route flow *(curated)*
 - **#296**: T1 item 5, functional half: commit the klt functional-verification JSON report for the top-level suite (needs no layout) *(curated)*
+- **#445**: Prove P-4: engine results reach the bus only through valid result windows and permitted slots *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#432**: Drop the hand-kept self-test list from the CI model row in verification/README.md (operator decision) *(hermit)* *(held)*
+_None._
 
 ## Epics
 
@@ -76,12 +77,12 @@ _None._
 | Operator merge-risk holds | 0 |
 | Very important | 1 |
 | Important | 0 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
 | In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 7 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 3 |
-| Architect / Hermit proposals | 1 |
+| Curated | 4 |
+| Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
