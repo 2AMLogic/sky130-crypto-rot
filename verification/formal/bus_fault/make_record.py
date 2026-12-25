@@ -48,7 +48,7 @@ EXPECT = {
     "p2": ("PASS", None, "statement 2: refused access has no effect beyond fault/status bits"),
     "p3": ("PASS", None, "statement 3: second violation in an operation zeroizes"),
     "p4": ("PASS", None, "statement 4: violation during a key load zeroizes"),
-    "p5": ("PASS", None, "statement 5: single violation outside a key load does not (qualified)"),
+    "p5": ("PASS", None, "statement 5: a single violation outside a key load does not zeroize (no qualification)"),
     "p6": ("PASS", None, "statement 6: FAULT_ZEROIZED left only by ZEROIZE or reset"),
     "cover": ("PASS", None, "non-vacuity"),
     "neg_p1_faultcls": ("FAIL", "p11_1_fault_cls1", "`TOP_NEG_FAULT` build (undefined address not recorded)"),
