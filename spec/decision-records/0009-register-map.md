@@ -50,7 +50,7 @@ names the existing block ports the location is wired to.
 | 0x44-0x4B | KDF_CTX[0..7] | WO | KDF | `cmd_ctx` |
 | 0x4C | KEY_LOAD | WO | KDF-LOAD | `ld_valid`, `ld_data` |
 | 0x60 | DRBG_CTRL | WO | DRBG | `req_inst`, `req_reseed`, `req_gen`, `gen_bits` |
-| 0x61 | DRBG_STATUS | RO | - | `busy`, `done`, `err`, `seeded`, `reseed_required`, `alarm_zeroized`, `blk_valid` |
+| 0x61 | DRBG_STATUS | RO | - | `busy`, `done`, `err`, `seeded`, `reseed_required`, `alarm_zeroized` |
 | 0x62-0x65 | DRBG_OUT[0..3] | RO | - | `blk_data` |
 
 Every word address not in the table (0x06-0x0F, 0x1A-0x1F, 0x24-0x27,
@@ -163,9 +163,10 @@ address decode state carries key. It is write-only and has no readback.
 3 generate), [26:16] `GEN_BITS`. `DRBG_STATUS` (0x61, RO): bit 0 `BUSY`,
 bit 1 `DONE` (sticky until the next command), [3:2] `ERR` (`err`: 0 ok,
 1 not instantiated, 2 reseed required, 3 bad size), bit 4 `SEEDED`, bit 5
-`RESEED_REQUIRED`, bit 6 `ALARM_ZEROIZED`, bit 7 `BLK_VALID`. `DRBG_OUT`
-(0x62-0x65, RO) is the most recent generated block, `blk_data`, zero while
-`BLK_VALID` is low; reading does not consume it.
+`RESEED_REQUIRED`, bit 6 `ALARM_ZEROIZED`, bit 7 `BLK_VALID` (sticky: the
+last accepted `DRBG_CTRL` command was a generate and it completed with `ERR`
+= 0; record 0012). `DRBG_OUT` (0x62-0x65, RO) is that generate's block,
+`blk_data`, zero while `BLK_VALID` is low; reading does not consume it.
 
 ### Per-window statement: what each location can return
 
@@ -174,7 +175,7 @@ bit 1 `DONE` (sticky until the next command), [3:2] `ERR` (`err`: 0 ok,
 | `STATUS`, `IRQ_*`, `FAULT_CLS`, `ZCAUSE`, `*_STATUS` | control and status flags only: slot valid/locked bits and error codes, no value derived from a key |
 | `AES_DOUT` | `block_out`: AES engine output only (P-4); zero until `done` |
 | `HMAC_MAC` | `mac`: HMAC engine output only (P-4); zero until `mac_valid` |
-| `DRBG_OUT` | the latest generate block: DRBG engine output only (P-4); never `Key`, `V` or the seed (P-1, P-2); zero until `BLK_VALID` |
+| `DRBG_OUT` | the latest generate block: DRBG engine output only (P-4); never `Key`, `V` or the seed (P-1, P-2); zero while `BLK_VALID` is low (0012) |
 | `AES_DIN`, `AES_CTRL`, `HMAC_*` inputs, `KDF_CTRL`, `KDF_CTX`, `KEY_LOAD`, `DRBG_CTRL`, `CTRL` | write-only: a read is class 4, zero with `err_o` |
 
 No location returns key, seed or DRBG state: the lint in
