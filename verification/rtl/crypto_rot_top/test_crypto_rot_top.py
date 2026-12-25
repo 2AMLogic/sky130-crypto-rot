@@ -394,6 +394,43 @@ class Top:
             out += w.to_bytes(4, "big")
         return out, None
 
+    async def drbg_window(self):
+        """(DRBG_STATUS.BLK_VALID, the four DRBG_OUT words as bytes)."""
+        out = []
+        for i in range(4):
+            w, e = await self.bus.read(DRBG_OUT + i)
+            self.check(e == 0, "DRBG_OUT read faulted")
+            out.append(w)
+        st, _ = await self.bus.read(DRBG_STATUS)
+        return st >> 7 & 1, from_words(out)
+
+    async def drbg_window_closed(self, when):
+        valid, out = await self.drbg_window()
+        self.check(valid == 0, f"BLK_VALID high {when}")
+        self.check(out == bytes(16), f"DRBG_OUT not zero {when}: {out.hex()}")
+
+    async def drbg_window_open(self, block, when):
+        """Read twice: BLK_VALID is sticky and a read does not consume."""
+        for _ in range(2):
+            valid, out = await self.drbg_window()
+            self.check(valid == 1, f"BLK_VALID low {when}")
+            self.check(out == block, f"DRBG_OUT wrong {when}: {out.hex()}")
+
+    async def drbg_command_closes(self, value, when):
+        """Write DRBG_CTRL and check the window on every poll until DONE."""
+        self.check(await self.bus.write(DRBG_CTRL, value) == 0, f"{when}: faulted")
+        busy_seen = 0
+        for _ in range(100_000):
+            valid, out = await self.drbg_window()
+            st, _ = await self.bus.read(DRBG_STATUS)
+            if st >> 1 & 1:
+                return st
+            busy_seen += st & 1
+            self.check(valid == 0 and out == bytes(16),
+                       f"window open {when}, before DONE: {valid} {out.hex()}")
+        self.check(False, f"{when}: never finished")
+        return 0
+
     async def sw_zeroize(self):
         if await self.bus.write(CTRL, 1):
             self.check(False, "ZEROIZE write faulted")
@@ -708,8 +745,7 @@ async def test_drbg(dut):
     # generate before instantiate: refused, error 1, no output
     out, why = await t.drbg_generate(128)
     t.check(why == "err 1" and out is None, f"generate before instantiate: {why}")
-    blk, e = await t.bus.read(DRBG_OUT)
-    t.check(e == 0 and blk == 0, f"DRBG_OUT not zero before any generate: {blk:#x}")
+    await t.drbg_window_closed("after a generate refused before instantiate")
     await clear_faults(t)
 
     # GEN_BITS above 128: ERR=3 without starting the core (0009)
@@ -729,24 +765,56 @@ async def test_drbg(dut):
     t.check(e is None, f"instantiate: {e}")
     st, _ = await t.bus.read(STATUS)
     t.check(st & 0x7 == ST_READY and st >> 5 & 1 == 1, f"post-instantiate STATUS {st:#010x}")
+    await t.drbg_window_closed("before the first generate")
     out, why = await t.drbg_generate(128)
     t.check(why is None and out == t.drbg_model.generate(16), f"generate 128: {why}")
-    again = b""
-    for i in range(4):
-        w, _ = await t.bus.read(DRBG_OUT + i)
-        again += w.to_bytes(4, "big")
-    t.check(again == out, "DRBG_OUT read does not consume")
+    await t.drbg_window_open(out, "after completion")
+
+    # a following generate: closed while it runs, then the new block
+    st = await t.drbg_command_closes(128 << 16 | 3, "during a following generate")
+    t.check(st & 1 == 0 and (st >> 2) & 3 == 0, f"following generate: {st:#x}")
+    await t.drbg_window_open(t.drbg_model.generate(16), "after a following generate")
+
+    # every other accepted command closes the window: a refused generate
+    # (oversized at the top level, zero bits in the core) and CMD 0
+    for value, err, when in (((256 << 16) | 3, 3, "after an oversized generate"),
+                             (3, 3, "after a zero-bit generate"),
+                             (0, 0, "after CMD 0")):
+        out, why = await t.drbg_generate(128)
+        t.check(why is None and out == t.drbg_model.generate(16), f"generate {when}: {why}")
+        await t.drbg_window_open(out, "before the closing command")
+        t.check(await t.bus.write(DRBG_CTRL, value) == 0, f"{when}: faulted")
+        await t.cycles(50)
+        st, _ = await t.bus.read(DRBG_STATUS)
+        t.check((st >> 2) & 3 == err, f"{when}: ERR {st:#x}")
+        await t.drbg_window_closed(when)
+    await clear_faults(t)
+    out, why = await t.drbg_generate(128)
+    t.check(why is None and out == t.drbg_model.generate(16), f"generate before reseed: {why}")
+    await t.drbg_window_open(out, "before reseed")
 
     # reseed from 8 fresh words; model agrees
     e = await t.drbg_seed(reseed=True)
     t.check(e is None, f"reseed: {e}")
+    await t.drbg_window_closed("after a following reseed")
     out, why = await t.drbg_generate(128)
     t.check(why is None and out == t.drbg_model.generate(16), f"generate after reseed: {why}")
+
+    # instantiate again: the previous block does not survive it
+    await t.drbg_window_open(out, "before re-instantiate")
+    t.stub.pops.clear()
+    e = await t.drbg_seed()
+    t.check(e is None, f"instantiate over a seeded DRBG: {e}")
+    await t.drbg_window_closed("after a following instantiate")
+    out, why = await t.drbg_generate(128)
+    t.check(why is None and out == t.drbg_model.generate(16), f"generate before zeroize: {why}")
+    await t.drbg_window_open(out, "before zeroize")
 
     # software ZEROIZE: state gone, UNSEEDED, then re-instantiate works
     await t.sw_zeroize()
     st, _ = await t.bus.read(STATUS)
     t.check(not (st >> 5) & 1 and st >> 16 == 0, f"post-zeroize seeded/slots {st:#010x}")
+    await t.drbg_window_closed("after zeroize")
     t.stub.pops.clear()
     e = await t.drbg_seed()
     t.check(e is None, f"re-instantiate after zeroize: {e}")

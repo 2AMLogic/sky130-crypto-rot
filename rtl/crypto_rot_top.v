@@ -151,7 +151,7 @@ module crypto_rot_top (
     wire [3:0]   slot_valid, slot_locked;
     wire         rel_deny;
     wire         drbg_busy, drbg_done, drbg_seeded, drbg_reseed_required,
-                 drbg_alarm_zeroized, drbg_blk_valid;
+                 drbg_alarm_zeroized;
     wire [1:0]   drbg_err;
     wire [127:0] drbg_blk;
 
@@ -507,6 +507,12 @@ module crypto_rot_top (
     // ------------------------------------------------------------------
     reg        drbg_done_s;
     reg [1:0]  drbg_err_s;
+    reg        drbg_gen_s;             // the last accepted command is a generate
+
+    // DRBG_STATUS.BLK_VALID (0012): that generate completed without error.
+    // It gates the DRBG_OUT window, so the block held in drbg_top across a
+    // later command is never readable.
+    wire drbg_blk_ok = drbg_done_s & drbg_gen_s & (drbg_err_s == 2'd0);
 
     wire drbg_ctrl_wr = hit & wr & d_drbg_ctrl;
     wire [1:0]  drbg_cmd  = dat_i[1:0];
@@ -515,10 +521,11 @@ module crypto_rot_top (
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            drbg_done_s <= 1'b0; drbg_err_s <= 2'd0;
+            drbg_done_s <= 1'b0; drbg_err_s <= 2'd0; drbg_gen_s <= 1'b0;
         end else if (zr) begin
-            drbg_done_s <= 1'b0; drbg_err_s <= 2'd0;
+            drbg_done_s <= 1'b0; drbg_err_s <= 2'd0; drbg_gen_s <= 1'b0;
         end else if (drbg_ctrl_wr) begin
+            drbg_gen_s  <= (drbg_cmd == 2'd3);
             drbg_done_s <= drbg_reject;
             drbg_err_s  <= drbg_reject ? 2'd3 : 2'd0;
         end else if (drbg_done) begin
@@ -536,7 +543,7 @@ module crypto_rot_top (
         .busy(drbg_busy), .done(drbg_done), .err(drbg_err),
         .seeded(drbg_seeded), .reseed_required(drbg_reseed_required),
         .alarm_zeroized(drbg_alarm_zeroized),
-        .blk_valid(drbg_blk_valid), .blk_last(), .blk_data(drbg_blk),
+        .blk_valid(), .blk_last(), .blk_data(drbg_blk),
         .trng_clk(trng_clk), .trng_out_data(trng_out_data), .trng_out_valid(trng_out_valid),
         .trng_gated(trng_gated), .trng_startup_done(trng_startup_done), .trng_alarm(trng_alarm),
         .trng_rst_n(trng_rst_n), .trng_out_ready(trng_out_ready),
@@ -651,13 +658,13 @@ module crypto_rot_top (
             7'h48, 7'h49, 7'h4A, 7'h4B: rdata = 32'd0;   // WO
             7'h4C: rdata = 32'd0;                    // WO: reads are class 4
             7'h60: rdata = 32'd0;                    // WO
-            7'h61: rdata = {24'd0, drbg_blk_valid,
+            7'h61: rdata = {24'd0, drbg_blk_ok,
                             drbg_alarm_zeroized, drbg_reseed_required, drbg_seeded,
                             drbg_err_s, drbg_done_s, drbg_busy};
-            7'h62: rdata = drbg_blk[127:96];
-            7'h63: rdata = drbg_blk[95:64];
-            7'h64: rdata = drbg_blk[63:32];
-            7'h65: rdata = drbg_blk[31:0];
+            7'h62: rdata = drbg_blk_ok ? drbg_blk[127:96] : 32'd0;
+            7'h63: rdata = drbg_blk_ok ? drbg_blk[95:64] : 32'd0;
+            7'h64: rdata = drbg_blk_ok ? drbg_blk[63:32] : 32'd0;
+            7'h65: rdata = drbg_blk_ok ? drbg_blk[31:0] : 32'd0;
             default: rdata = 32'd0;                  // undefined: class 1
         endcase
     end
