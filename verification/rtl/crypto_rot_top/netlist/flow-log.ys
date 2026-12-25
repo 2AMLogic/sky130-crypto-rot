@@ -15,10 +15,10 @@ read_verilog rtl/crypto_rot_top.v
 hierarchy -check -top crypto_rot_top
 synth -top crypto_rot_top
 dfflibmap -liberty $PDK_ROOT/ciel/sky130/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib
-tee -q -o flow/build/freshness/crypto_rot_top/.klt/synthesize/run-4cf14c7b909d45bca9fe8e9af099019a/crypto_rot_top_abc.log abc -liberty $PDK_ROOT/ciel/sky130/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib -script flow/build/freshness/crypto_rot_top/.klt/synthesize/run-4cf14c7b909d45bca9fe8e9af099019a/abc_stime_capture.script -constr flow/build/freshness/crypto_rot_top/.klt/synthesize/run-4cf14c7b909d45bca9fe8e9af099019a/crypto_rot_top_abc.constr -dont_use sky130_fd_sc_hd__lpflow_* -dont_use sky130_fd_sc_hd__probe*
+tee -q -o flow/build/freshness/crypto_rot_top/.klt/synthesize/run-bc5ace44a91949678ca21ca116593459/crypto_rot_top_abc.log abc -liberty $PDK_ROOT/ciel/sky130/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib -script flow/build/freshness/crypto_rot_top/.klt/synthesize/run-bc5ace44a91949678ca21ca116593459/abc_stime_capture.script -constr flow/build/freshness/crypto_rot_top/.klt/synthesize/run-bc5ace44a91949678ca21ca116593459/crypto_rot_top_abc.constr -dont_use sky130_fd_sc_hd__lpflow_* -dont_use sky130_fd_sc_hd__probe*
 clean
 setundef -zero
 hilomap -hicell sky130_fd_sc_hd__conb_1 HI -locell sky130_fd_sc_hd__conb_1 LO
 clean
-tee -q -o flow/build/freshness/crypto_rot_top/.klt/synthesize/run-4cf14c7b909d45bca9fe8e9af099019a/crypto_rot_top_stats.json stat -liberty $PDK_ROOT/ciel/sky130/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib -json -top crypto_rot_top
-write_verilog -noattr flow/build/freshness/crypto_rot_top/.klt/synthesize/run-4cf14c7b909d45bca9fe8e9af099019a/crypto_rot_top_synth.v
+tee -q -o flow/build/freshness/crypto_rot_top/.klt/synthesize/run-bc5ace44a91949678ca21ca116593459/crypto_rot_top_stats.json stat -liberty $PDK_ROOT/ciel/sky130/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib -json -top crypto_rot_top
+write_verilog -noattr flow/build/freshness/crypto_rot_top/.klt/synthesize/run-bc5ace44a91949678ca21ca116593459/crypto_rot_top_synth.v
