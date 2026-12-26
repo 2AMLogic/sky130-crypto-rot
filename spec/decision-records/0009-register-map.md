@@ -60,15 +60,14 @@ from the table so this list is checked.
 
 ### Gate meanings (class 3, write while the addressed engine is busy)
 
-- `AES`: the `aes_core` `busy` output is high, or a `START` is pending: one
-  was written on the previous cycle and the ladder has not yet answered it.
-  The decision cycle of a start belongs to that start alone; a second
-  `START` written there is refused before it reaches the ladder, so it
-  cannot change the slot or direction of the start in flight (#454).
-- `HMAC`: the `hmac_sha256` `busy` output is high, or a `START` is pending
-  as for `AES`. `HMAC_CTRL` with only the `CLEAR` bit set is exempt (abort
-  must work while busy, and on the cycle after a `START` it aborts that
-  operation).
+- `AES`: the `aes_core` `busy` output is high. For `AES_CTRL` only, the gate
+  also applies during the decision cycle of a pending `START` (the cycle
+  after the accepted `START` write). Refusing a second `START` before it
+  reaches the ladder preserves the pending request's slot and direction
+  (#454). For `AES_DIN`, the gate is the core's `busy` output.
+- `HMAC`: the `hmac_sha256` `busy` output is high or `HMAC_CTRL` has a
+  pending `START`, as for `AES_CTRL`. A `HMAC_CTRL` write with the `CLEAR`
+  bit set and `START` clear is exempt so it can abort during either cycle.
 - `HMAC-FEED`: a message word is still being serialized into `in_data`, or
   `HMAC_STATUS.MSG_READY` (`in_ready`) is low for any other reason, including
   no operation having been started. This reuses class 3; no fifth class is

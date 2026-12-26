@@ -16,11 +16,11 @@
 // cyc_i && stb_i and the master drops stb_i the next cycle. adr_i is a word
 // address; any bit above [6] makes the access undefined (class 1). Violation
 // classes (section 5): 1 undefined address, 2 write to a read-only register,
-// 3 write while the addressed engine is busy, a start of it pending included
-// (per the 0009 Gate column; HMAC_CTRL with only the CLEAR bit set is
-// exempt), 4 read of a write-only location. Every refused access returns
-// err_o with dat zero, sets the matching FAULT_CLS bit and the ERROR pending
-// bit, and never reaches the engine.
+// 3 write while the addressed engine is busy (per the 0009 Gate column).
+// This includes a pending START for AES_CTRL and HMAC_CTRL, with HMAC
+// CLEAR alone exempt. Class 4 is a read of a write-only location. A refused
+// access returns err_o with dat zero, sets the matching FAULT_CLS bit and
+// the ERROR pending bit, and never reaches the engine.
 //
 // Operation model (section 5 escalation; this is the definition #87 states
 // against the bus front end): an operation is the span in which an engine is
@@ -168,8 +168,8 @@ module crypto_rot_top (
 
     // Engine start requests in flight: a CTRL START write latches its slot
     // and direction here for the decision cycle one cycle later (Engine
-    // sequencing). A pending start is part of its engine's busy for the
-    // class 3 gate, so these are declared before the gate.
+    // sequencing). The class 3 gate uses these flags for CTRL writes, so
+    // they are declared before the gate.
     reg  aes_req_q, hmac_req_q;
 
     // key-load window state (a KDF-LOAD-gate and escalation input)
@@ -235,12 +235,12 @@ module crypto_rot_top (
     wire hmac_clear_only = wr & d_hmac_ctrl & dat_i[1] & ~dat_i[0];
     wire cls1 = sel & (hi | ~defined);
     wire cls2 = wr & defined & acc_ro;
-    // A CTRL START is gated for the whole of its engine's operation window:
-    // from the write that latches the request, through the decision cycle
-    // (aes_req_q / hmac_req_q), for as long as the core is busy. On the
-    // decision cycle the engine's own busy has not risen yet, and a second
-    // START accepted there would lend its slot and direction to the start
-    // in flight.
+    // Gate CTRL writes on the decision cycle (aes_req_q / hmac_req_q)
+    // as well as while the core is busy. On the decision cycle the
+    // engine's own busy has not risen yet. Refusing the second CTRL
+    // write keeps the first start's slot and direction. The pending
+    // START flags are specific to the CTRL gates. HMAC CLEAR alone
+    // can still abort on the decision cycle or while the core is busy.
     wire cls3 = (wr & d_aes_ctrl & (aes_busy | aes_req_q))
               | (wr & d_hmac_ctrl & (hmac_busy | hmac_req_q) & ~hmac_clear_only)
               | (wr & (d_msg_ctl | d_msg_data) & (ser_active | ~hmac_in_ready))
