@@ -34,6 +34,7 @@ EXPERIMENT = "bus-fault-formal"
 INPUTS = (
     "rtl/crypto_rot_top.v",
     "rtl/keyladder/keyladder.v",
+    "verification/check_regmap.py",
     "verification/formal/keyladder/hmac_abstract.v",
     "spec/decision-records/0009-register-map.md",
     "spec/key-isolation-properties.md",
@@ -59,7 +60,6 @@ EXPECT = {
     "finding_p1_aes_din": ("FAIL", "p11_1_refused_", "F1: AES_DIN write while AES busy is accepted (statement 1)"),
     "finding_p4_aes_din": ("FAIL", "p11_esc_zr", "F1: the same write during a key load does not zeroize (statement 4)"),
     "finding_p5_window": ("FAIL", "p11_5_no_", "F2: a first violation after an operation ends can zeroize (statement 5)"),
-    "finding_p1_literal_clear": ("FAIL", "p11_1_refused_", "F3: CLEAR with a nonzero SLOT is exempt while HMAC is busy"),
 }
 
 
@@ -153,7 +153,7 @@ def main() -> int:
         return ("| Task | What | Result | Depth | Failed assertions / covers |\n"
                 "|---|---|---|---|---|\n" + "\n".join(row(r) for r in runs if pred(r["task"])))
 
-    body = f"""- **Claim**: the P-11 statements of issue #444 on the bus front end of `rtl/crypto_rot_top.v`, RTL only (the spec marks P-11 R), with the engines abstracted, and **with the exceptions F1-F3 below**. These properties show the zeroize level and the lifecycle state, **not that the slots are cleared** (P-10, #443, is separate). Not full bus non-interference (P-1). No netlist claim, no security, certification or side-channel claim.
+    body = f"""- **Claim**: P-11 from #444 on the RTL bus front end with abstract engines and the qualifications F1 and F2 below. The escalation proofs check the zeroize level and lifecycle state. P-10 (#443) separately checks that the slots clear.
 - **Design provenance**: RTL, read by the pinned Yosys at the revision above. No file under `rtl/` is edited; `gen.py` splices observation ports and `props.vh` into scratch copies under `flow/build/`, and builds each mutant from a scratch copy.
 - **Run configuration** ({{timestamp}}): `./scripts/setup-env.sh --tools-only` then `./verification/formal/bus_fault/run.sh --record`; engine `smtbmc z3`. Bus inputs, root key, TRNG pins and (after four reset cycles) `rst_n` are free.
 
@@ -175,14 +175,14 @@ The properties were not changed to fit the RTL. Each of these tasks states the s
 
 - **F1 (RTL gap against 0009).** 0009 gates `AES_DIN` (0x12-0x15) on AES busy. The RTL class-3 term gates `AES_CTRL` but not `AES_DIN`, so such a write returns `ack_o`, updates the input register, sets no `FAULT_CLS` bit and counts toward no escalation, including during a key load. p1 and p4 exclude the case "`AES_DIN` write while AES is busy" from the class-3 definition (p3 and p5 use the same definition). It opens no read path: `AES_DIN` is write-only and the running block sampled its input at `start`.
 - **F2 (escalation window wider than the operation).** The block forgets a violation only on a clock edge with its window (`op_now`) low. So a first refused access in the first cycle after an operation ends still zeroizes, even with a master that drops `stb_i` between transfers, and a command write or a trailing `load_seq_q` can carry the flag further. The direction is an extra zeroize, not a missed one. p5 is proven only under this qualification: the master drops `stb_i` for a cycle after each transfer (0005); once an operation in which an access was refused ends, two cycles carry no access, and no new operation begins in the second.
-- **F3 (wording of the CLEAR exemption).** 0009 says "`HMAC_CTRL` with only the `CLEAR` bit set is exempt". The RTL exempts `CLEAR` with `START` clear, whatever `SLOT` holds. The proofs read the text that way; the literal reading fails.
 
 ## Definitions and assumptions
 
-- **Violation classes** come from the 0009 table (`gen.py` generates the address decode from it) and its "Gate meanings", not from the RTL's `cls1`..`cls4`. The gate and window terms read engine `busy` / `in_ready`, the serializer flag `ser_q` and the key ladder's state `S_LOAD`.
+- The **violation classes** come from the 0009 table (`gen.py` generates the address decode from it) and its "Gate meanings". The gate and window terms read engine `busy` / `in_ready`, the serializer flag `ser_q` and the key ladder's state `S_LOAD`.
+- The monitor tracks a **pending START** from a START write acknowledged on the previous cycle with zeroize low. It applies the pending gate to `AES_CTRL` and `HMAC_CTRL`. A `HMAC_CTRL` write with `CLEAR` set and `START` clear is exempt regardless of `SLOT`, including during the pending cycle (#454).
 - **Operation** is the RTL header's definition (from #87); 0009 and section 5 define it no more tightly: an engine busy, a key-load sequence open (ladder in `S_LOAD`, i.e. `load_seq_q & kdf_busy`), or an HMAC message word being serialized.
 - **Count restart**: the monitor forgets an earlier violation when the operation ends, when it requires an escalation, and when the block is observed to escalate (`escalate_now`), because a zeroize aborts the operation. So after an F2 extra zeroize the next violation counts as a first one.
-- **Window edges** (p3, p4, p6 use free bus inputs, back-to-back accesses included): a violation in the cycle between an accepted AES or HMAC start and `busy` rising is outside an operation by the definition above and is not required to be remembered.
+- The proofs for p3, p4 and p6 allow back-to-back bus accesses. A pending AES or HMAC START by itself falls outside the operation window used to remember violations for escalation.
 - **State exceptions to statements 3 and 4**: with `drbg_alarm_zeroized` high in UNSEEDED, READY or RESEED_REQUIRED the next state is ALARM_ZEROIZED; in RESET the state ignores the escalation. The zeroize level is asserted in both cases.
 - **Three cycles** means at least the three cycles after the triggering access, with reset high; a new escalation or software `ZEROIZE` reloads the count, and reset or the alarm hold the level independently.
 - **Statement 2** compares two copies from the same reset, one of which sees each refused access as an idle bus, up to the first escalation. Bits allowed to differ: `FAULT_CLS`, `IRQ_PEND.ERROR` and the fault-window flag (and, in the cycle after an escalation, the zeroize count, `ZCAUSE` and `STATE`). It does not cover effects after an escalation.
