@@ -856,6 +856,9 @@ async def test_aes_done(dut):
 
     for v in t.drain_proto():
         t.check(False, v)
+    assert not t.fails, "first failing check: " + t.fails[0]
+
+
 @cocotb.test()
 async def test_aes_din_gate(dut):
     """AES_DIN (0x12-0x15) is gated on AES busy (0009 table, 0013; #449).
@@ -1007,6 +1010,26 @@ async def test_hmac_abort(dut):
         t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
                 f"{label}: the abort disturbed the block ({st:#010x})")
         t.check(await t.irq_done() == 0, f"{label}: DONE raised by an aborted operation")
+
+    # -- CLEAR with a word partly serialized: the serializer is dropped too --
+    await clear_faults(t)
+    await open_hmac("partial word")
+    t.check(await t.bus.write(HMAC_MSG_DATA, 0x61626364) == 0, "partial word: MSG_DATA faulted")
+    t.check(await t.bus.write(HMAC_CTRL, 1 << 1) == 0, "partial word: abort refused")
+    await t.cycles(600)
+    # nothing is running, so two violations are two first violations
+    for n in range(2):
+        _, err = await t.bus.read(HMAC_CTRL)        # read of a WO register
+        t.check(err == 1, f"partial word: violation {n} not refused")
+        await t.cycles(4)
+    st, _ = await t.bus.read(STATUS)
+    t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
+            f"partial word: the aborted operation's window stayed open ({st:#010x})")
+    await clear_faults(t)
+    msg = b"after the abort"
+    tag, why = await t.hmac_run(2, msg)
+    t.check(why is None, f"partial word: fresh message after the abort: {why}")
+    t.check(tag == model_hmac(slot2_key, msg), "partial word: MAC of the fresh message")
 
     # -- START with CLEAR while busy: class 3, refused, and nothing is aborted --
     await clear_faults(t)

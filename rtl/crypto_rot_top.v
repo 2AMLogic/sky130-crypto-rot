@@ -418,7 +418,9 @@ module crypto_rot_top (
         if (!rst_n) begin
             ctl_nb_q <= 2'd3; ctl_last_q <= 1'b0; ctl_empty_q <= 1'b0;
             ser_q <= 1'b0; ser_iq <= 2'd0; ser_wq <= 32'd0;
-        end else if (zr) begin
+        end else if (zr || hmac_clear_wr) begin
+            // an accepted abort drops the word in flight and its control with
+            // the core, so no operation window outlives the engine
             ctl_nb_q <= 2'd3; ctl_last_q <= 1'b0; ctl_empty_q <= 1'b0;
             ser_q <= 1'b0; ser_iq <= 2'd0;
         end else begin

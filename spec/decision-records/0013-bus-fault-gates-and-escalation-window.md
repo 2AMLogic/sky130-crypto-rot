@@ -56,6 +56,11 @@ is refused or when the block zeroizes.
    | The first cycle after an operation | no | nothing, whatever was refused inside the operation |
    | The cycle after an accepted command write, before the engine reports busy | no | nothing: a violation here is not carried into the operation that follows |
 
+   The "no" rows hold only when nothing else keeps an operation open: every
+   engine idle, no key-load sequence open and no word being serialized. An
+   operation is the union of these, so a command write or the end of a key
+   load while, say, `aes_core` is still busy is inside it.
+
    Every violation is refused and recorded whatever cycle it is in; the
    table is only about the escalation count. The last two rows are the edges.
    The trailing edge holds for every master. The leading edge takes
