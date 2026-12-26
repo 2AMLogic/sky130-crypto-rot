@@ -16,11 +16,11 @@
 // cyc_i && stb_i and the master drops stb_i the next cycle. adr_i is a word
 // address; any bit above [6] makes the access undefined (class 1). Violation
 // classes (section 5): 1 undefined address, 2 write to a read-only register,
-// 3 write while the addressed engine is busy (per the 0009 Gate column;
-// HMAC_CTRL with only the CLEAR bit set is exempt), 4 read of a write-only
-// location. Every refused access returns err_o with dat zero, sets the
-// matching FAULT_CLS bit and the ERROR pending bit, and never reaches the
-// engine.
+// 3 write while the addressed engine is busy (per the 0009 Gate column).
+// This includes a pending START for AES_CTRL and HMAC_CTRL, with HMAC
+// CLEAR alone exempt. Class 4 is a read of a write-only location. A refused
+// access returns err_o with dat zero, sets the matching FAULT_CLS bit and
+// the ERROR pending bit, and never reaches the engine.
 //
 // Operation model (section 5 escalation; this is the definition #87 states
 // against the bus front end): an operation is the span in which an engine is
@@ -50,13 +50,21 @@
 // FAULT_ZEROIZED on escalation; recovery is a software ZEROIZE -> UNSEEDED.
 //
 // Engine sequencing: an engine CTRL write with START first releases the slot
-// key (the ladder's request pulse); one cycle later the engine start runs
-// only if the ladder did not answer rel_deny -- a denied start never runs,
-// and AES_STATUS/HMAC_STATUS.DENY (sticky until the next CTRL write) says
-// so. If the engine went busy between the CTRL write and the decision cycle
-// (a master issuing two CTRL writes on consecutive cycles), the start is
-// suppressed and DENY latched: no block runs, and nothing is swallowed
-// silently. The KDF command is a single-cycle decode of KDF_CTRL with
+// key (the ladder's request pulse); one cycle later, the decision cycle, the
+// engine start runs only if the ladder did not answer rel_deny -- a denied
+// start never runs, and AES_STATUS/HMAC_STATUS.DENY (sticky until the next
+// CTRL write) says so. The start issued on the decision cycle takes its
+// slot, its direction and therefore its key from the request latched by the
+// write that issued it. A master that does not drop stb_i between transfers
+// can put a second CTRL START on that very cycle, while the engine's own
+// busy is still low: that write is a class 3 violation (a start of the
+// addressed engine is pending), refused with err_o before it reaches the
+// ladder. It can lend neither its slot nor its direction to the start in
+// flight, so no block or MAC runs under a slot its request never named or
+// under the zero key, and the refusal is on the bus (FAULT_CLS, ERROR
+// pending). If an engine is busy at a decision cycle after all, the start
+// is suppressed and DENY latched: nothing is swallowed silently. The KDF
+// command is a single-cycle decode of KDF_CTRL with
 // cmd_ctx from the KDF_CTX words written before it; the key-load window is
 // the ladder's own: KEY_LOAD is accepted only between LOAD_BEGIN and the
 // eighth word. DRBG_CTRL decodes CMD 1/2/3 into the drbg_top request pulses;
@@ -158,6 +166,12 @@ module crypto_rot_top (
     // HMAC message serializer state (a FEED-gate and operation-window input)
     wire ser_active;
 
+    // Engine start requests in flight: a CTRL START write latches its slot
+    // and direction here for the decision cycle one cycle later (Engine
+    // sequencing). The class 3 gate uses these flags for CTRL writes, so
+    // they are declared before the gate.
+    reg  aes_req_q, hmac_req_q;
+
     // key-load window state (a KDF-LOAD-gate and escalation input)
     reg  load_seq_q;
     wire ld_wr_now;    // an accepted KEY_LOAD write this cycle
@@ -221,8 +235,14 @@ module crypto_rot_top (
     wire hmac_clear_only = wr & d_hmac_ctrl & dat_i[1] & ~dat_i[0];
     wire cls1 = sel & (hi | ~defined);
     wire cls2 = wr & defined & acc_ro;
-    wire cls3 = (wr & d_aes_ctrl & aes_busy)
-              | (wr & d_hmac_ctrl & hmac_busy & ~hmac_clear_only)
+    // Gate CTRL writes on the decision cycle (aes_req_q / hmac_req_q)
+    // as well as while the core is busy. On the decision cycle the
+    // engine's own busy has not risen yet. Refusing the second CTRL
+    // write keeps the first start's slot and direction. The pending
+    // START flags are specific to the CTRL gates. HMAC CLEAR alone
+    // can still abort on the decision cycle or while the core is busy.
+    wire cls3 = (wr & d_aes_ctrl & (aes_busy | aes_req_q))
+              | (wr & d_hmac_ctrl & (hmac_busy | hmac_req_q) & ~hmac_clear_only)
               | (wr & (d_msg_ctl | d_msg_data) & (ser_active | ~hmac_in_ready))
               | (wr & d_kdf_ctrl & kdf_busy)
               | (wr & d_kdf_ctx & kdf_busy)
@@ -294,7 +314,7 @@ module crypto_rot_top (
     // ------------------------------------------------------------------
     // AES engine (public aes_core)
     // ------------------------------------------------------------------
-    reg         aes_req_q, aes_dec_q, aes_done_s, aes_deny_s, aes_done_d;
+    reg         aes_dec_q, aes_done_s, aes_deny_s, aes_done_d;
     reg [1:0]   aes_slot_q;
     reg [127:0] aes_din_q;
 
@@ -358,7 +378,7 @@ module crypto_rot_top (
     // ------------------------------------------------------------------
     // HMAC engine (hmac_sha256; slot key only: key_long = 0, key_len = 32)
     // ------------------------------------------------------------------
-    reg         hmac_req_q, hmac_deny_s, macv_d;
+    reg         hmac_deny_s, macv_d;
     reg [1:0]   hmac_slot_q;
     reg [1:0]   ctl_nb_q;          // bytes of the next word, minus one
     reg         ctl_last_q, ctl_empty_q;

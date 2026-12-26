@@ -24,9 +24,9 @@ holds its most significant 32 bits, and byte 0 of a message word is
 `[31:24]`, matching the byte order of the blocks.
 
 The machine-checked table (`verification/check_regmap.py` parses exactly
-these rows). `Gate` names the engine whose busy state refuses a write
-(violation class 3); `-` means the write is never refused for busy. `Ports`
-names the existing block ports the location is wired to.
+these rows). `Gate` names the condition for a class 3 refusal. A `-` means
+the register has no class 3 gate. `Ports` names the existing block ports
+the location is wired to.
 
 | Offset | Name | Access | Gate | Ports |
 |---|---|---|---|---|
@@ -36,7 +36,7 @@ names the existing block ports the location is wired to.
 | 0x03 | IRQ_PEND | W1C | - | `irq_o` |
 | 0x04 | FAULT_CLS | W1C | - | `err_o` |
 | 0x05 | ZCAUSE | W1C | - | `zeroize`, `alarm_zeroized` |
-| 0x10 | AES_CTRL | WO | AES | `start`, `decrypt`, `aes_req`, `aes_dec`, `aes_slot` |
+| 0x10 | AES_CTRL | WO | AES-CTRL | `start`, `decrypt`, `aes_req`, `aes_dec`, `aes_slot` |
 | 0x11 | AES_STATUS | RO | - | `busy`, `done`, `rel_deny` |
 | 0x12-0x15 | AES_DIN[0..3] | WO | AES | `block_in` |
 | 0x16-0x19 | AES_DOUT[0..3] | RO | - | `block_out` |
@@ -61,8 +61,13 @@ from the table so this list is checked.
 ### Gate meanings (class 3, write while the addressed engine is busy)
 
 - `AES`: the `aes_core` `busy` output is high.
-- `HMAC`: the `hmac_sha256` `busy` output is high. `HMAC_CTRL` with only the
-  `CLEAR` bit set is exempt (abort must work while busy).
+- `AES-CTRL`: the `AES` gate applies or a `START` is pending on its
+  decision cycle (the cycle after the accepted `START` write). Refusing a
+  second `START` before it reaches the ladder preserves the pending
+  request's slot and direction (#454).
+- `HMAC`: the `hmac_sha256` `busy` output is high or `HMAC_CTRL` has a
+  pending `START`, as for `AES-CTRL`. A `HMAC_CTRL` write with the `CLEAR`
+  bit set and `START` clear is exempt so it can abort during either cycle.
 - `HMAC-FEED`: a message word is still being serialized into `in_data`, or
   `HMAC_STATUS.MSG_READY` (`in_ready`) is low for any other reason, including
   no operation having been started. This reuses class 3; no fifth class is
@@ -126,14 +131,18 @@ state loss) is observed as `STATUS.TRNG_GATED` and, if it persists,
 
 `AES_CTRL` (0x10, WO): bit 0 `START`, bit 1 `DECRYPT`, [5:4] `SLOT`
 (`aes_slot`). A start whose slot is invalid or whose use-mask forbids the
-direction is denied by the ladder (`rel_deny`); no block runs.
+direction is denied by the ladder (`rel_deny`); no block runs. A `START`
+written on the cycle after a `START` write is class 3: it is refused and
+never reaches the ladder, and the start in flight runs, or is denied, on
+the slot and direction of the write that issued it (#454).
 `AES_STATUS` (0x11, RO): bit 0 `BUSY`, bit 1 `DONE` (sticky until the next
 `START`), bit 2 `DENY` (the last `START` was denied).
 `AES_DIN` (0x12-0x15, WO) is `block_in`, `AES_DOUT` (0x16-0x19, RO) is
 `block_out`, which the core already holds at zero until `done`.
 
 `HMAC_CTRL` (0x20, WO): bit 0 `START`, bit 1 `CLEAR`, [5:4] `SLOT`
-(`hmac_slot`). The key is always a slot key: `key_long` is tied to 0 and
+(`hmac_slot`). A `START` on the cycle after a `START` write is class 3, as
+for `AES_CTRL`. The key is always a slot key: `key_long` is tied to 0 and
 `key_len` to 32 (a shorter key is the same HMAC when zero-extended to 32
 bytes, since HMAC pads the key with zeros). Keys longer than 32 bytes are not
 reachable from the bus in v1. `HMAC_STATUS` (0x21, RO): bit 0 `BUSY`, bit 1

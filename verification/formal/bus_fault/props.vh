@@ -6,12 +6,12 @@
 //   * which address is defined, read-only, write-only and how it is gated comes
 //     from ref_decode.vh, generated from the table in decision record 0009;
 //   * the gate conditions are 0009 "Gate meanings", over engine busy/ready
-//     outputs, the message serializer (ser_q) and the ladder's own key-load
-//     state (f_loading = keyladder state S_LOAD);
+//     outputs, the previous accepted START, the message serializer (ser_q)
+//     and the ladder's own key-load state (f_loading = keyladder state S_LOAD);
 //   * an "operation" is the RTL header's definition (from #87): an engine busy,
 //     a key-load sequence open, or an HMAC message word being serialized.
 // DUT names are used only for what is observed (outputs, fault_cls_q,
-// zcause_q, state_q, the zeroize nets) and for those three state inputs.
+// zcause_q, state_q, the zeroize nets) and for the serializer and ladder state.
 
     wire       ref_sel = cyc_i & stb_i;
     wire       ref_wr  = ref_sel & we_i;
@@ -20,14 +20,21 @@
     wire [6:0] ref_a   = adr_i[6:0];
 `include "ref_decode.vh"
 
-    // 0009: "HMAC_CTRL with only the CLEAR bit set is exempt". Read here as:
-    // CLEAR set and START clear (SLOT has no effect without START).
-`ifdef P11_LITERAL_CLEAR
-    // The literal reading: the SLOT field bits are not set either.
-    wire ref_clear_only = dat_i[1] & ~dat_i[0] & (dat_i[5:4] == 2'd0);
-`else
-    wire ref_clear_only = dat_i[1] & ~dat_i[0];
-`endif
+    // An accepted START is pending for the next cycle unless zeroize
+    // overrides it at the accepting edge.
+    wire ref_start = ref_wr & ~ref_hi & ack_o & dat_i[0] & ~zr;
+    reg ref_aes_pending, ref_hmac_pending;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) begin
+            ref_aes_pending  <= 1'b0;
+            ref_hmac_pending <= 1'b0;
+        end else begin
+            ref_aes_pending  <= ref_start & (ref_a == REF_AES_CTRL);
+            ref_hmac_pending <= ref_start & (ref_a == REF_HMAC_CTRL);
+        end
+
+    // 0009 exempts CLEAR with START clear regardless of SLOT.
+    wire ref_clear_only = (ref_a == REF_HMAC_CTRL) & dat_i[1] & ~dat_i[0];
 
     // FINDING (see the record): 0009 gates AES_DIN (0x12-0x15) on AES busy, the
     // RTL does not. The proofs exclude exactly that case; the finding_* tasks
@@ -42,7 +49,8 @@
     wire ref_c2 = ref_wr & ~ref_hi & ref_ro;
     wire ref_c3 = ref_wr & ~ref_hi &
                   ( (ref_g_aes  & aes_busy & ~ref_known_aes_din)
-                  | (ref_g_hmac & hmac_busy & ~((ref_a == REF_HMAC_CTRL) & ref_clear_only))
+                  | (ref_g_aes_ctrl & (aes_busy | ref_aes_pending))
+                  | (ref_g_hmac & (hmac_busy | ref_hmac_pending) & ~ref_clear_only)
                   | (ref_g_feed & (ser_q | ~hmac_in_ready))
                   | (ref_g_kdf  & kdf_busy)
                   | (ref_g_load & ~f_loading)
@@ -194,6 +202,12 @@
         cov_esc_load:   cover ($past(ref_inload && !ref_seen) && state_q == 3'd5);
         cov_recovery:   cover (f_was_fault && state_q == 3'd1);
         cov_single_no_zeroize: cover ($past(ref_viol, 2) && !zr && !zcause_q[2] && state_q == 3'd1);
-        cov_clear_exempt: cover ($past(ack_o && we_i && adr_i == 16'h0020 && dat_i[1:0] == 2'b10 && hmac_busy));
+        cov_aes_pending: cover ($past(ref_c3 && ref_g_aes_ctrl && ref_aes_pending &&
+                                      !aes_busy && dat_i[0] && err_o) && fault_cls_q[2]);
+        cov_hmac_pending: cover ($past(ref_c3 && ref_g_hmac && ref_hmac_pending &&
+                                       !hmac_busy && dat_i[0] && err_o) && fault_cls_q[2]);
+        cov_clear_busy: cover ($past(ref_wr && !ref_hi && ref_clear_only && hmac_busy && ack_o));
+        cov_clear_pending: cover ($past(ref_wr && !ref_hi && ref_clear_only && ref_hmac_pending &&
+                                        !hmac_busy && dat_i[5:4] != 2'd0 && ack_o));
     end
 `endif
