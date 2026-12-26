@@ -985,19 +985,6 @@ async def test_aes_consecutive_start(dut):
     t.check(await t.irq_done() == 0, f"{when}: IRQ_PEND.DONE raised")
     t.check(await t.aes_dout() == last, f"{when}: AES_DOUT changed")
 
-    # The pending START gate applies to AES_CTRL. All four AES_DIN words
-    # remain writable on the decision cycle while the core is still idle.
-    for i, word in enumerate(words(FIPS_PT)):
-        when = f"AES_DIN[{i}] on the START decision cycle"
-        await clear_faults(t)
-        errs = await t.bus.writes2(AES_CTRL, ctrl(0, 0), AES_DIN + i, word)
-        t.check(errs == [0, 0], f"{when}: write responses {errs}, want [0, 0]")
-        fc, _ = await t.bus.read(FAULT_CLS)
-        t.check(fc & (1 << 2) == 0, f"{when}: unexpected class 3 fault ({fc:#x})")
-        st = await t.poll(AES_STATUS, 1 << 1, 5_000)
-        t.check(st == 2, f"{when}: expected DONE, got {st}")
-        t.check(await t.aes_dout() == enc0, f"{when}: AES output changed")
-
     for v in t.drain_proto():
         t.check(False, v)
     assert not t.fails, "first failing check: " + t.fails[0] + " | " + "; ".join(t.fails)

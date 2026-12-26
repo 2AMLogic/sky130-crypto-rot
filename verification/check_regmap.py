@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DOC = REPO_ROOT / "spec/decision-records/0009-register-map.md"
 ADDR_SPACE = 0x80
 ACCESS = {"RO", "WO", "RW", "W1C"}
-GATES = {"-", "AES", "HMAC", "HMAC-FEED", "KDF", "KDF-LOAD", "DRBG"}
+GATES = {"-", "AES", "AES-CTRL", "HMAC", "HMAC-FEED", "KDF", "KDF-LOAD", "DRBG"}
 KEY_PORTS = {
     "aes_key", "hmac_key", "root_key", "ld_data", "seed",
     "key_in", "key", "lk_data",

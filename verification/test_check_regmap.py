@@ -21,6 +21,13 @@ def test_consistent_table_passes(tmp_path):
     assert _run(tmp_path) == []
 
 
+def test_pending_aes_start_gate_is_specific_to_aes_ctrl():
+    rows = check_regmap.parse_rows(check_regmap.DEFAULT_DOC.read_text())
+    aes_gates = {name: gate for _, _, name, _, gate, _ in rows
+                 if gate in {"AES", "AES-CTRL"}}
+    assert aes_gates == {"AES_CTRL": "AES-CTRL", "AES_DIN[0..3]": "AES"}
+
+
 def test_overlap_is_reported(tmp_path):
     errs = _run(tmp_path, ROWS_OK + "| 0x12 | CLASH | RO | - | `busy` |\n")
     assert any("overlaps" in e for e in errs)

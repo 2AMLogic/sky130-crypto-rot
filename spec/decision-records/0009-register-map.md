@@ -24,9 +24,9 @@ holds its most significant 32 bits, and byte 0 of a message word is
 `[31:24]`, matching the byte order of the blocks.
 
 The machine-checked table (`verification/check_regmap.py` parses exactly
-these rows). `Gate` names the engine whose busy state refuses a write
-(violation class 3); `-` means the write is never refused for busy. `Ports`
-names the existing block ports the location is wired to.
+these rows). `Gate` names the condition for a class 3 refusal. A `-` means
+the register has no class 3 gate. `Ports` names the existing block ports
+the location is wired to.
 
 | Offset | Name | Access | Gate | Ports |
 |---|---|---|---|---|
@@ -36,7 +36,7 @@ names the existing block ports the location is wired to.
 | 0x03 | IRQ_PEND | W1C | - | `irq_o` |
 | 0x04 | FAULT_CLS | W1C | - | `err_o` |
 | 0x05 | ZCAUSE | W1C | - | `zeroize`, `alarm_zeroized` |
-| 0x10 | AES_CTRL | WO | AES | `start`, `decrypt`, `aes_req`, `aes_dec`, `aes_slot` |
+| 0x10 | AES_CTRL | WO | AES-CTRL | `start`, `decrypt`, `aes_req`, `aes_dec`, `aes_slot` |
 | 0x11 | AES_STATUS | RO | - | `busy`, `done`, `rel_deny` |
 | 0x12-0x15 | AES_DIN[0..3] | WO | AES | `block_in` |
 | 0x16-0x19 | AES_DOUT[0..3] | RO | - | `block_out` |
@@ -60,13 +60,13 @@ from the table so this list is checked.
 
 ### Gate meanings (class 3, write while the addressed engine is busy)
 
-- `AES`: the `aes_core` `busy` output is high. For `AES_CTRL` only, the gate
-  also applies during the decision cycle of a pending `START` (the cycle
-  after the accepted `START` write). Refusing a second `START` before it
-  reaches the ladder preserves the pending request's slot and direction
-  (#454). For `AES_DIN`, the gate is the core's `busy` output.
+- `AES`: the `aes_core` `busy` output is high.
+- `AES-CTRL`: the `AES` gate applies or a `START` is pending on its
+  decision cycle (the cycle after the accepted `START` write). Refusing a
+  second `START` before it reaches the ladder preserves the pending
+  request's slot and direction (#454).
 - `HMAC`: the `hmac_sha256` `busy` output is high or `HMAC_CTRL` has a
-  pending `START`, as for `AES_CTRL`. A `HMAC_CTRL` write with the `CLEAR`
+  pending `START`, as for `AES-CTRL`. A `HMAC_CTRL` write with the `CLEAR`
   bit set and `START` clear is exempt so it can abort during either cycle.
 - `HMAC-FEED`: a message word is still being serialized into `in_data`, or
   `HMAC_STATUS.MSG_READY` (`in_ready`) is low for any other reason, including
