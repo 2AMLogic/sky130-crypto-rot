@@ -3,14 +3,14 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 9,
-  "summary": "T1 item 9 (Testbenches shipped): 115/115 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 9 (Testbenches shipped): 117/117 attestation checks passed (klt signoff --attest)",
   "source": "manifests/inventories/item-9.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 115,
-    "passed_count": 115,
+    "check_count": 117,
+    "passed_count": 117,
     "checks": [
       {
         "check": "present",
@@ -25,6 +25,13 @@
         "path": "flow/common/netlist_path.py",
         "passed": true,
         "content_hash": "sha256:9c33411e00a6b9245da6edab7c91c6a990573fb54afb1936333187cd64ee7bec"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "scripts/cold-start-benches.sh",
+        "passed": true,
+        "content_hash": "sha256:62823445122c643438d43f925897d45024e8288f842da789b931fa07ae8182db"
       },
       {
         "check": "present",
@@ -192,7 +199,7 @@
         "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/test_crypto_rot_top.py",
         "passed": true,
-        "content_hash": "sha256:fa794ed8b744d278bd7f581433f4b01487a790c0eed7cb79048bd21c071d035d"
+        "content_hash": "sha256:0cf40296702de01a230682923174b3468b3b2fca29e6774fd16ad8c3511a774f"
       },
       {
         "check": "present",
@@ -426,6 +433,13 @@
         "check": "dependency_binding",
         "role": "testbench",
         "testbench": "flow/common/netlist_path.py",
+        "declared": 0,
+        "passed": true
+      },
+      {
+        "check": "dependency_binding",
+        "role": "testbench",
+        "testbench": "scripts/cold-start-benches.sh",
         "declared": 0,
         "passed": true
       },
@@ -829,7 +843,7 @@
         }
       }
     ],
-    "description": "T1 item 9 (testbenches shipped): the model KATs, the reuse check, the SHA-256, AES, DRBG, HMAC, key-ladder, crypto-rot-top and TRNG-interface RTL benches (whose negative controls are derived at run time by flow/common/core_flow.sh from the positive requests listed here, plus one define each, so no corrupted request is a file in the tree) and the RTL half of the P-7/P-8/P-9 formal run that back the results in verification/records/, and the one cold-start command that reproduces them. The per-task verdict of the formal run is made by verification/formal/make_record.py (its EXPECT table), so it is attested here beside run.sh: an edit to an EXPECT row changes whether the attested bench is reported as meeting its expectation, and the envelope must drift with it. Parts of three record sets are not covered and are named in scripts/cold-start-benches.sh: keyladder-formal (the FORMAL key-ladder bench, whose bounded runs exceed the 1800 s per-command limit of klt signoff --attest), the netlist half of drbg-trng-formal (./verification/formal/run.sh --netlist, the P-7/P-8/P-9 re-proof on the klt synthesize netlists, issue #177, whose six syntheses plus 1500 s per-task solver caps do not fit beside the rest), and smoke-synthesis-sim (retired; its bench is no longer in the tree), while independent-rerun (re-runs of the flows above) has no bench of its own. The cold-start command needs a GitHub credential: the TRNG-interface bench fetches the sibling's RTL at its pinned commit with `gh api`. This list covers the shared bench drivers under flow/common/, not only the per-core files: every verification/rtl/<core>/run.sh sources flow/common/core_flow.sh, so a change to it changes what the listed benches do and must change this attestation too. Correctness and format only; no security claim."
+    "description": "T1 item 9 (testbenches shipped): the model KATs, the reuse check, the SHA-256, AES, DRBG, HMAC, key-ladder, crypto-rot-top and TRNG-interface RTL benches (whose negative controls are derived at run time by flow/common/core_flow.sh from the positive requests listed here, plus one define each, so no corrupted request is a file in the tree) and the RTL half of the P-7/P-8/P-9 formal run that back the results in verification/records/, and the one cold-start command that reproduces them. The per-task verdict of the formal run is made by verification/formal/make_record.py (its EXPECT table), so it is attested here beside run.sh: an edit to an EXPECT row changes whether the attested bench is reported as meeting its expectation, and the envelope must drift with it. Parts of three record sets are not covered and are named in scripts/cold-start-benches.sh: keyladder-formal (the FORMAL key-ladder bench, whose two bounded runs each budget 1500 s), the netlist half of drbg-trng-formal (./verification/formal/run.sh --netlist, the P-7/P-8/P-9 re-proof on the klt synthesize netlists, issue #177, whose six syntheses plus 1500 s per-task solver caps do not fit beside the rest), and smoke-synthesis-sim (retired; its bench is no longer in the tree), while independent-rerun (re-runs of the flows above) has no bench of its own. The cold-start command needs a GitHub credential: the TRNG-interface bench fetches the sibling's RTL at its pinned commit with `gh api`. This list covers the shared bench drivers under flow/common/, not only the per-core files: every verification/rtl/<core>/run.sh sources flow/common/core_flow.sh, so a change to it changes what the listed benches do and must change this attestation too. Correctness and format only; no security claim."
   },
   "provenance": {
     "klt_version": "0.10.9",
@@ -843,7 +857,7 @@
         "path": "manifests/inventories/item-9.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:173f1db6cea5df7f65e99434b71e55d6990becfc240e1cb9ec3b6b5e8899c69f"
+      "content_hash": "sha256:8ac6fb9d2e3f8b0b803e1295dccc109fb03a75786356c74d5ee8e91f911b4754"
     }
   }
 }
