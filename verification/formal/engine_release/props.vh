@@ -33,6 +33,7 @@
     wire [6:0] f_a  = adr_i[6:0];
     wire       f_hi = |adr_i[15:7];
 `include "ref_windows.vh"
+    wire f_drbg_status_rd = f_rd && !f_hi && f_a == REF_DRBG_STATUS;
     wire f_in_window = !f_hi & (ref_w_aes | ref_w_hmac | ref_w_drbg);
 
     // the request monitors of statement 3 and the cover task: a START write
@@ -184,6 +185,9 @@
         end
     end
 
+    always @(posedge clk) if (f_drbg_status_rd)
+        p4_1d_drbg_status_valid: assert (dat_o[7] == f_ok);
+
     wire [2:0]  d_t;     wire d_gen, d_cinst, d_crsd, d_cgen;
     wire [10:0] d_bits;  wire c_done;  wire [1:0] c_err;  wire d_done_q;
     wire [3:0]  c_st;    wire [1:0] c_op;  wire [3:0] c_gtot, c_gcnt;  wire c_bv;
@@ -250,11 +254,13 @@
         s_stb = 1'b1; s_we = 1'b1; s_adr = 16'h60; s_dat = 32'h0;
         if (f_n == 9'd6)        s_dat = 32'h1;
         else if (f_n == 9'd60)  s_dat = 32'h0080_0003;
-        else if (f_n >= 9'd70)  begin s_adr = 16'h62; s_we = 1'b0; end
+        else if (f_n >= 9'd70)  begin s_adr = f_n[0] ? 16'h61 : 16'h62; s_we = 1'b0; end
         else                    begin s_stb = 1'b0; s_we = 1'b0; s_adr = 16'h0; end
     end
-    always @(posedge clk) if (f_step && rst_n)
+    always @(posedge clk) if (f_step && rst_n) begin
+        cov_drbg_status_valid: cover (f_drbg_status_rd && dat_o[7]);
         cov_drbg_read: cover (f_rd && !f_hi && ref_w_drbg && drbg_blk_ok && dat_o != 32'd0);
+    end
 `endif
 
 `ifdef P4_COVER_HMAC

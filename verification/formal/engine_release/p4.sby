@@ -17,6 +17,7 @@ cover_aes r cover
 p1_drbg d prove
 cover_drbg d dcov
 cover_hmac w hcov
+neg_p1_drbgstatus d dctl
 neg_p1_drbgidle d dctl
 neg_p1_drbgblock d dctl
 finding_p3_b2b a ctl
@@ -57,6 +58,7 @@ cover_win: read_verilog -formal -sv -DP4_COVER_WIN top_f.v keyladder_f.v
 cover_req: read_verilog -formal -sv -DP4_COVER_REQ top_f.v keyladder_f.v
 p1_drbg: read_verilog -formal -sv -DP4_1D -DP4_DRBG_REAL top_f.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_abstract.v hmac_abstract.v
 cover_drbg: read_verilog -formal -sv -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_f.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_witness.v hmac_abstract.v
+neg_p1_drbgstatus: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_drbgstatus.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_witness.v hmac_abstract.v
 neg_p1_drbgidle: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_drbgidle.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_witness.v hmac_abstract.v
 neg_p1_drbgblock: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_f.v keyladder_f.v drbg_top_f.v ctr_block.v trng_if_shell.v aes_witness.v hmac_abstract.v
 cover_hmac: read_verilog -formal -sv -DP4_COVER_HMAC -DP4_WITNESS top_f.v keyladder_f.v hmac_rtl.v sha256_witness.v aes_shell.v drbg_abstract.v
@@ -123,6 +125,7 @@ drbg_abstract.v
 miter.v
 props.vh
 top_drbgidle.v
+top_drbgstatus.v
 drbg_top_f.v
 ctr_drbg_f.v
 ctr_block.v

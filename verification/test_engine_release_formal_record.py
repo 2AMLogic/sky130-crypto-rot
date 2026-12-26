@@ -13,6 +13,7 @@ are pinned to each other here so one cannot drift from the others.
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -113,8 +114,31 @@ def test_collect_reads_a_finished_run_and_names_a_missing_one(gen, tmp_path):
 
 
 def test_the_record_claims_no_netlist_proof(gen):
-    """The record must say it is not a netlist proof and name the open DRBG half."""
+    """Keep the RTL scope and the address exceptions explicit."""
     src = (REPO / GENERATOR).read_text()
     assert "Not a netlist proof" in src
     assert "finding_p3_b2b" in src
     assert "0x16-0x19, 0x28-0x2F, 0x62-0x65" in src
+
+
+def test_record_includes_the_observed_start_finding(gen, tmp_path):
+    task = "finding_p3_b2b"
+    assertion = "p4_3f_hmac_denied_sampled"
+    d = tmp_path / f"p4_{task}"
+    d.mkdir()
+    (d / "config.sby").write_text("[options]\nmode bmc\ndepth 27\n")
+    (d / "status").write_text("FAIL 0 1\n")
+    (d / "logfile.txt").write_text(
+        f"Assert failed in crypto_rot_top: {assertion}\n"
+        f"summary: failed assertion crypto_rot_top.{assertion} at props.vh in step 11\n"
+    )
+    row = gen.result_rows([gen.collect(tmp_path, task)])
+    assert row.startswith(f"| `{task}` |")
+    assert f"| FAIL | FAIL | bmc, depth 27 | `{assertion}` (step 11) |" in row
+
+
+def test_latest_record_reports_every_judged_task(gen):
+    records = REPO / "verification/records" / gen.EXPERIMENT / "records"
+    latest = max(records.glob("*.md")).read_text()
+    tasks = re.findall(r"^\| `(\w+)` \|", latest, re.M)
+    assert sorted(tasks) == sorted(gen.EXPECT)

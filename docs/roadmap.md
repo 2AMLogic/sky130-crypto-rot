@@ -41,11 +41,11 @@ milestone are still ahead.
     not exist on RTL or netlist. P-13 (netlist-to-RTL equivalence) is not started.
   - P-11: proven on RTL only, engines abstracted, except an `AES_DIN` write while AES is busy and
     a qualified single-violation statement (`verification/records/bus-fault-formal/`, #449).
-  - P-4: proven on RTL only (`verification/records/engine-release-formal/`, #445). Over free
-    engines: a carrier reaches the bus only at its result window, and a denied start starts no
-    engine, except when a second START lands in the decision cycle. Over the real AES, HMAC and DRBG
-    control with free datapaths: the valid gates, zeroize and `DRBG_OUT` showing the completed
-    generate's block. Not a netlist proof.
+  - P-4 (#445) has a qualified RTL proof. Varying the three engine output ports leaves top-level
+    and key-ladder state equal and affects selected bus reads only within the result windows.
+    The valid gates, zeroize response, software-visible `BLK_VALID` and completed DRBG block
+    are checked with abstract datapaths. START binding has a decision-cycle exception (#462).
+    See `verification/records/engine-release-formal/` for the internal-carrier and netlist limits.
 - **Gate-level simulation**: the AES and SHA-256 vectors pass on the `klt synthesize` netlists
   (`aes-core-sim-synth`, `sha256-core-sim-synth` records, #179 closed).
 - **TRNG interface**: `drbg_top` passes against the sibling's RTL at the `reuse.lock.json` pin
@@ -115,7 +115,7 @@ The remaining items depend on results from those checks.
   abstracted and named exceptions (`verification/records/bus-fault-formal/`, #444); the RTL and
   spec differences it found are #449. P-4 has an RTL proof over abstract engines
   (`verification/records/engine-release-formal/`, #445); its netlist half and the
-  back-to-back START case stay open. P-1 at the bus and P-10 (#443) have no recorded proof.
+  back-to-back START case (#462) stay open. P-1 at the bus and P-10 (#443) have no recorded proof.
 - **P-13, sequential equivalence of netlist to RTL.** Does `klt equiv` scale to the full design
   with its key schedule? If not, the properties are re-run on each netlist rather than carried
   (spec, P-13). After routing this includes the post-route netlist.
