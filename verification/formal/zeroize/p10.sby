@@ -23,6 +23,7 @@
 #                     show the reset case: the ladder also clears on !rst_n)
 #   neg_early_direct  the response claimed in the zr cycle: bound 1 is tight
 #   neg_early_reg     the response claimed one cycle after zr: bound 2 is tight
+#   neg_early_event   zr claimed in the software ZEROIZE write cycle itself
 [tasks]
 prove
 prove_abstract
@@ -37,6 +38,7 @@ neg_esc_clear ctl
 neg_alarm_clear ctl
 neg_early_direct ctl
 neg_early_reg ctl
+neg_early_event ctl
 
 [options]
 timeout 1500
@@ -89,6 +91,8 @@ neg_early_direct: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyla
 neg_early_direct: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_EARLY_DIRECT fv_p10.v
 neg_early_reg: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
 neg_early_reg: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_EARLY_REG fv_p10.v
+neg_early_event: read_verilog -sv sha256_core@REAL@.v hmac_sha256@REAL@.v keyladder@REAL@.v aes_core@REAL@.v ctr_drbg@REAL@.v trng_if@REAL@.v drbg_top@REAL@.v crypto_rot_top@REAL@.v
+neg_early_event: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_EARLY_EVENT fv_p10.v
 prep -flatten -top fv_p10
 
 [files]

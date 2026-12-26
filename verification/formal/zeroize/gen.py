@@ -390,6 +390,51 @@ def check_regs(design: Path) -> None:
         print(f"note: {len(consts)} f_key bits are not flip-flop outputs after optimization")
 
 
+# ---- one register layout for both harnesses ----------------------------------
+Layout = list[tuple[str, int, int]]     # (flat register name, low bit, width)
+
+
+def layout_of(members_msb_first: list[tuple[str, int]]) -> Layout:
+    """The layout of a concatenation, lowest offset first."""
+    out: Layout = []
+    pos = 0
+    for name, w in reversed(members_msb_first):
+        out.append((name, pos, w))
+        pos += w
+    return out
+
+
+def rtl_layout(stage: Path) -> Layout:
+    """The layout of the top's f_key as the staged RTL actually wires it: each
+    module's `assign f_key` is read back and every child port is expanded."""
+    def walk(prefix: str, module: str) -> list[tuple[str, int]]:
+        src = (stage / f"{module}_f.v").read_text()
+        m = re.search(r"assign f_key = \{([^}]*)\};", src)
+        if not m:
+            sys.exit(f"gen.py: no f_key assignment in the staged {module}")
+        children = dict(key_regs.CHILDREN.get(module, ()))
+        out: list[tuple[str, int]] = []
+        for item in (i.strip() for i in m.group(1).split(",")):
+            child = item[2:-4] if item.startswith("f_") and item.endswith("_key") else None
+            if child in children:
+                out += walk(key_regs.flat(prefix, child), children[child])
+            else:
+                out.append((key_regs.flat(prefix, item), key_regs.REGISTERS[module][item][0]))
+        return out
+
+    return layout_of(walk("", "crypto_rot_top"))
+
+
+def check_layout(reference: Layout, other: Layout, what: str) -> None:
+    """Refuse unless every member has the same name, offset and width."""
+    a, b = {n: (p, w) for n, p, w in reference}, {n: (p, w) for n, p, w in other}
+    bad = sorted(n for n in set(a) | set(b) if a.get(n) != b.get(n))
+    if bad or len(reference) != len(other):
+        n = bad[0] if bad else "(duplicate member)"
+        sys.exit(f"gen.py: {what}: f_key layout differs from the RTL harness in {len(bad)} "
+                 f"members, first {n}: (offset, width) RTL {a.get(n)}, {what} {b.get(n)}")
+
+
 # ---- committed netlist ------------------------------------------------------
 def splice_netlist(flat: Path, out: Path) -> dict[str, int]:
     """Bind the P-10 registers in a FLATTENED netlist by their hierarchical
@@ -416,7 +461,11 @@ def splice_netlist(flat: Path, out: Path) -> dict[str, int]:
             sys.exit(f"gen.py: netlist register {name} has {int(decl[0]) + 1} bits, the RTL declares {w}")
         bound[name] = w
     key_w, reg_w = widths("crypto_rot_top")[0], widths("drbg_top")[0]
-    names = [n for n, _ in key_regs.regs_of(key_regs.KEY) + key_regs.regs_of(key_regs.SCRATCH)]
+    # the RTL harness's order (most significant first), NOT the table's KEY-then-
+    # SCRATCH order: fv_p10.v splits f_key by offset into the two bound groups
+    names = [n for n, _, _ in sorted(offsets(), key=lambda m: m[1], reverse=True)]
+    if sorted(names) != sorted(n for n in bound if n != "zr"):
+        sys.exit("gen.py: the netlist binding and the RTL layout name different registers")
     ports = f"  output [{key_w - 1}:0] f_key;\n  output f_zr;\n"
     assigns = ("  assign f_key = {" + ", ".join(vname(n) for n in names) + "};\n"
                "  assign f_zr = " + vname("zr") + ";\n")
@@ -428,6 +477,10 @@ def splice_netlist(flat: Path, out: Path) -> dict[str, int]:
     end = text.index("\nendmodule", text.index(head))
     out.write_text(text[:end + 1] + "\n// observation ports spliced by verification/formal/zeroize/gen.py\n"
                    + ports + assigns + text[end + 1:])
+    # read the emitted assignment back and compare it with the RTL layout
+    emitted = re.search(r"assign f_key = \{([^}]*)\};", assigns).group(1)
+    got = [i.strip().lstrip("\\") for i in emitted.split(",")]
+    check_layout(offsets(), layout_of([(n, bound[n]) for n in got]), "netlist")
     return {"registers": len(names), "bits": key_w, "registered_group": reg_w}
 
 
@@ -443,7 +496,8 @@ def wrapper_netlist(out: Path) -> None:
              "    wire                     f_zr;\n", "wrapper f_ev")
     s = once(s, ".f_key(f_key), .f_rest(f_rest), .f_ev(f_ev));", ".f_key(f_key), .f_zr(f_zr));",
              "wrapper ports")
-    out.write_text(s)
+    # the event-to-zr assertions are RTL-only (they read f_ev)
+    out.write_text("`define P10_NETLIST\n" + s)
 
 
 def main() -> int:
@@ -467,6 +521,7 @@ def main() -> int:
         write_variant(a.stage, texts, "_fm", abstract=False, aes_mutant=True)
         for f in ("fv_p10.v", "p10.sby", "vacuity_tb.v"):
             (a.stage / f).write_text((HERE / f).read_text())
+        check_layout(rtl_layout(a.stage), offsets(), "offsets()")
         print(f"staged: f_key {info['key_w']} bits (registered group {info['reg_w']}), "
               f"f_rest {info['rest_w']} bits, {len(info['registers'])} P-10 registers")
     if a.check_regs:

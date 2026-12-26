@@ -28,9 +28,9 @@
 // registers zr into zr_q and the DRBG, its AES and the seed buffer clear from
 // zr_q, so they are zero at the second edge after zr (bound 2). Evaluated
 // every cycle, the same two statements are the hold: while zr stays high the
-// registers stay zero. Both are one-step inductive (the clear branch wins at
-// every edge where the level is high), so mode prove closes at k = 1; the
-// BMC depth is the from-reset base case.
+// registers stay zero (the clear branch wins at every edge where the level is
+// high). The p10_ev_* assertions tie each event to zr. All are proven by
+// mode prove; the BMC depth is the from-reset base case.
 //
 // Environment: every input is free after the first cycle. rst_n is low in
 // the first cycle -- one reset from an arbitrary initial state -- and free
@@ -45,6 +45,10 @@
 //                     so a counterexample has to LOAD a register before the
 //                     event and show it surviving (the controls), and a
 //                     cover's nonzero value has to come from a load (vacuity)
+//   P10_EARLY_EVENT   a software ZEROIZE claimed to raise zr in the write
+//                     cycle itself: must FAIL
+//   P10_ONLY_TARGET   drop p10_reg, leaving a netlist control one assertion
+//   P10_NETLIST       set by gen.py on the netlist wrapper: no p10_ev_*
 //   P10_NO_RESET / P10_NO_ALARM / P10_NO_SW / P10_NO_ESC
 //                     leave one event source active (the controls)
 //   P10_COVER         one cover per register of p10_covers.v (generated: the
@@ -124,10 +128,40 @@ module fv_p10 (
 `else
     always @* p10_direct: assert (!zr_d1 || f_direct == {`P10_DIRECT_W{1'b0}});
 `endif
+// P10_ONLY_TARGET leaves a netlist control's target as its only assertion (the
+// abc engines do not name the assertion that failed)
 `ifdef P10_EARLY_REG
     always @* p10_reg_early: assert (!zr_d1 || f_reg == {`P10_REG_W{1'b0}});
+`elsif P10_ONLY_TARGET
 `else
     always @* p10_reg: assert (!zr_d2 || f_reg == {`P10_REG_W{1'b0}});
+`endif
+
+`ifndef P10_NETLIST
+    // ---- every event raises zr ---------------------------------------------
+    // The two statements above start at zr; these tie each sampled event to it,
+    // for every occurrence. reset: zr in the same cycle. TRNG alarm: the pin
+    // sampled at an edge raises zr two cycles later (the synchronizer). An
+    // accepted software ZEROIZE write (read off the bus) and an escalation: zr
+    // in the next cycle.
+    wire f_sw_write = cyc_i && stb_i && we_i && ack_o && adr_i == 16'h0001 && dat_i[0];
+    reg f_alarm_d1 = 1'b0, f_alarm_d2 = 1'b0, f_sw_d1 = 1'b0, f_esc_d1 = 1'b0;
+    always @(posedge clk) begin
+        f_alarm_d1 <= trng_alarm;
+        f_alarm_d2 <= f_alarm_d1;
+        f_sw_d1    <= f_sw_write;
+        f_esc_d1   <= f_ev[1];
+    end
+    always @* begin
+        p10_ev_reset: assert (rst_n || f_zr);
+        p10_ev_alarm: assert (!f_alarm_d2 || f_zr);
+        p10_ev_sw:    assert (!f_sw_d1 || f_zr);
+        p10_ev_esc:   assert (!f_esc_d1 || f_zr);
+    end
+`ifdef P10_EARLY_EVENT
+    // claimed one edge early: must FAIL (the write is reachable, the bound tight)
+    always @* p10_ev_sw_early: assert (!f_sw_write || f_zr);
+`endif
 `endif
 
 `ifdef P10_COVER

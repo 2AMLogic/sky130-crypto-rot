@@ -39,7 +39,7 @@ net_neg_early: read_liberty -overwrite -ignore_miss_dir -ignore_miss_func sky130
 read_verilog crypto_rot_top_net.v
 net_bmc: read_verilog -formal -sv fv_p10_net.v
 net_prove: read_verilog -formal -sv fv_p10_net.v
-net_neg_early: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_EARLY_DIRECT fv_p10_net.v
+net_neg_early: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_EARLY_DIRECT -DP10_ONLY_TARGET fv_p10_net.v
 prep -top fv_p10
 async2sync
 dffunmap

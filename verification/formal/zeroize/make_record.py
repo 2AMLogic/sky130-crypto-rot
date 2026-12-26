@@ -25,6 +25,7 @@ verification/records/zeroize-formal/records/. Standard library only.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -77,6 +78,7 @@ EXPECT = {
     "neg_alarm_clear": ("FAIL", "p10_direct", "u_aes.state_q's clear removed: it survives a synchronized alarm"),
     "neg_early_direct": ("FAIL", "p10_direct_early", "bound 1 is tight: the response is not there in the zr cycle"),
     "neg_early_reg": ("FAIL", "p10_reg_early", "bound 2 is tight: the registered group is not clear one cycle after zr"),
+    "neg_early_event": ("FAIL", "p10_ev_sw_early", "the event link is live and tight: zr is not there in the ZEROIZE write cycle"),
 }
 NET_EXPECT = {
     "net_bmc": ("bounded check from reset, the two statements at the stated depth", "abc bmc3"),
@@ -87,7 +89,8 @@ NET_EXPECT = {
 
 def collect(d: Path, task: str) -> dict:
     r = {"task": task, "status": "MISSING", "depth": sby_depth(d), "mode": sby_mode(d),
-         "failed": [], "trace": False, "reached": 0, "steps": None, "k": None, "secs": None}
+         "failed": [], "trace": False, "reached": 0, "steps": None, "induction": False,
+         "only_target": False, "secs": None}
     if not (d / "status").exists():
         return r
     r["status"] = (d / "status").read_text().split()[0]
@@ -102,11 +105,11 @@ def collect(d: Path, task: str) -> dict:
         m = re.search(r"was asserted in frame (\d+)", eng.read_text())
         if m:
             r["steps"] = int(m.group(1))
-    # the k at which the induction closed: the last step it tried before its pass
-    ind = log[log.index("engine_0.induction:"):] if "engine_0.induction:" in log else ""
-    tried = re.findall(r"Trying induction in step (\d+)", ind)
-    if tried and "Status: passed" in ind:
-        r["k"] = int(tried[-1])
+    # smtbmc's induction counts its step index DOWN from the depth, so the last
+    # index is not an induction length: record only whether it passed
+    r["induction"] = bool(re.search(r"engine_0\.induction:.*Status: passed", log))
+    cfg = d / "config.sby"
+    r["only_target"] = cfg.exists() and "-DP10_ONLY_TARGET" in cfg.read_text()
     m = re.findall(r"Elapsed clock time \[H:MM:SS \(secs\)\]: \S+ \((\d+)\)", log)
     r["secs"] = int(m[-1]) if m else None
     return r
@@ -143,6 +146,9 @@ def judge_net(r: dict) -> str | None:
     if want == "FAIL":
         if r["status"] != "FAIL" or not r["trace"]:
             return f"expected FAIL with a trace, got {r['status']}"
+        # an unnamed failure identifies the target only if it is the one assertion
+        if not r["failed"] and not r["only_target"]:
+            return "the failed assertion is not identified and the target is not the only one enabled"
         other = [a for a in r["failed"] if a != "p10_direct_early"]
         return f"failed on {other}, not on p10_direct_early" if other else None
     if r["status"] == "PASS":
@@ -231,19 +237,17 @@ def main() -> int:
                 continue
             ok &= why is None
             print(f"  {r['task']:18s} {r['status']:8s} depth {r['depth']} reached {r['steps']}"
-                  f"{' k=' + str(r['k']) if r['k'] else ''} {'ok' if why is None else 'UNEXPECTED: ' + why}")
-        # a FAIL on the netlist is reported, never recorded as proven or as not reached:
-        # the run does not pass with an open netlist finding (NETLIST_FINDING=record
-        # writes the record anyway, for the issue that reports it)
-        if net_finding and __import__("os").environ.get("NETLIST_FINDING") != "record":
-            print("  netlist counterexample: not recorded as a result; set NETLIST_FINDING=record "
-                  "to write the record with the finding and file the issue")
-            return 1
-    print("RESULT:", "PASS" if ok else "FAIL")
-    if not ok:
-        return 1
-    if args.check_only:
-        return 0
+                  f"{' induction passed' if r['induction'] else ''} {'ok' if why is None else 'UNEXPECTED: ' + why}")
+    # a netlist counterexample always fails the run. NETLIST_FINDING=record only
+    # permits appending the record that reports it; it changes no result
+    print("RESULT:", "PASS" if ok and not net_finding else "FAIL")
+    status = 0 if ok and not net_finding else 1
+    if not ok or args.check_only:
+        return status
+    if net_finding and os.environ.get("NETLIST_FINDING") != "record":
+        print("  netlist counterexample: not recorded; set NETLIST_FINDING=record "
+              "to write the record with the finding")
+        return status
 
     inputs = INPUTS + (NETLIST_INPUTS if net else ())
     rev = record_lib.require_clean_inputs(inputs, generator=__file__)
@@ -280,13 +284,13 @@ def main() -> int:
     def row(r: dict, table: dict) -> str:
         want, _, what = table[r["task"]]
         if r["status"] == "PASS" and r["mode"] == "prove":
-            depth = f"unbounded (k-induction, k = {r['k']}; BMC base case depth {r['depth']})"
+            depth = f"unbounded (k-induction passed; BMC base case and configured depth {r['depth']})"
         else:
             depth = f"{r['mode']}, depth {r['depth']}"
         seen = ", ".join(f"`{a}`" for a in r["failed"]) or (
             f"{r['reached']}/{covers if r['task'] == 'cover' else covers_real} covers reached"
             if r["task"].startswith("cover") else "-")
-        if want == "FAIL":
+        if want == "FAIL" and r["task"] != "neg_early_event":
             alive = survivors(st, r["task"], layout)
             seen += "; nonzero after the event: " + (", ".join(f"`{n}`" for n in alive) or "none read")
         return f"| `{r['task']}` | {what} | {r['status']} | {depth} | {seen} |"
@@ -298,7 +302,7 @@ def main() -> int:
 
     def netrow(r: dict) -> str:
         if r["status"] == "PASS":
-            res = ("proven unbounded (k-induction, k = %s)" % r["k"]) if r["mode"] == "prove" and r["k"] \
+            res = "proven unbounded (k-induction)" if r["mode"] == "prove" and r["induction"] \
                 else f"proven to depth {r['depth']}"
         elif r["status"] in ("TIMEOUT", "UNKNOWN"):
             res = f"not reached: stopped at the time cap after step {r['steps']}"
@@ -324,26 +328,19 @@ def main() -> int:
 
     direct_w = gen.widths("crypto_rot_top")[0] - gen.widths("drbg_top")[0]
     reg_w = gen.widths("drbg_top")[0]
+    failed_net = [r["task"] for r in net if r["status"] == "FAIL" and r["task"] != "net_neg_early"]
     net_finding_text = ""
-    if any(r["status"] == "FAIL" and r["task"] != "net_neg_early" for r in net):
-        net_finding_text = ("**Finding (netlist), tracked as #458.** The bounded check and the PDR attempt FAIL "
-                            "on the mapped netlist as modelled, while the same statement is proven on the RTL. "
-                            "The AIGER witness of `net_bmc`, decoded against its input map, is: reset in frame 0; "
-                            "idle in frames 1 and 2; one write to an undefined address (class 1, refused) in "
-                            "frame 3; reset again in frame 4 -- a sequence after which the RTL holds the "
-                            "registered group clear. Which statement and register fail is not established (the "
-                            "`abc` engines run `aigsmt none`, and an `smtbmc z3` re-run on the 277k-cell model did "
-                            "not finish its first step in 6 minutes on this host); the cause may be a real "
-                            "RTL-to-netlist difference or a liberty-model artifact of this setup (the netlist "
-                            "uses `dfstp_2`, `dfrtp_1`, `edfxtp_1` and `conb_1` under `read_liberty "
-                            "-ignore_miss_func`). The netlist negative control fails as it must, so the harness "
-                            "is live on the netlist. No netlist claim is made for P-10 until #458 is resolved.")
+    if failed_net:
+        net_finding_text = (f"**Finding (netlist), tracked as #458.** In this run {', '.join(f'`{t}`' for t in failed_net)} "
+                            "FAILED on the mapped netlist as modelled, while the same statements are proven on "
+                            "the RTL. The cause is not established by this run. No netlist claim is made for "
+                            "P-10 until #458 is resolved.")
     net_text = ""
     if net:
         net_text = f"""
 ## Netlist attempt ({meta['netlist']['deck']}, committed `klt synthesize` netlist)
 
-Netlist `{meta['netlist']['path']}`, sha256 `{meta['netlist']['content_hash']}` ({meta['netlist']['instance_count']} instances, {meta['netlist']['pdk']}); its envelope names `{meta['netlist']['envelope_netlist_sha256']}`. The netlist was flattened with the pinned Yosys through the liberty models (`read_liberty -ignore_miss_func`), the P-10 registers were bound by their surviving hierarchical names at the RTL widths (gen.py --netlist refused any other width), and the same two statements were run from reset with `abc bmc3` (`net_bmc`) and `abc pdr` (`net_prove`). Engine per row is sby's `mode`; the engine is `abc` (Yosys-internal), as in the other netlist proofs of this repository.
+Netlist `{meta['netlist']['path']}`, sha256 `{meta['netlist']['content_hash']}` ({meta['netlist']['instance_count']} instances, {meta['netlist']['pdk']}); its envelope names `{meta['netlist']['envelope_netlist_sha256']}`. The netlist was flattened with the pinned Yosys through the liberty models (`read_liberty -ignore_miss_func`), the P-10 registers were bound by their surviving hierarchical names at the RTL widths (gen.py --netlist refused any other width, and any member whose name, offset or width in `f_key` differs from the RTL harness), and the same two statements were run from reset with `abc bmc3` (`net_bmc`) and `abc pdr` (`net_prove`). Engine per row is sby's `mode`; the engine is `abc` (Yosys-internal), as in the other netlist proofs of this repository.
 
 | Task | What | Result | Mode, depth | Failed assertions |
 |---|---|---|---|---|
@@ -356,7 +353,7 @@ This is the whole of the netlist claim: nothing is carried from the RTL proof by
 
     body = f"""- **Claim**: P-10 of `spec/key-isolation-properties.md` on `rtl/crypto_rot_top.v`: a reset, the software `ZEROIZE` command, a synchronized TRNG alarm and the bus-fault escalation each clear every register of the list below, within the stated number of clock cycles, and keep them clear while the zeroize level is held. **Unbounded** (k-induction over every state, BMC from reset as the base case), on the real RTL datapath with no abstraction, on RTL only. The same register list is asserted for all four events, which is P-10's "the same set of registers as P-9". No netlist claim beyond the attempt below; no security, certification or side-channel claim.
 - **Design provenance**: RTL, read by the pinned Yosys at the revision above. No file under `rtl/` is edited; `gen.py` splices observation ports into scratch copies under `flow/build/` and builds each mutant from a scratch copy (`TOP_NEG_ZEROIZE` is an existing RTL define). The DUT sources are read without `-formal`, which would also define the `FORMAL` macro and switch on the RTL's own P-7/P-8 assertions; only the wrapper is read with it.
-- **Run configuration** ({{timestamp}}): `./scripts/setup-env.sh --tools-only` then `./verification/formal/zeroize/run.sh --record --netlist` (the RTL tasks and the netlist attempt were run from two stages on a loaded host and judged together: `make_record.py --stage <rtl> --netlist-stage <netlist>`); RTL engine `smtbmc z3`, netlist engines `abc bmc3` / `abc pdr`. Every input is free after the first cycle (no bus assumption); `rst_n` is low in the first cycle and free afterwards, so a reset during operation is covered too.
+- **Run configuration** ({{timestamp}}): `./scripts/setup-env.sh --tools-only` then `./verification/formal/zeroize/run.sh --record --netlist` ; RTL engine `smtbmc z3`, netlist engines `abc bmc3` / `abc pdr`. Every input is free after the first cycle (no bus assumption); `rst_n` is low in the first cycle and free afterwards, so a reset during operation is covered too.
 
 ## The two statements
 
@@ -369,11 +366,15 @@ This is the whole of the netlist claim: nothing is carried from the RTL proof by
 
 Evaluated every cycle, the same two statements are the hold: while `zr` stays high, a register is zero one (or two) cycles after each cycle of the level. Relative to the event rather than to `zr`: the alarm and reset assert `zr` in the cycle they are seen (`alarm_s2`, `~rs2`), so their bounds are 1 and 2; a software `ZEROIZE` write or the escalating access asserts `zr` from the next cycle, so theirs are 2 and 3. P-9's "<= 4 cycles after the synchronizer" holds with margin. Both bounds are tight (`neg_early_*`). A register may be reloaded, by a new bus command, after the level is released; that is operation, not a missed clear.
 
+## Every event raises `zr`
+
+The statements above start at `zr`. `p10_ev_*`, proven by the same `prove` tasks, tie every occurrence of each event to it: `p10_ev_reset` (`rst_n` low -> `zr` in the same cycle), `p10_ev_alarm` (`trng_alarm` sampled -> `zr` two cycles later), `p10_ev_sw` (an accepted CTRL.ZEROIZE bus write -> `zr` in the next cycle) and `p10_ev_esc` (`escalate_now` -> `zr` in the next cycle). Composed with the table above they give the event-relative bounds. `neg_early_event` claims the software case one cycle early and fails.
+
 ## Proof and vacuity
 
 {table(lambda t: t in ("prove", "cover"))}
 
-Both proofs close by k-induction with no hand-written strengthening (real datapath k = {prove['k']}, round-abstracted k = {prove_abs['k']}): each register's clear branch wins at every edge where the level is high, so the statement is inductive from any state that satisfies it one cycle earlier.
+Both proofs close by k-induction (configured depth {prove['depth']} and {prove_abs['depth']}) with no hand-written strengthening.
 
 **Vacuity, two parts.** (1) The formal covers start from a clean state (`P10_CLEAN_INIT`: every P-10 register zero in the first cycle), so each nonzero value they reach was loaded by a real path; they cover the {covers} registers that a slot release, a derivation start or a collected seed word loads (listed in `gen.py` `COVERS_REAL`), on both models, to depth {cov['depth']}. A formal cover to the depth a whole hash, a derivation or a DRBG instantiate needs is not tractable on this design with the open flow, so (2) `vacuity_tb.v` (Icarus, real datapath) drives one operation of every engine and checks that every one of the {len(layout)} registers was nonzero at some cycle: software key loads into slots 0 and 3, derivations from the root into slot 1 and from slot 1 into slot 2 with user contexts, locks on the four slots, an HMAC over one message word, an AES encryption, a DRBG instantiate and a 128-bit generate. It reported: `{witness_lines[-1] if witness_lines else "missing"}`.
 
@@ -391,7 +392,7 @@ The list is checked, not only reviewed: `gen.py` refuses a classified register t
 
 ## Negative controls (each must fail the matching statement)
 
-Every control starts from a clean state (`P10_CLEAN_INIT`) and isolates one event source by assumption, so its counterexample loads a register by a real path and shows it surviving that event.
+Every control starts from a clean state (`P10_CLEAN_INIT`) and isolates one event source by assumption, so its counterexample loads a register by a real path and shows it surviving that event (`neg_early_event` instead tests the event link's edge).
 
 {table(lambda t: t.startswith("neg_"))}
 
@@ -408,7 +409,7 @@ Every control starts from a clean state (`P10_CLEAN_INIT`) and isolates one even
 - Issue #443; spec/key-isolation-properties.md P-10 (and P-9 for the register set); spec/target-spec.md section 5; `verification/formal/crypto_rot_top/cone_p12.py` (the structural clear-term check over the same list); `verification/records/bus-fault-formal/` (P-11, the escalation trigger); `verification/records/drbg-trng-formal/` (P-9).
 """
     record_lib.write_record(EXPERIMENT, rev, inputs, meta, body, generator=__file__)
-    return 0
+    return status
 
 
 if __name__ == "__main__":
