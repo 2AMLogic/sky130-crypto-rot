@@ -1,0 +1,135 @@
+# p4.sby -- P-4 on rtl/crypto_rot_top.v (issue #445). Sources are staged by gen.py.
+#   p1, p3_flag, p4, cover_aes   source set R (tag r): the AES core's control and
+#                             the HMAC sequencers are the real RTL over free
+#                             datapaths (aes_shell.v, hmac_rtl.v over
+#                             sha256_abstract.v); drbg_top is free
+#   p2, p3, cover_win, cover_req  source set A (tag a): every engine output free
+#   neg_*                    a defect that must make the matching property fail
+# Proofs run `mode prove` (BMC to the depth, then k-induction); must-fail
+# controls `mode bmc`; covers `mode cover`.
+[tasks]
+p1 r
+p3_flag r
+p4 r
+cover_win a cover
+cover_req a cover
+cover_aes r cover
+p1_drbg d prove
+cover_drbg d dcov
+cover_hmac w hcov
+neg_p1_drbgstatus d dctl
+neg_p1_drbgidle d dctl
+neg_p1_drbgblock d dctl
+finding_p3_b2b a ctl
+p2 a prove two
+p3 a prove
+neg_p1_aesgate r ctl
+neg_p1_hmacgate r ctl
+neg_p1_drbggate r ctl
+neg_p2_status a two ctl
+neg_p3_aesmask a ctl
+neg_p3_hmacmask a ctl
+
+[options]
+r: mode prove
+r: depth 12
+prove: mode prove
+prove: depth 12
+cover: mode cover
+cover: depth 40
+ctl: mode bmc
+ctl: depth 30
+dcov: mode cover
+dcov: depth 100
+hcov: mode cover
+hcov: depth 240
+dctl: mode bmc
+dctl: depth 90
+
+[engines]
+smtbmc z3
+
+[script]
+p1: read_verilog -formal -sv -DP4_1 -DP4_INV top_f.v keyladder_f.v hmac_rtl.v sha256_abstract.v aes_shell.v drbg_abstract.v
+p3_flag: read_verilog -formal -sv -DP4_3S -DP4_3C -DP4_INV top_f.v keyladder_f.v hmac_rtl.v sha256_abstract.v aes_shell.v drbg_abstract.v
+p4: read_verilog -formal -sv -DP4_4 -DP4_3C -DP4_1 -DP4_INV top_f.v keyladder_f.v hmac_rtl.v sha256_abstract.v aes_shell.v drbg_abstract.v
+cover_aes: read_verilog -formal -sv -DP4_COVER_AES top_f.v keyladder_f.v hmac_rtl.v sha256_abstract.v aes_shell.v drbg_abstract.v
+cover_win: read_verilog -formal -sv -DP4_COVER_WIN top_f.v keyladder_f.v
+cover_req: read_verilog -formal -sv -DP4_COVER_REQ top_f.v keyladder_f.v
+p1_drbg: read_verilog -formal -sv -DP4_1D -DP4_DRBG_REAL top_f.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_abstract.v hmac_abstract.v
+cover_drbg: read_verilog -formal -sv -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_f.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_witness.v hmac_abstract.v
+neg_p1_drbgstatus: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_drbgstatus.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_witness.v hmac_abstract.v
+neg_p1_drbgidle: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_drbgidle.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_witness.v hmac_abstract.v
+neg_p1_drbgblock: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_f.v keyladder_f.v drbg_top_f.v ctr_block.v trng_if_shell.v aes_witness.v hmac_abstract.v
+cover_hmac: read_verilog -formal -sv -DP4_COVER_HMAC -DP4_WITNESS top_f.v keyladder_f.v hmac_rtl.v sha256_witness.v aes_shell.v drbg_abstract.v
+finding_p3_b2b: read_verilog -formal -sv -DP4_3B top_f.v keyladder_f.v
+neg_p1_aesgate: read_verilog -formal -sv -DP4_1 -DP4_INV top_f.v keyladder_f.v hmac_rtl.v sha256_abstract.v aes_gate.v drbg_abstract.v
+neg_p1_hmacgate: read_verilog -formal -sv -DP4_1 -DP4_INV top_f.v keyladder_f.v hmac_gate.v sha256_abstract.v aes_shell.v drbg_abstract.v
+neg_p1_drbggate: read_verilog -formal -sv -DP4_1 -DP4_INV top_drbggate.v keyladder_f.v hmac_rtl.v sha256_abstract.v aes_shell.v drbg_abstract.v
+a: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v
+p2: read_verilog -formal -sv -DKEEP_W=4096 top_f.v keyladder_f.v miter.v
+p3: read_verilog -formal -sv -DP4_3 -DP4_3S top_f.v keyladder_f.v
+neg_p2_status: read_verilog -formal -sv -DKEEP_W=4096 top_status.v keyladder_f.v miter.v
+neg_p3_aesmask: read_verilog -formal -sv -DP4_3 -DP4_3S top_f.v keyladder_aesmask.v
+neg_p3_hmacmask: read_verilog -formal -sv -DP4_3 -DP4_3S -DKL_NEG_MASK top_f.v keyladder_f.v
+~two: prep -flatten -top crypto_rot_top
+two: prep -flatten -top p4_miter
+# statement 2: both copies see the same engine control and the same PRF (so
+# the same slot values); only the three result carriers stay free and
+# independent per copy
+two: cd p4_miter
+# p11's pattern: every stand-in value of copy B is removed, then the control
+# nets are re-driven from copy A; the three result carriers stay undriven and
+# are made free again, per copy, below
+two: delete t:$anyseq c:*u_b* %i
+two: connect -set u_b.u_aes.a_busy u_a.u_aes.a_busy
+two: connect -set u_b.u_aes.a_done u_a.u_aes.a_done
+two: connect -set u_b.u_hmac.a_in_ready u_a.u_hmac.a_in_ready
+two: connect -set u_b.u_hmac.a_mac_valid u_a.u_hmac.a_mac_valid
+two: connect -set u_b.u_hmac.a_busy u_a.u_hmac.a_busy
+two: connect -set u_b.u_kdf.prf.a_lk_ready u_a.u_kdf.prf.a_lk_ready
+two: connect -set u_b.u_kdf.prf.a_in_ready u_a.u_kdf.prf.a_in_ready
+two: connect -set u_b.u_kdf.prf.a_mac u_a.u_kdf.prf.a_mac
+two: connect -set u_b.u_kdf.prf.a_mac_valid u_a.u_kdf.prf.a_mac_valid
+two: connect -set u_b.u_kdf.prf.a_busy u_a.u_kdf.prf.a_busy
+two: connect -set u_b.u_drbg.a_busy u_a.u_drbg.a_busy
+two: connect -set u_b.u_drbg.a_done u_a.u_drbg.a_done
+two: connect -set u_b.u_drbg.a_err u_a.u_drbg.a_err
+two: connect -set u_b.u_drbg.a_seeded u_a.u_drbg.a_seeded
+two: connect -set u_b.u_drbg.a_reseed_required u_a.u_drbg.a_reseed_required
+two: connect -set u_b.u_drbg.a_alarm_zeroized u_a.u_drbg.a_alarm_zeroized
+two: connect -set u_b.u_drbg.a_blk_valid u_a.u_drbg.a_blk_valid
+two: connect -set u_b.u_drbg.a_blk_last u_a.u_drbg.a_blk_last
+two: connect -set u_b.u_drbg.a_trng_rst_n u_a.u_drbg.a_trng_rst_n
+two: connect -set u_b.u_drbg.a_trng_out_ready u_a.u_drbg.a_trng_out_ready
+two: connect -set u_b.u_drbg.a_trng_bus_addr u_a.u_drbg.a_trng_bus_addr
+two: connect -set u_b.u_drbg.a_trng_bus_we u_a.u_drbg.a_trng_bus_we
+two: connect -set u_b.u_drbg.a_trng_bus_re u_a.u_drbg.a_trng_bus_re
+two: connect -set u_b.u_drbg.a_trng_bus_wdata u_a.u_drbg.a_trng_bus_wdata
+two: setundef -undriven -anyseq
+
+[files]
+top_f.v
+top_status.v
+top_drbggate.v
+keyladder_f.v
+keyladder_aesmask.v
+aes_shell.v
+aes_gate.v
+aes_abstract.v
+hmac_rtl.v
+hmac_gate.v
+hmac_abstract.v
+sha256_abstract.v
+drbg_abstract.v
+miter.v
+props.vh
+top_drbgidle.v
+top_drbgstatus.v
+drbg_top_f.v
+ctr_drbg_f.v
+ctr_block.v
+trng_if_shell.v
+sha256_witness.v
+aes_witness.v
+ref_windows.vh
