@@ -94,10 +94,10 @@ uvx --from "klayout-tools==0.10.9" klt signoff --attest 9 \
 Runs `scripts/cold-start-benches.sh` (setup, model KATs, the SHA-256 (with
 million-`a`), AES, DRBG, HMAC, key-ladder, crypto-rot-top and TRNG-interface RTL
 benches with their negative controls, and the P-7/P-8/P-9 formal run). The
-SHA-256 suite runs concurrently with the remaining benchmarks to reduce wall
-time, and both groups must pass. That
-covers every record under `verification/records/` except three, which the
-script's header names with its reason for each:
+SHA-256 million-`a` bench overlaps the other cores. Its negative controls run
+after the main shell has collected the positive result. On an attestation
+timeout, dispatch stops and any benches already running hold the checkout lock
+until they exit. The script's header lists the records outside its coverage:
 
 - `keyladder-formal` — `klt` allows one command 1800 s and the FORMAL
   key-ladder bench (`verification/formal/keyladder/run.sh`) allows its bounded

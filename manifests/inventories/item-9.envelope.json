@@ -31,7 +31,7 @@
         "role": "testbench",
         "path": "scripts/cold-start-benches.sh",
         "passed": true,
-        "content_hash": "sha256:28c25226a829dea6355b8690e651e09b405b483ce2e2d783eb95df02c25a9da6"
+        "content_hash": "sha256:663b1104291d7dbdebdaaef52b1969572f45ba6f058dffe9bd87f96c183b92ab"
       },
       {
         "check": "present",
