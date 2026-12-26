@@ -186,6 +186,14 @@ TOP_MUTANTS = {
     "top_drbgidle.v": (replace, "            drbg_err_s  <= drbg_err;\n        end\n",
                        "            drbg_err_s  <= drbg_err;\n        end else if (!drbg_busy) begin\n"
                        "            drbg_done_s <= 1'b0;\n        end\n", 1),
+    # the class 3 gate as it stood before #454, without the pending-start
+    # term: a second CTRL START on the decision cycle is acknowledged again
+    # and drives the start in flight (#462)
+    "top_b2b.v": (replace,
+                  "wire cls3 = (wr & d_aes_ctrl & (aes_busy | aes_req_q))\n"
+                  "              | (wr & d_hmac_ctrl & (hmac_busy | hmac_req_q) & ~hmac_clear_only)",
+                  "wire cls3 = (wr & d_aes_ctrl & aes_busy)\n"
+                  "              | (wr & d_hmac_ctrl & hmac_busy & ~hmac_clear_only)", 1),
 }
 # the block register is written again after the output block
 CTR_MUTANTS = {
