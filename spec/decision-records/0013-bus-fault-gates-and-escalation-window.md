@@ -124,9 +124,10 @@ is refused or when the block zeroizes.
   record's statement 5 carries no qualification.
 - The top-level bench refuses an `AES_DIN` write while AES is busy, through
   the block's result, and covers the abort while busy.
-- `rtl/crypto_rot_top.v` changes its class-3 and escalation terms only. No
-  register is added or removed: the violation flag is the same flop, read
-  only while an operation is on.
+- `rtl/crypto_rot_top.v` changes its class-3 and escalation terms. An accepted
+  HMAC abort also resets the serializer and its word controls so a partial
+  word cannot keep the operation window open after the abort. No register
+  is added or removed. The violation flag counts only while an operation is on.
 - A host that relied on writing `AES_DIN` during an AES block now gets
   `err_o` and `FAULT_CLS` bit 2, as 0009 says.
 - No security, certification or side-channel claim is made.
