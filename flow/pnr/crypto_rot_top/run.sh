@@ -57,8 +57,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # check.
 REPO_ROOT="$(cd "${HERE}/../../.." && pwd)"
 REQUEST="layout/place-and-route.json"
-NETLIST="verification/rtl/crypto_rot_top/netlist/crypto_rot_top_synth.v"
-CHECK_FRESH="verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
+NETLIST_DIR="verification/rtl/crypto_rot_top/netlist"
+NETLIST="${NETLIST_DIR}/crypto_rot_top_synth.v"
+CHECK_FRESH="${NETLIST_DIR}/check-fresh.sh"
 OUT="${REPO_ROOT}/flow/build/pnr/crypto_rot_top"
 PDK_ROOT="${PDK_ROOT:-${HOME}/.ciel}"
 # The batch backend uploads the request file's OWN directory and refuses a
@@ -67,7 +68,6 @@ PDK_ROOT="${PDK_ROOT:-${HOME}/.ciel}"
 # directory and names that netlist. klt then installs the job's artifacts
 # under that directory's .klt/place-and-route/ and writes the --submit-only
 # manifest there (gitignored by name; the trng_if requests' precedent).
-NETLIST_DIR="verification/rtl/crypto_rot_top/netlist"
 BATCH_REQUEST="${NETLIST_DIR}/route-batch-request.json"
 BATCH_STAGE_DIR="${NETLIST_DIR}/.klt/place-and-route"
 BATCH_MANIFEST="${BATCH_STAGE_DIR}/par-submit.json"
@@ -158,11 +158,11 @@ _freshness() {
 # bytes -- so compare the input byte for byte and re-anchor the committed
 # path to the derived document's directory before OpenROAD starts.
 _derive_request() {
-  python3 - "${REPO_ROOT}/${REQUEST}" "$@" <<'PY'
+  python3 - "${REPO_ROOT}/${REQUEST}" "${REPO_ROOT}/${NETLIST}" "$@" <<'PY'
 import json, os, subprocess, sys
-src, dst = sys.argv[1], sys.argv[2]
+src, committed, dst = sys.argv[1:4]
 doc = json.load(open(src))
-for kv in sys.argv[3:]:
+for kv in sys.argv[4:]:
     key, _, value = kv.partition("=")
     doc[key] = json.loads(value)
 base = os.path.dirname(os.path.abspath(src))
@@ -170,8 +170,6 @@ resolved = doc["netlist"]
 if not os.path.isabs(resolved):
     resolved = os.path.realpath(os.path.join(base, resolved))
 root = os.path.dirname(os.path.dirname(os.path.abspath(src)))
-committed = os.path.join(root, "verification", "rtl", "crypto_rot_top",
-                         "netlist", "crypto_rot_top_synth.v")
 if not os.path.isfile(resolved):
     raise SystemExit(f"pnr: the request's netlist {doc['netlist']!r} does not "
                      f"resolve from {src}")
