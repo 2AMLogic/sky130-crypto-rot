@@ -192,7 +192,7 @@
         "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/test_crypto_rot_top.py",
         "passed": true,
-        "content_hash": "sha256:65c1b2ef2dc838874fce5f99e2dc9710c17fc7f1408597bbf9d12a4f3f9b1d75"
+        "content_hash": "sha256:fa794ed8b744d278bd7f581433f4b01487a790c0eed7cb79048bd21c071d035d"
       },
       {
         "check": "present",
