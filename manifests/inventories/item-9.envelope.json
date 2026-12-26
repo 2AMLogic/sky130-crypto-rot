@@ -31,7 +31,7 @@
         "role": "testbench",
         "path": "scripts/cold-start-benches.sh",
         "passed": true,
-        "content_hash": "sha256:62823445122c643438d43f925897d45024e8288f842da789b931fa07ae8182db"
+        "content_hash": "sha256:663b1104291d7dbdebdaaef52b1969572f45ba6f058dffe9bd87f96c183b92ab"
       },
       {
         "check": "present",
@@ -199,7 +199,7 @@
         "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/test_crypto_rot_top.py",
         "passed": true,
-        "content_hash": "sha256:0cf40296702de01a230682923174b3468b3b2fca29e6774fd16ad8c3511a774f"
+        "content_hash": "sha256:0c0c3883ae15de2992b23932740f99a02a9daf90ab97e29c116d6b0174ff8ff4"
       },
       {
         "check": "present",
