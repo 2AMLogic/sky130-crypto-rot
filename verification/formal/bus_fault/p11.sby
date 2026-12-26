@@ -6,7 +6,7 @@
 #                 #449 closed (record 0013)
 [tasks]
 p1 p
-p2 two p
+p2 two
 p3 p
 p4 p
 p5 p
@@ -30,6 +30,10 @@ cover: mode cover
 cover: depth 30
 p: mode prove
 p: depth 12
+# The p2 reset base case closes at depth 8, and induction proves the
+# equivalence unbounded. Deeper base checks are expensive on the two-copy model.
+p2: mode prove
+p2: depth 8
 ctl: mode bmc
 ctl: depth 16
 

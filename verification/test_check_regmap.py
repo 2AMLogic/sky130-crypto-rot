@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 from verification import check_regmap
 
 HEAD = "| Offset | Name | Access | Gate | Ports |\n|---|---|---|---|---|\n"
@@ -19,6 +22,18 @@ def _run(tmp_path, rows=ROWS_OK, unmapped=UNMAPPED_OK):
 
 def test_consistent_table_passes(tmp_path):
     assert _run(tmp_path) == []
+
+
+def test_pending_aes_start_gate_is_specific_to_aes_ctrl():
+    rows = check_regmap.parse_rows(check_regmap.DEFAULT_DOC.read_text())
+    aes_gates = {name: gate for _, _, name, _, gate, _ in rows
+                 if gate in {"AES", "AES-CTRL"}}
+    assert aes_gates == {"AES_CTRL": "AES-CTRL", "AES_DIN[0..3]": "AES"}
+
+
+def test_p11_can_stage_the_register_map(tmp_path):
+    generator = check_regmap.REPO_ROOT / "verification/formal/bus_fault/gen.py"
+    subprocess.run([sys.executable, str(generator), "--stage", str(tmp_path)], check=True)
 
 
 def test_overlap_is_reported(tmp_path):
