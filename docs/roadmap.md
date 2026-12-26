@@ -44,8 +44,9 @@ milestone are still ahead.
     and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
     order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261226-022209-5e9f0fb.md).
   - P-13 (netlist-to-RTL equivalence) is not started.
-  - P-11: proven on RTL only, engines abstracted, except an `AES_DIN` write while AES is busy and
-    a qualified single-violation statement (`verification/records/bus-fault-formal/`, #449).
+  - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
+    three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
+    (`verification/records/bus-fault-formal/`, #444).
   - P-4 (#445) has a qualified RTL proof. Varying the three engine output ports leaves top-level
     and key-ladder state equal and affects selected bus reads only within the result windows.
     The valid gates, zeroize response, software-visible `BLK_VALID` and completed DRBG block
@@ -116,10 +117,10 @@ The remaining items depend on results from those checks.
 - **Area budget.** The 0.50 mm^2 row is a placeholder "to be re-set from the first SYNTH report".
   The November 21 CTS run measured 1.8092 mm^2 core. Re-setting the row is a spec change with a decision
   record; no issue exists for it (see Open direction questions).
-- **Bus-level and remaining properties.** P-11 has a recorded RTL proof with the engines
-  abstracted and named exceptions (`verification/records/bus-fault-formal/`, #444); the RTL and
-  spec differences it found are #449. P-4 has a qualified RTL proof (#445). Its netlist proof
-  and the back-to-back START case (#462) remain open. P-1 still needs a bus-level proof.
+- **Bus-level and remaining properties.** P-11 has a recorded RTL proof with abstract engines
+  and named exceptions (`verification/records/bus-fault-formal/`, #444). P-4 has a qualified RTL
+  proof (#445). Its netlist proof and the back-to-back START case (#462) remain open. P-1 still
+  needs a bus-level proof.
 - **P-13, sequential equivalence of netlist to RTL.** Does `klt equiv` scale to the full design
   with its key schedule? If not, the properties are re-run on each netlist rather than carried
   (spec, P-13). After routing this includes the post-route netlist.

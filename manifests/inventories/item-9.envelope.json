@@ -157,7 +157,7 @@
         "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/make_record.py",
         "passed": true,
-        "content_hash": "sha256:b399c0d067de10e2ba7a54566a828078281e141d530fa912024d4cb2943449f0"
+        "content_hash": "sha256:c8ce90de31398751e4e0fbbb062a1dddb0bec981c333bc6649b523284516204e"
       },
       {
         "check": "present",
@@ -192,7 +192,7 @@
         "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/test_crypto_rot_top.py",
         "passed": true,
-        "content_hash": "sha256:0a65fe849d8be11c92664aa32b72804709e83a5b822e90940be4549eae905be1"
+        "content_hash": "sha256:fa794ed8b744d278bd7f581433f4b01487a790c0eed7cb79048bd21c071d035d"
       },
       {
         "check": "present",
