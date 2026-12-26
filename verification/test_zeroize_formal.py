@@ -105,3 +105,20 @@ def test_record_identifies_netlist_negative_control():
     result = make_record.netrow(row)
     assert "FAIL in frame 4 (AIGER witness)" in result
     assert "`p10_direct_early` (only enabled assertion)" in result
+
+
+def test_pdr_timeout_records_search_progress_without_claiming_a_proof(tmp_path):
+    (tmp_path / "status").write_text("TIMEOUT")
+    (tmp_path / "logfile.txt").write_text("Reached TIMEOUT (900 seconds)")
+    (tmp_path / "config.sby").write_text("[options]\nmode prove\ndepth 12\n")
+    engine = tmp_path / "engine_0"
+    engine.mkdir()
+    log = engine / "logfile.txt"
+    log.write_text("3 : 0 1 0 0 ~352    0 183 5.24 sec  T/O = 2  PRV = 0\n"
+                   "1 : 0 198 ~352      1 198 3.24 sec  T/O = 0  PRV = 0\n")
+    row = make_record.collect(tmp_path, "net_prove")
+    assert make_record.judge_net(row) is None
+    assert "TIMEOUT, unbounded proof incomplete (highest PDR frame visited: 3)" in make_record.netrow(row)
+
+    log.write_text("")
+    assert make_record.judge_net(make_record.collect(tmp_path, "net_prove"))

@@ -104,9 +104,15 @@ def collect(d: Path, task: str) -> dict:
     r["steps"] = sby_steps_checked(log)
     eng = d / "engine_0" / "logfile.txt"
     if r["steps"] is None and eng.exists():
-        m = re.search(r"was asserted in frame (\d+)", eng.read_text())
+        engine_log = eng.read_text()
+        m = re.search(r"was asserted in frame (\d+)", engine_log)
         if m:
             r["steps"] = int(m.group(1))
+        elif task == "net_prove" and r["status"] in ("TIMEOUT", "UNKNOWN"):
+            # ABC PDR revisits frames in its anytime passes. This is search
+            # progress, not a bounded proof depth.
+            frames = re.findall(r"^\s*(\d+)\s*:\s+.*\bT/O\s*=", engine_log, re.M)
+            r["steps"] = max(map(int, frames), default=None)
     # smtbmc's induction counts its step index DOWN from the depth, so the last
     # index is not an induction length: record only whether it passed
     r["induction"] = bool(re.search(r"engine_0\.induction:.*Status: passed", log))
@@ -174,6 +180,8 @@ def netrow(r: dict) -> str:
             result += " (AIGER witness)"
         if not r["failed"] and r["only_target"]:
             failed = "`p10_direct_early` (only enabled assertion)"
+    elif engine == "abc pdr":
+        result = f"{r['status']}, unbounded proof incomplete (highest PDR frame visited: {r['steps']})"
     else:
         result = f"{r['status']} after step {r['steps']}"
     return (f"| `{r['task']}` | {description} | `{engine}` | {result} | "
