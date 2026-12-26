@@ -60,9 +60,15 @@ from the table so this list is checked.
 
 ### Gate meanings (class 3, write while the addressed engine is busy)
 
-- `AES`: the `aes_core` `busy` output is high.
-- `HMAC`: the `hmac_sha256` `busy` output is high. `HMAC_CTRL` with only the
-  `CLEAR` bit set is exempt (abort must work while busy).
+- `AES`: the `aes_core` `busy` output is high, or a `START` is pending: one
+  was written on the previous cycle and the ladder has not yet answered it.
+  The decision cycle of a start belongs to that start alone; a second
+  `START` written there is refused before it reaches the ladder, so it
+  cannot change the slot or direction of the start in flight (#454).
+- `HMAC`: the `hmac_sha256` `busy` output is high, or a `START` is pending
+  as for `AES`. `HMAC_CTRL` with only the `CLEAR` bit set is exempt (abort
+  must work while busy, and on the cycle after a `START` it aborts that
+  operation).
 - `HMAC-FEED`: a message word is still being serialized into `in_data`, or
   `HMAC_STATUS.MSG_READY` (`in_ready`) is low for any other reason, including
   no operation having been started. This reuses class 3; no fifth class is
@@ -126,14 +132,18 @@ state loss) is observed as `STATUS.TRNG_GATED` and, if it persists,
 
 `AES_CTRL` (0x10, WO): bit 0 `START`, bit 1 `DECRYPT`, [5:4] `SLOT`
 (`aes_slot`). A start whose slot is invalid or whose use-mask forbids the
-direction is denied by the ladder (`rel_deny`); no block runs.
+direction is denied by the ladder (`rel_deny`); no block runs. A `START`
+written on the cycle after a `START` write is class 3: it is refused and
+never reaches the ladder, and the start in flight runs, or is denied, on
+the slot and direction of the write that issued it (#454).
 `AES_STATUS` (0x11, RO): bit 0 `BUSY`, bit 1 `DONE` (sticky until the next
 `START`), bit 2 `DENY` (the last `START` was denied).
 `AES_DIN` (0x12-0x15, WO) is `block_in`, `AES_DOUT` (0x16-0x19, RO) is
 `block_out`, which the core already holds at zero until `done`.
 
 `HMAC_CTRL` (0x20, WO): bit 0 `START`, bit 1 `CLEAR`, [5:4] `SLOT`
-(`hmac_slot`). The key is always a slot key: `key_long` is tied to 0 and
+(`hmac_slot`). A `START` on the cycle after a `START` write is class 3, as
+for `AES_CTRL`. The key is always a slot key: `key_long` is tied to 0 and
 `key_len` to 32 (a shorter key is the same HMAC when zero-extended to 32
 bytes, since HMAC pads the key with zeros). Keys longer than 32 bytes are not
 reachable from the bus in v1. `HMAC_STATUS` (0x21, RO): bit 0 `BUSY`, bit 1
