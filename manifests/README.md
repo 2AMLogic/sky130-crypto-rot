@@ -91,7 +91,8 @@ uvx --from "klayout-tools==0.10.9" klt signoff --attest 9 \
     -o manifests/inventories/item-9.envelope.json
 ```
 
-Runs `scripts/cold-start-benches.sh` (setup, model KATs, the SHA-256 (with
+The inventory hashes `scripts/cold-start-benches.sh` and allows 3600 seconds
+for the full run. The script runs (setup, model KATs, the SHA-256 (with
 million-`a`), AES, DRBG, HMAC, key-ladder, crypto-rot-top and TRNG-interface RTL
 benches with their negative controls, and the P-7/P-8/P-9 formal run). The
 SHA-256 million-`a` bench overlaps the other cores. Its negative controls run
@@ -99,10 +100,8 @@ after the main shell has collected the positive result. On an attestation
 timeout, dispatch stops and any benches already running hold the checkout lock
 until they exit. The script's header lists the records outside its coverage:
 
-- `keyladder-formal` — `klt` allows one command 1800 s and the FORMAL
-  key-ladder bench (`verification/formal/keyladder/run.sh`) allows its bounded
-  P-1 runs 1500 s *each*, so it is not in the inventory and that record is not
-  covered by this attestation. Run it by hand.
+- `keyladder-formal` — the formal key-ladder bench budgets 1500 seconds for
+  each bounded P-1 run. Run it separately.
 - `smoke-synthesis-sim` — retired; its bench (`flow/smoke/`) is no longer in
   the tree.
 - `independent-rerun` — re-runs of the flows above, not a bench of its own.

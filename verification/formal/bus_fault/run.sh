@@ -9,8 +9,9 @@
 #                                                     # verification/records/bus-fault-formal/records/
 #
 # Exit 0 only if every task meets its expectation (make_record.py's EXPECT
-# table): proofs and covers PASS, every negative control and every recorded
-# finding FAILS with a counterexample, and the observed state list is complete.
+# table): proofs and covers PASS, every negative control FAILS with a
+# counterexample (the aes_din, window and clear controls restore the three
+# defects #449 closed, record 0013), and the observed state list is complete.
 
 set -euo pipefail
 
