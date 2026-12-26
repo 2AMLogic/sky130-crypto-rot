@@ -9,8 +9,35 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-26
+
+- **PR #460**: Gate AES_DIN on AES busy, bound the escalation window by the operation, and fix the CLEAR exemption (#449)
+- **PR #472**: Remove the retired worktree:return npm shortcut (#471)
+- **PR #470**: chore(loom): resync installed Loom to v0.20.187
+- **PR #465**: Prove the START binding without the decision-cycle exception (#462)
+- **PR #469**: refactor(pnr): restore one klt place-and-route invocation across the modes
+- **PR #468**: fix(pnr): name the committed netlist once in the crypto_rot_top P&R driver
+- **PR #464**: fix(bus): refuse a second AES or HMAC START on the decision cycle of the first
+- **PR #461**: verification: prove P-4 on the top level: result windows, carriers, denied starts, zeroize (#445)
+- **PR #459**: formal: P-10 zeroize proof for crypto_rot_top (#443)
+- **PR #463**: chore(loom): resync installed Loom to v0.20.186
+- **Issue #449** (closed): Top level accepts an AES_DIN write while AES is busy (0009 gates it); escalation window and CLEAR exemption differ from the text
+- **Issue #471** (closed): Remove the retired worktree:return npm shortcut
+- **Issue #462** (closed): Back-to-back START writes: the engine start samples the newer write's slot and direction, including a denied one
+- **Issue #467** (closed): Restore one klt invocation for the crypto_rot_top P&R modes
+- **Issue #466** (closed): Use one committed netlist path in the crypto_rot_top P&R driver
+- **Issue #458** (closed): P-10 netlist frame-4 failure traced to register ordering in the proof harness
+- **Issue #454** (closed): A second AES_CTRL or HMAC_CTRL start on the next cycle takes over the slot and direction of the start in flight
+- **Issue #445** (closed): Prove P-4: engine results reach the bus only through valid result windows and permitted slots
+- **Issue #443** (closed): Prove P-10: reset, ZEROIZE, alarm and escalation clear every key-bearing register in crypto_rot_top
+
 ### 2026-12-25
 
+- **PR #457**: chore(loom): resync installed Loom to v0.20.184
+- **PR #455**: fix(aes): AES_STATUS.DONE reads 0 from START until that operation completes
+- **PR #451**: fix(drbg): sticky BLK_VALID gates the DRBG_OUT window
+- **Issue #446** (closed): AES_STATUS.DONE stays set during the next AES operation
+- **Issue #447** (closed): DRBG_OUT and BLK_VALID behaviour disagrees with decision record 0009
 - **PR #450**: Prove P-11 on the bus front end; report where the RTL and the spec differ
 - **PR #452**: verification: drop the hand-kept self-test list from the CI model row
 - **Issue #444** (closed): Prove P-11: a bus violation exposes no key material and the defined escalation zeroizes
