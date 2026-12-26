@@ -39,9 +39,10 @@ milestone are still ahead.
   - P-1: bounded only at the key-ladder boundary (RTL depth 24, netlist depth 10); at the bus it
     is not re-proven on the full netlist. P-3 is not claimed as a separate proof. P-10 is proven on
     the RTL, unbounded by k-induction on the real datapath with every negative control failing as it
-    must (`verification/records/zeroize-formal/`, #443 closed); on the committed netlist the bounded
-    re-proof with `abc bmc3` reports a counterexample at frame 4 whose cause is not established
-    (#458), so no netlist claim is made for P-10. P-13 (netlist-to-RTL equivalence) is not started.
+    must (`verification/records/zeroize-formal/`, #443 closed). The netlist re-proof is open (#458):
+    the recorded frame-4 counterexample came from a harness that ordered the netlist's registers
+    differently from the RTL harness, and the corrected run has no recorded result yet, so no
+    netlist claim is made for P-10. P-13 (netlist-to-RTL equivalence) is not started.
   - P-11: proven on RTL only, engines abstracted, except an `AES_DIN` write while AES is busy and
     a qualified single-violation statement (`verification/records/bus-fault-formal/`, #449).
 - **Gate-level simulation**: the AES and SHA-256 vectors pass on the `klt synthesize` netlists
