@@ -49,7 +49,8 @@ milestone are still ahead.
   - P-4 (#445) has a qualified RTL proof. Varying the three engine output ports leaves top-level
     and key-ladder state equal and affects selected bus reads only within the result windows.
     The valid gates, zeroize response, software-visible `BLK_VALID` and completed DRBG block
-    are checked with abstract datapaths. START binding has a decision-cycle exception (#462).
+    are checked with abstract datapaths. START binding is proven with back-to-back START writes
+    allowed, no exception (#462).
     See `verification/records/engine-release-formal/` for the internal-carrier and netlist limits.
 - **Gate-level simulation**: the AES and SHA-256 vectors pass on the `klt synthesize` netlists
   (`aes-core-sim-synth`, `sha256-core-sim-synth` records, #179 closed).
@@ -119,7 +120,7 @@ The remaining items depend on results from those checks.
 - **Bus-level and remaining properties.** P-11 has a recorded RTL proof with the engines
   abstracted and named exceptions (`verification/records/bus-fault-formal/`, #444); the RTL and
   spec differences it found are #449. P-4 has a qualified RTL proof (#445). Its netlist proof
-  and the back-to-back START case (#462) remain open. P-1 still needs a bus-level proof.
+  remains open; the back-to-back START case (#462) is closed. P-1 still needs a bus-level proof.
 - **P-13, sequential equivalence of netlist to RTL.** Does `klt equiv` scale to the full design
   with its key schedule? If not, the properties are re-run on each netlist rather than carried
   (spec, P-13). After routing this includes the post-route netlist.

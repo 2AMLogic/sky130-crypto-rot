@@ -29,10 +29,12 @@ make it fail.
     test_aes_consecutive_start
                        a second AES_CTRL START on the cycle right after
                        the first is refused (class 3) and the start in
-                       flight keeps its own slot and direction (#454).
+                       flight keeps its own slot and direction (#454), in
+                       all four allow/deny orders of the pair (#462).
     test_hmac_consecutive_start
-                       the same for HMAC_CTRL, plus CLEAR alone on the
-                       cycle after a START still aborts (#454).
+                       the same for HMAC_CTRL in all four orders, plus
+                       CLEAR alone on the cycle after a START still
+                       aborts (#454).
     test_drbg          instantiate/generate/reseed from the stub's words
                        against verification/model/ctr_drbg.py, the GEN_BITS
                        >128 refusal (ERR=3 without starting), generate before
@@ -914,7 +916,9 @@ async def test_aes_consecutive_start(dut):
     own slot and direction. Before the fix the second write was acknowledged
     and its SLOT and DECRYPT, combinationally, drove the first start: the
     block ran under the second slot's key or under the zero key while
-    DENY blamed the second request.
+    DENY blamed the second request. All four allow/deny orders of the pair
+    are covered: allow-allow and allow-deny in the loop, deny-allow and
+    deny-deny after it (#462).
     """
     t = Top(dut)
     await t.reset()
@@ -969,21 +973,28 @@ async def test_aes_consecutive_start(dut):
         t.check(await t.irq_done() == 1, f"{when}: IRQ_PEND.DONE not raised")
         last = want
 
-    # the first start denied by the ladder, the second (permitted) refused
-    # too: nothing runs, DENY names the first, AES_DOUT keeps the last result
-    when = "denied slot 0 decrypt then slot 0 encrypt"
-    await clear_faults(t)
-    await t.bus.write(IRQ_PEND, 1)
-    errs = await t.bus.writes2(AES_CTRL, ctrl(0, 1), AES_CTRL, ctrl(0, 0))
-    t.check(errs == [0, 1], f"{when}: write responses {errs}, want [0, 1]")
-    await refused_class3(t, when, 0b11)
-    st = await t.poll(AES_STATUS, 1 << 2, 100)
-    t.check(st is not None, f"{when}: DENY never rose")
-    for _ in range(200):
-        st, _ = await t.bus.read(AES_STATUS)
-        t.check(st == 4, f"{when}: AES_STATUS {st:#x}, want DENY only")
-    t.check(await t.irq_done() == 0, f"{when}: IRQ_PEND.DONE raised")
-    t.check(await t.aes_dout() == last, f"{when}: AES_DOUT changed")
+    # the first start denied by the ladder (slot 0 is encrypt-only); the
+    # second write, permitted or denied by its own slot, is refused too:
+    # nothing runs, DENY names the first and nothing replaces it, and
+    # AES_DOUT keeps the last result
+    rows = (
+        ("slot 0 encrypt", ctrl(0, 0)),
+        ("undefined slot 2 encrypt", ctrl(2, 0)),
+    )
+    for what, second in rows:
+        when = f"denied slot 0 decrypt then {what}"
+        await clear_faults(t)
+        await t.bus.write(IRQ_PEND, 1)
+        errs = await t.bus.writes2(AES_CTRL, ctrl(0, 1), AES_CTRL, second)
+        t.check(errs == [0, 1], f"{when}: write responses {errs}, want [0, 1]")
+        await refused_class3(t, when, 0b11)
+        st = await t.poll(AES_STATUS, 1 << 2, 100)
+        t.check(st is not None, f"{when}: DENY never rose")
+        for _ in range(200):
+            st, _ = await t.bus.read(AES_STATUS)
+            t.check(st == 4, f"{when}: AES_STATUS {st:#x}, want DENY only")
+        t.check(await t.irq_done() == 0, f"{when}: IRQ_PEND.DONE raised")
+        t.check(await t.aes_dout() == last, f"{when}: AES_DOUT changed")
 
     for v in t.drain_proto():
         t.check(False, v)
@@ -992,9 +1003,10 @@ async def test_aes_consecutive_start(dut):
 
 @cocotb.test()
 async def test_hmac_consecutive_start(dut):
-    """The HMAC_CTRL counterpart of test_aes_consecutive_start, and the
-    abort path: HMAC_CTRL with only CLEAR set, on the cycle after a START,
-    is exempt from the gate and still aborts the operation (#454, 0009)."""
+    """The HMAC_CTRL counterpart of test_aes_consecutive_start, in all four
+    allow/deny orders, and the abort path: HMAC_CTRL with only CLEAR set, on
+    the cycle after a START, is exempt from the gate and still aborts the
+    operation (#454, 0009)."""
     t = Top(dut)
     await t.reset()
     await t.wait_ready()
@@ -1043,21 +1055,28 @@ async def test_hmac_consecutive_start(dut):
         t.check(tag != mac_zero, f"{when}: MAC ran under the zero key")
         t.check(await t.irq_done() == 1, f"{when}: IRQ_PEND.DONE not raised")
 
-    # the first start denied by the ladder, the second (permitted) refused
-    # too: nothing runs and DENY names the first
-    when = "denied slot 0 then slot 2"
-    await hmac_idle()
-    await clear_faults(t)
-    await t.bus.write(IRQ_PEND, 1)
-    errs = await t.bus.writes2(HMAC_CTRL, ctrl(0), HMAC_CTRL, ctrl(2))
-    t.check(errs == [0, 1], f"{when}: write responses {errs}, want [0, 1]")
-    await refused_class3(t, when, 0b1111)
-    st = await t.poll(HMAC_STATUS, 1 << 3, 100)
-    t.check(st is not None, f"{when}: DENY never rose")
-    for _ in range(200):
-        st, _ = await t.bus.read(HMAC_STATUS)
-        t.check(st & 0b0011 == 0, f"{when}: HMAC_STATUS {st:#x}, an operation ran")
-    t.check(await t.irq_done() == 0, f"{when}: IRQ_PEND.DONE raised")
+    # the first start denied by the ladder (slot 0 is AES-encrypt-only);
+    # the second write, permitted (slot 2) or denied (slot 1, AES-decrypt
+    # only), is refused too: nothing runs, DENY names the first and nothing
+    # replaces it
+    rows = (
+        ("slot 2", ctrl(2)),
+        ("denied slot 1", ctrl(1)),
+    )
+    for what, second in rows:
+        when = f"denied slot 0 then {what}"
+        await hmac_idle()
+        await clear_faults(t)
+        await t.bus.write(IRQ_PEND, 1)
+        errs = await t.bus.writes2(HMAC_CTRL, ctrl(0), HMAC_CTRL, second)
+        t.check(errs == [0, 1], f"{when}: write responses {errs}, want [0, 1]")
+        await refused_class3(t, when, 0b1111)
+        st = await t.poll(HMAC_STATUS, 1 << 3, 100)
+        t.check(st is not None, f"{when}: DENY never rose")
+        for _ in range(200):
+            st, _ = await t.bus.read(HMAC_STATUS)
+            t.check(st & 0b0011 == 0, f"{when}: HMAC_STATUS {st:#x}, an operation ran")
+        t.check(await t.irq_done() == 0, f"{when}: IRQ_PEND.DONE raised")
 
     # CLEAR alone on the cycle after a START: accepted, and it aborts
     when = "slot 2 START then CLEAR"

@@ -3,14 +3,14 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 9,
-  "summary": "T1 item 9 (Testbenches shipped): 115/115 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 9 (Testbenches shipped): 117/117 attestation checks passed (klt signoff --attest)",
   "source": "manifests/inventories/item-9.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 115,
-    "passed_count": 115,
+    "check_count": 117,
+    "passed_count": 117,
     "checks": [
       {
         "check": "present",
@@ -25,6 +25,13 @@
         "path": "flow/common/netlist_path.py",
         "passed": true,
         "content_hash": "sha256:9c33411e00a6b9245da6edab7c91c6a990573fb54afb1936333187cd64ee7bec"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "scripts/cold-start-benches.sh",
+        "passed": true,
+        "content_hash": "sha256:663b1104291d7dbdebdaaef52b1969572f45ba6f058dffe9bd87f96c183b92ab"
       },
       {
         "check": "present",
@@ -192,7 +199,7 @@
         "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/test_crypto_rot_top.py",
         "passed": true,
-        "content_hash": "sha256:4596163923f34af5ff88161727eb00fa2356bf9abc3e238d6109660ba8577f88"
+        "content_hash": "sha256:f8b881800c4c1bdd86a5de547db01b4572889432b7c4fb11d3fd0426e9cf40a7"
       },
       {
         "check": "present",
@@ -426,6 +433,13 @@
         "check": "dependency_binding",
         "role": "testbench",
         "testbench": "flow/common/netlist_path.py",
+        "declared": 0,
+        "passed": true
+      },
+      {
+        "check": "dependency_binding",
+        "role": "testbench",
+        "testbench": "scripts/cold-start-benches.sh",
         "declared": 0,
         "passed": true
       },
@@ -843,7 +857,7 @@
         "path": "manifests/inventories/item-9.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:173f1db6cea5df7f65e99434b71e55d6990becfc240e1cb9ec3b6b5e8899c69f"
+      "content_hash": "sha256:521ce14c6e7dedf5d59efd548dbc2b2156a303c6b28d67c86b1f3edaf7817e0c"
     }
   }
 }

@@ -39,8 +39,15 @@
     // the request monitors of statement 3 and the cover task: a START write
     // whose slot is invalid or whose use-mask denies the operation
     // (target-spec.md: mask bit 0 AES-enc, bit 1 AES-dec, bit 2 HMAC)
+    // A request is an acknowledged START write. One the bus refuses (class 3,
+    // a start of that engine pending: P-11's gate) is not a request and
+    // replaces nothing.
     wire ref_aes_start_wr  = f_wr & (f_a == REF_AES_CTRL)  & dat_i[0];
     wire ref_hmac_start_wr = f_wr & (f_a == REF_HMAC_CTRL) & dat_i[0];
+    // a START write as the master puts it on the bus, acknowledged or refused
+    // (the back-to-back cover below needs the refused one to be reached)
+    wire ref_aes_start_try  = cyc_i & stb_i & we_i & rst_n & !f_hi & (f_a == REF_AES_CTRL)  & dat_i[0];
+    wire ref_hmac_start_try = cyc_i & stb_i & we_i & rst_n & !f_hi & (f_a == REF_HMAC_CTRL) & dat_i[0];
     wire [3:0] f_msk = (dat_i[5:4] == 2'd0) ? f_mask_kl[3:0]   :
                        (dat_i[5:4] == 2'd1) ? f_mask_kl[7:4]   :
                        (dat_i[5:4] == 2'd2) ? f_mask_kl[11:8]  : f_mask_kl[15:12];
@@ -114,11 +121,13 @@
         if (f_aes_deny_req)  p4_3_aes_no_start:  assert (!aes_start);
         if (f_hmac_deny_req) p4_3_hmac_no_start: assert (!hmac_start);
     end
-    // the cycle after the decision, unless a newer START replaced the request
+    // the cycle after the decision, with no exception: the only thing that
+    // clears DENY, the next acknowledged CTRL START, cannot land on the
+    // decision cycle, where the bus refuses it (class 3, a start pending)
     always @(posedge clk) if (f_step && rst_n && !zr && !$past(zr)) begin
-        if ($past(ref_aes_denied && !zr, 2) && !$past(ref_aes_start_wr))
+        if ($past(ref_aes_denied && !zr, 2))
             p4_3_aes_deny_set: assert (aes_deny_s);
-        if ($past(ref_hmac_denied && !zr, 2) && !$past(ref_hmac_start_wr))
+        if ($past(ref_hmac_denied && !zr, 2))
             p4_3_hmac_deny_set: assert (hmac_deny_s);
     end
 `endif
@@ -127,8 +136,11 @@
     // Statement 3, the binding: every start an engine samples belongs to a
     // pending, permitted request -- a permitted START write in the cycle
     // before -- and samples that request's slot (and, for AES, direction).
-    // Exception (finding_p3_b2b): a START written in the decision cycle drives
-    // the engine's slot and direction instead of the pending request's.
+    // No exception: a CTRL write on the decision cycle is refused, so it is
+    // not an acknowledged START write and lends the start in flight neither
+    // its slot nor its direction (#462). The controls neg_p3_b2b_bind and
+    // neg_p3_b2b_deny run these properties on the gate as it stood before
+    // #454 and must fail.
     reg       f_aes_pend, f_hmac_pend, f_aes_dir;
     reg [1:0] f_aes_slot, f_hmac_slot;
     initial {f_aes_pend, f_hmac_pend} = 2'd0;
@@ -141,23 +153,12 @@
     always @* if (rst_n && !zr) begin
         if (aes_start) begin
             p4_3_aes_start_pending:  assert (f_aes_pend);
-            if (!ref_aes_start_wr)
-                p4_3_aes_start_bound: assert (aes_slot == f_aes_slot && aes_dec == f_aes_dir);
+            p4_3_aes_start_bound:    assert (aes_slot == f_aes_slot && aes_dec == f_aes_dir);
         end
         if (hmac_start) begin
-            p4_3_hmac_start_pending: assert (f_hmac_pend);
-            if (!ref_hmac_start_wr)
-                p4_3_hmac_start_bound: assert (hmac_slot == f_hmac_slot);
+            p4_3_hmac_start_pending:  assert (f_hmac_pend);
+            p4_3_hmac_start_bound:    assert (hmac_slot == f_hmac_slot);
         end
-    end
-`endif
-
-`ifdef P4_3B
-    // Recorded finding (must FAIL): a denied START written in the decision
-    // cycle of a permitted one is sampled by that engine start.
-    always @* if (rst_n && !zr) begin
-        if (aes_start)  p4_3f_aes_denied_sampled:  assert (!ref_aes_denied);
-        if (hmac_start) p4_3f_hmac_denied_sampled: assert (!ref_hmac_denied);
     end
 `endif
 
@@ -341,12 +342,19 @@
 
 `ifdef P4_COVER_REQ
     // Non-vacuity for statement 3 (set A): a denied start is reached, for each
-    // engine, and so is a permitted one.
+    // engine, and so is a permitted one. And so is the back-to-back case
+    // (#462): on the decision cycle of a permitted request a second START
+    // is written; the bus refuses it, and the start in flight still samples
+    // the first request's slot (and, for AES, direction).
     always @(posedge clk) if (f_step && rst_n) begin
         cov_aes_denied:  cover ($past(f_aes_deny_req && !aes_start) && aes_deny_s);
         cov_hmac_denied: cover ($past(f_hmac_deny_req && !hmac_start) && hmac_deny_s);
         cov_aes_permitted:  cover ($past(aes_start));
         cov_hmac_permitted: cover ($past(hmac_start));
+        if ($past(ref_aes_start_wr && !ref_aes_denied && !zr) && ref_aes_start_try && err_o)
+            cov_aes_b2b: cover (aes_start && aes_slot == $past(dat_i[5:4]) && aes_dec == $past(dat_i[1]));
+        if ($past(ref_hmac_start_wr && !ref_hmac_denied && !zr) && ref_hmac_start_try && err_o)
+            cov_hmac_b2b: cover (hmac_start && hmac_slot == $past(dat_i[5:4]));
     end
 `endif
 
