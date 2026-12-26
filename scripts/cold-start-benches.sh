@@ -40,9 +40,9 @@
 # instead; the stub benches still run, and the real-sibling half of the
 # trng-if-sim record is then not covered.
 #
-# Wall time is about 18 minutes, dominated by the SHA-256 million-`a` KAT
-# (1092 s measured for the `klt signoff --attest 9` run that produced the
-# committed envelope, against the 1800 s that command allows).
+# The SHA-256 million-`a` KAT dominates wall time. Its bench and negative
+# controls run alongside the remaining benches, which use separate build
+# directories. Both groups must finish successfully.
 
 set -euo pipefail
 
@@ -68,13 +68,35 @@ trap 'rm -rf "${COLD_TMP}"' EXIT
 .venv/bin/python verification/check_reuse.py
 .venv/bin/python -m pytest verification/test_check_reuse.py
 
-for core in sha256 aes drbg hmac keyladder crypto_rot_top trng_if; do
-  if [ "${core}" = sha256 ]; then
-    ./verification/rtl/sha256/run.sh --million-a
-  else
-    ./verification/rtl/${core}/run.sh
-  fi
-  ./verification/rtl/${core}/run.sh --negative-control
-done
+# The independent SHA-256 suite takes most of the cold-start time. Keep each
+# core's positive and negative runs sequential (they share that core's build
+# directory), but overlap SHA-256 with the other cores and formal suite.
+(
+  ./verification/rtl/sha256/run.sh --million-a
+  ./verification/rtl/sha256/run.sh --negative-control
+) >"${COLD_TMP}/sha256.log" 2>&1 &
+SHA_PID=$!
 
-./verification/formal/run.sh
+(
+  for core in aes drbg hmac keyladder crypto_rot_top trng_if; do
+    ./verification/rtl/${core}/run.sh
+    ./verification/rtl/${core}/run.sh --negative-control
+  done
+  ./verification/formal/run.sh
+) >"${COLD_TMP}/remaining.log" 2>&1 &
+REMAINING_PID=$!
+
+# Wait for both groups even if one fails, so the EXIT trap cannot remove a
+# scratch directory still in use. Report a failing group's output last.
+SHA_RC=0
+REMAINING_RC=0
+wait "${SHA_PID}" || SHA_RC=$?
+wait "${REMAINING_PID}" || REMAINING_RC=$?
+if [ "${SHA_RC}" -eq 0 ]; then cat "${COLD_TMP}/sha256.log"; fi
+if [ "${REMAINING_RC}" -eq 0 ]; then cat "${COLD_TMP}/remaining.log"; fi
+if [ "${SHA_RC}" -ne 0 ]; then cat "${COLD_TMP}/sha256.log"; fi
+if [ "${REMAINING_RC}" -ne 0 ]; then cat "${COLD_TMP}/remaining.log"; fi
+if [ "${SHA_RC}" -ne 0 ] || [ "${REMAINING_RC}" -ne 0 ]; then
+  echo "RESULT: cold-start failure (SHA-256=${SHA_RC}, remaining=${REMAINING_RC})" >&2
+  exit 1
+fi

@@ -91,9 +91,11 @@ uvx --from "klayout-tools==0.10.9" klt signoff --attest 9 \
     -o manifests/inventories/item-9.envelope.json
 ```
 
-Runs `scripts/cold-start-benches.sh` (about 18 minutes: setup, model KATs, the
-SHA-256 (with million-`a`), AES, DRBG, HMAC, key-ladder and TRNG-interface RTL
-benches with their negative controls, and the P-7/P-8/P-9 formal run). That
+Runs `scripts/cold-start-benches.sh` (setup, model KATs, the SHA-256 (with
+million-`a`), AES, DRBG, HMAC, key-ladder, crypto-rot-top and TRNG-interface RTL
+benches with their negative controls, and the P-7/P-8/P-9 formal run). The
+SHA-256 suite runs concurrently with the remaining benchmarks to reduce wall
+time, and both groups must pass. That
 covers every record under `verification/records/` except three, which the
 script's header names with its reason for each:
 

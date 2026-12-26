@@ -6,6 +6,7 @@
   "testbenches": [
     "flow/common/core_flow.sh",
     "flow/common/netlist_path.py",
+    "scripts/cold-start-benches.sh",
     "verification/formal/fv_drbg.v",
     "verification/formal/fv_p9.v",
     "verification/formal/make_record.py",
