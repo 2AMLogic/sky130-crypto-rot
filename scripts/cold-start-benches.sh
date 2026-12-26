@@ -40,9 +40,9 @@
 # instead; the stub benches still run, and the real-sibling half of the
 # trng-if-sim record is then not covered.
 #
-# Wall time is about 18 minutes, dominated by the SHA-256 million-`a` KAT
-# (1092 s measured for the `klt signoff --attest 9` run that produced the
-# committed envelope, against the 1800 s that command allows).
+# The SHA-256 suite includes the million-`a` KAT and runs alongside the other
+# benches. Their build directories are separate. This keeps the long KAT
+# from delaying all the other benches within klt's 1800 s command limit.
 
 set -euo pipefail
 
@@ -68,13 +68,40 @@ trap 'rm -rf "${COLD_TMP}"' EXIT
 .venv/bin/python verification/check_reuse.py
 .venv/bin/python -m pytest verification/test_check_reuse.py
 
-for core in sha256 aes drbg hmac keyladder crypto_rot_top trng_if; do
-  if [ "${core}" = sha256 ]; then
-    ./verification/rtl/sha256/run.sh --million-a
-  else
-    ./verification/rtl/${core}/run.sh
-  fi
-  ./verification/rtl/${core}/run.sh --negative-control
-done
+run_sha256() {
+  ./verification/rtl/sha256/run.sh --million-a
+  ./verification/rtl/sha256/run.sh --negative-control
+}
 
-./verification/formal/run.sh
+run_other_benches() {
+  local core
+  for core in aes drbg hmac keyladder crypto_rot_top trng_if; do
+    ./verification/rtl/${core}/run.sh
+    ./verification/rtl/${core}/run.sh --negative-control
+  done
+  ./verification/formal/run.sh
+}
+
+run_sha256 > "${COLD_TMP}/sha256.log" 2>&1 &
+sha256_pid=$!
+run_other_benches > "${COLD_TMP}/other-benches.log" 2>&1 &
+other_pid=$!
+
+sha256_status=0
+other_status=0
+wait "${sha256_pid}" || sha256_status=$?
+wait "${other_pid}" || other_status=$?
+
+if (( sha256_status == 0 && other_status == 0 )); then
+  cat "${COLD_TMP}/sha256.log" "${COLD_TMP}/other-benches.log"
+  exit 0
+fi
+
+if (( sha256_status != 0 )); then
+  cat "${COLD_TMP}/sha256.log" >&2
+fi
+if (( other_status != 0 )); then
+  cat "${COLD_TMP}/other-benches.log" >&2
+fi
+echo "Cold start failed (SHA-256: ${sha256_status}, other benches: ${other_status})" >&2
+exit 1
