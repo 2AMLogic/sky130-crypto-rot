@@ -57,8 +57,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # check.
 REPO_ROOT="$(cd "${HERE}/../../.." && pwd)"
 REQUEST="layout/place-and-route.json"
-NETLIST="verification/rtl/crypto_rot_top/netlist/crypto_rot_top_synth.v"
-CHECK_FRESH="verification/rtl/crypto_rot_top/netlist/check-fresh.sh"
+NETLIST_DIR="verification/rtl/crypto_rot_top/netlist"
+NETLIST="${NETLIST_DIR}/crypto_rot_top_synth.v"
+CHECK_FRESH="${NETLIST_DIR}/check-fresh.sh"
 OUT="${REPO_ROOT}/flow/build/pnr/crypto_rot_top"
 PDK_ROOT="${PDK_ROOT:-${HOME}/.ciel}"
 # The batch backend uploads the request file's OWN directory and refuses a
@@ -67,7 +68,6 @@ PDK_ROOT="${PDK_ROOT:-${HOME}/.ciel}"
 # directory and names that netlist. klt then installs the job's artifacts
 # under that directory's .klt/place-and-route/ and writes the --submit-only
 # manifest there (gitignored by name; the trng_if requests' precedent).
-NETLIST_DIR="verification/rtl/crypto_rot_top/netlist"
 BATCH_REQUEST="${NETLIST_DIR}/route-batch-request.json"
 BATCH_STAGE_DIR="${NETLIST_DIR}/.klt/place-and-route"
 BATCH_MANIFEST="${BATCH_STAGE_DIR}/par-submit.json"
@@ -158,11 +158,11 @@ _freshness() {
 # bytes -- so compare the input byte for byte and re-anchor the committed
 # path to the derived document's directory before OpenROAD starts.
 _derive_request() {
-  python3 - "${REPO_ROOT}/${REQUEST}" "$@" <<'PY'
+  python3 - "${REPO_ROOT}/${REQUEST}" "${REPO_ROOT}/${NETLIST}" "$@" <<'PY'
 import json, os, subprocess, sys
-src, dst = sys.argv[1], sys.argv[2]
+src, committed, dst = sys.argv[1:4]
 doc = json.load(open(src))
-for kv in sys.argv[3:]:
+for kv in sys.argv[4:]:
     key, _, value = kv.partition("=")
     doc[key] = json.loads(value)
 base = os.path.dirname(os.path.abspath(src))
@@ -170,8 +170,6 @@ resolved = doc["netlist"]
 if not os.path.isabs(resolved):
     resolved = os.path.realpath(os.path.join(base, resolved))
 root = os.path.dirname(os.path.dirname(os.path.abspath(src)))
-committed = os.path.join(root, "verification", "rtl", "crypto_rot_top",
-                         "netlist", "crypto_rot_top_synth.v")
 if not os.path.isfile(resolved):
     raise SystemExit(f"pnr: the request's netlist {doc['netlist']!r} does not "
                      f"resolve from {src}")
@@ -342,47 +340,50 @@ elif [ "${SUBMIT_ONLY}" = 1 ] && [ -f "${REPO_ROOT}/${BATCH_MANIFEST}" ]; then
 fi
 
 # The modes share one guard, dispatch and response check (issue #424: each
-# had a copy per mode). The guard runs once; the mode then names the request
-# it dispatches, the backend, and the stage the response must report.
+# had a copy per mode; #47's batch expansion had grown the dispatch back to
+# five). The guard runs once; the mode then selects everything the ONE klt
+# invocation runs with -- the request, the backend (also handed to the
+# response checker), the extra arguments and the output file -- and the
+# stage the response must report.
 _freshness
 KLT_ARGS=(--pdk sky130A --pdk-root "${PDK_ROOT}" --format json)
+MODE_OUTPUT="pnr.json"
 if [ "${THROUGH_CTS}" = 1 ]; then
   MODE_REQUEST="${OUT}/cts-request.json"; MODE_STAGE="cts"; MODE_BACKEND="local"
+  MODE_ARGS=(--threads "${LOCAL_THREADS}")
   echo "== place-and-route through CTS (klt place-and-route, target_stage cts, local) =="
   _derive_request "${MODE_REQUEST}" 'target_stage="cts"'
-  ( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" "${KLT_ARGS[@]}" \
-      --backend local --threads "${LOCAL_THREADS}" ) > "${OUT}/pnr.json"
 elif [ "${LOCAL_FULL_ROUTE}" = 1 ]; then
   MODE_REQUEST="${REQUEST}"; MODE_STAGE="route"; MODE_BACKEND="local"
+  MODE_ARGS=(--threads "${LOCAL_THREADS}")
   echo "== full route, LOCAL (deliberate manual opt-in) =="
-  ( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" "${KLT_ARGS[@]}" \
-      --backend local --threads "${LOCAL_THREADS}" ) > "${OUT}/pnr.json"
 else
   MODE_REQUEST="${REPO_ROOT}/${BATCH_REQUEST}"; MODE_STAGE="route"; MODE_BACKEND="batch"
   _derive_request "${MODE_REQUEST}" \
     "batch={\"job_timeout_s\": ${ROUTE_JOB_TIMEOUT_S}}"
   if [ "${ATTACH}" = 1 ]; then
+    MODE_ARGS=(--attach "${REPO_ROOT}/${BATCH_MANIFEST}")
     echo "== full route: collecting the submitted fleet job (klt place-and-route --attach) =="
-    ( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" "${KLT_ARGS[@]}" \
-        --backend batch --attach "${REPO_ROOT}/${BATCH_MANIFEST}" ) > "${OUT}/pnr.json"
   elif [ "${SUBMIT_ONLY}" = 1 ]; then
+    MODE_ARGS=(--submit-only --wait-for-capacity "${CAPACITY_WAIT_S}")
+    MODE_OUTPUT="submit.json"
     echo "== full route: launching one fleet job (klt place-and-route --backend batch --submit-only, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
-    ( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" "${KLT_ARGS[@]}" \
-        --backend batch --submit-only --wait-for-capacity "${CAPACITY_WAIT_S}" ) \
-      > "${OUT}/submit.json"
-    python3 - "${OUT}/submit.json" <<'PY'
+  else
+    MODE_ARGS=(--wait-for-capacity "${CAPACITY_WAIT_S}")
+    echo "== full route (klt place-and-route --backend batch, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
+  fi
+fi
+( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" "${KLT_ARGS[@]}" \
+    --backend "${MODE_BACKEND}" "${MODE_ARGS[@]}" ) > "${OUT}/${MODE_OUTPUT}"
+if [ "${SUBMIT_ONLY}" = 1 ]; then
+  python3 - "${OUT}/submit.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
 print(f"submitted: job {s['job_id']}, target stage {s['target_stage']}, "
       f"launched {s.get('launched_at')}; it keeps running after this session.")
 print("collect it with: ./flow/pnr/crypto_rot_top/run.sh --record --attach")
 PY
-    exit 0
-  else
-    echo "== full route (klt place-and-route --backend batch, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
-    ( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" "${KLT_ARGS[@]}" \
-        --backend batch --wait-for-capacity "${CAPACITY_WAIT_S}" ) > "${OUT}/pnr.json"
-  fi
+  exit 0
 fi
 _check_response "${MODE_STAGE}" "${MODE_BACKEND}"
 

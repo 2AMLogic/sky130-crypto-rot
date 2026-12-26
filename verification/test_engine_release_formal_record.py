@@ -7,7 +7,8 @@ own work directory: a proof must have run in `mode prove`, a must-fail control
 must fail on the property it is the control for (a control that trips some
 other assertion does not count), and a cover task must reach every cover
 statement of its block in props.vh. The task list, EXPECT and the cover blocks
-are pinned to each other here so one cannot drift from the others.
+are pinned to each other here so one cannot drift from the others. The START
+binding is pinned to carry no decision-cycle exception (#462).
 """
 
 from __future__ import annotations
@@ -117,24 +118,60 @@ def test_the_record_claims_no_netlist_proof(gen):
     """Keep the RTL scope and the address exceptions explicit."""
     src = (REPO / GENERATOR).read_text()
     assert "Not a netlist proof" in src
-    assert "finding_p3_b2b" in src
     assert "0x16-0x19, 0x28-0x2F, 0x62-0x65" in src
 
 
-def test_record_includes_the_observed_start_finding(gen, tmp_path):
-    task = "finding_p3_b2b"
-    assertion = "p4_3f_hmac_denied_sampled"
+def test_the_start_binding_carries_no_exception(gen):
+    """#462: the binding is proven with consecutive START writes allowed.
+
+    The finding task and the guards that skipped the decision cycle are gone
+    from the sources and from the record text, the claim says so, and the
+    gate that makes it so has a control per guarded property."""
+    props = (HERE / "props.vh").read_text()
+    sby = (HERE / "p4.sby").read_text()
+    src = (REPO / GENERATOR).read_text()
+    for gone in ("P4_3B", "p4_3f_", "finding_p3_b2b", "!$past(ref_aes_start_wr)",
+                 "!$past(ref_hmac_start_wr)", "if (!ref_aes_start_wr)", "if (!ref_hmac_start_wr)"):
+        assert gone not in props and gone not in sby and gone not in src, gone
+    assert "carries no exception" in src
+    for task in ("neg_p3_b2b_bind", "neg_p3_b2b_deny"):
+        assert f"-DP4_3{'S' if task.endswith('bind') else ''} top_b2b.v" in sby, task
+    for block in ("P4_3", "P4_3S"):
+        text = props.split(f"`ifdef {block}\n")[1].split("\n`endif")[0]
+        assert "!ref_aes_start_wr" not in text and "!ref_hmac_start_wr" not in text, block
+    assert "ref_aes_start_try && err_o" in props and "ref_hmac_start_try && err_o" in props
+
+
+@pytest.mark.parametrize("task, clause, sibling", [
+    ("neg_p3_b2b_bind", "start_bound", "p4_3_aes_start_pending"),
+    ("neg_p3_b2b_deny", "deny_set", "p4_3_hmac_no_start"),
+])
+def test_back_to_back_control_requires_its_own_assertion(gen, task, clause, sibling):
+    aes = f"p4_3_aes_{clause}"
+    hmac = f"p4_3_hmac_{clause}"
+    for failed in ([aes], [hmac], [aes, hmac]):
+        assert gen.judge(_row(task, "FAIL", "bmc", 30, failed, True), 0) is None
+    for failed in ([sibling], [aes, sibling], [aes + "_extra"], ["p4_1_aes_zero_while_busy"]):
+        why = gen.judge(_row(task, "FAIL", "bmc", 30, failed, True), 0)
+        assert why and aes in why and hmac in why
+    why = gen.judge(_row(task, "PASS", "bmc", 30, [], False), 0)
+    assert why and "expected FAIL" in why
+
+
+def test_record_renders_the_back_to_back_control(gen, tmp_path):
+    task = "neg_p3_b2b_bind"
+    assertion = "p4_3_aes_start_bound"
     d = tmp_path / f"p4_{task}"
     d.mkdir()
-    (d / "config.sby").write_text("[options]\nmode bmc\ndepth 27\n")
+    (d / "config.sby").write_text("[options]\nmode bmc\ndepth 30\n")
     (d / "status").write_text("FAIL 0 1\n")
     (d / "logfile.txt").write_text(
         f"Assert failed in crypto_rot_top: {assertion}\n"
-        f"summary: failed assertion crypto_rot_top.{assertion} at props.vh in step 11\n"
+        f"summary: failed assertion crypto_rot_top.{assertion} at props.vh:156 in step 16\n"
     )
     row = gen.result_rows([gen.collect(tmp_path, task)])
     assert row.startswith(f"| `{task}` |")
-    assert f"| FAIL | FAIL | bmc, depth 27 | `{assertion}` (step 11) |" in row
+    assert f"| FAIL | FAIL | bmc, depth 30 | `{assertion}` (step 16) |" in row
 
 
 def test_latest_record_reports_every_judged_task(gen):

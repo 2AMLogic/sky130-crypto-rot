@@ -5,6 +5,8 @@
 #                             sha256_abstract.v); drbg_top is free
 #   p2, p3, cover_win, cover_req  source set A (tag a): every engine output free
 #   neg_*                    a defect that must make the matching property fail
+#                             (neg_p3_b2b_*: the class 3 gate as it stood before
+#                             #454, on the top-level mutant top_b2b.v)
 # Proofs run `mode prove` (BMC to the depth, then k-induction); must-fail
 # controls `mode bmc`; covers `mode cover`.
 [tasks]
@@ -20,7 +22,8 @@ cover_hmac w hcov
 neg_p1_drbgstatus d dctl
 neg_p1_drbgidle d dctl
 neg_p1_drbgblock d dctl
-finding_p3_b2b a ctl
+neg_p3_b2b_bind a ctl
+neg_p3_b2b_deny a ctl
 p2 a prove two
 p3 a prove
 neg_p1_aesgate r ctl
@@ -62,7 +65,8 @@ neg_p1_drbgstatus: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRB
 neg_p1_drbgidle: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_drbgidle.v keyladder_f.v drbg_top_f.v ctr_drbg_f.v trng_if_shell.v aes_witness.v hmac_abstract.v
 neg_p1_drbgblock: read_verilog -formal -sv -DP4_1D -DP4_1D_NOINV -DP4_COVER_DRBG -DP4_WITNESS -DP4_DRBG_REAL top_f.v keyladder_f.v drbg_top_f.v ctr_block.v trng_if_shell.v aes_witness.v hmac_abstract.v
 cover_hmac: read_verilog -formal -sv -DP4_COVER_HMAC -DP4_WITNESS top_f.v keyladder_f.v hmac_rtl.v sha256_witness.v aes_shell.v drbg_abstract.v
-finding_p3_b2b: read_verilog -formal -sv -DP4_3B top_f.v keyladder_f.v
+neg_p3_b2b_bind: read_verilog -formal -sv -DP4_3S top_b2b.v keyladder_f.v
+neg_p3_b2b_deny: read_verilog -formal -sv -DP4_3 top_b2b.v keyladder_f.v
 neg_p1_aesgate: read_verilog -formal -sv -DP4_1 -DP4_INV top_f.v keyladder_f.v hmac_rtl.v sha256_abstract.v aes_gate.v drbg_abstract.v
 neg_p1_hmacgate: read_verilog -formal -sv -DP4_1 -DP4_INV top_f.v keyladder_f.v hmac_gate.v sha256_abstract.v aes_shell.v drbg_abstract.v
 neg_p1_drbggate: read_verilog -formal -sv -DP4_1 -DP4_INV top_drbggate.v keyladder_f.v hmac_rtl.v sha256_abstract.v aes_shell.v drbg_abstract.v
@@ -112,6 +116,7 @@ two: setundef -undriven -anyseq
 top_f.v
 top_status.v
 top_drbggate.v
+top_b2b.v
 keyladder_f.v
 keyladder_aesmask.v
 aes_shell.v

@@ -92,12 +92,13 @@ uvx --from "klayout-tools==0.10.9" klt signoff --attest 9 \
 ```
 
 The inventory hashes `scripts/cold-start-benches.sh` and allows 3600 seconds
-for the full run. A loaded host took 40 minutes 36 seconds. After setup and
-the model KATs, the driver runs the SHA-256 (including the million-`a` vector),
-AES, DRBG, HMAC, key-ladder, top-level and TRNG-interface benches with their
-negative controls, then the P-7/P-8/P-9 RTL proofs. The driver starts one
-bench at a time, so a signer timeout stops dispatch. The script header lists
-coverage and exclusions, including:
+for the full run. The script runs (setup, model KATs, the SHA-256 (with
+million-`a`), AES, DRBG, HMAC, key-ladder, crypto-rot-top and TRNG-interface RTL
+benches with their negative controls, and the P-7/P-8/P-9 formal run). The
+SHA-256 million-`a` bench overlaps the other cores. Its negative controls run
+after the main shell has collected the positive result. On an attestation
+timeout, dispatch stops and any benches already running hold the checkout lock
+until they exit. The script's header lists the records outside its coverage:
 
 - `keyladder-formal` — the formal key-ladder bench budgets 1500 seconds for
   each bounded P-1 run. Run it separately.
