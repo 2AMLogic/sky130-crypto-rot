@@ -281,6 +281,54 @@ def test_cmp_error_stops_dispatch(tmp_path):
     assert _pnr_log(tmp_path) == ["freshness-guard-ran"]
 
 
+def test_one_directory_definition_names_the_netlist_for_guard_and_requests(tmp_path):
+    """The freshness guard, the hash and the derived requests' byte
+    comparison must all name ONE file. The driver builds NETLIST and
+    CHECK_FRESH from NETLIST_DIR and hands _derive_request the same
+    "${REPO_ROOT}/${NETLIST}", so repointing that one definition (and the
+    request) moves everything: both derivations compare against the moved
+    netlist -- a path hard-coded a second time inside the derivation would
+    name a file that is no longer there (cmp exit 2) and stop both modes --
+    and the batch request, the installed artifacts and the staged outputs
+    follow the netlist's directory. The directory name carries a space, so
+    the one definition is quoted wherever it is passed on."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    old = repo / "verification/rtl/crypto_rot_top/netlist"
+    moved = old.with_name("netlist moved")
+    shutil.move(str(old), str(moved))
+    driver = repo / "flow/pnr/crypto_rot_top/run.sh"
+    source = driver.read_text()
+    definition = 'NETLIST_DIR="verification/rtl/crypto_rot_top/netlist"'
+    assert source.count(definition) == 1, \
+        "the driver defines the netlist directory exactly once"
+    driver.write_text(source.replace(
+        definition, 'NETLIST_DIR="verification/rtl/crypto_rot_top/netlist moved"'))
+    request = repo / "layout/place-and-route.json"
+    doc = json.loads(request.read_text())
+    doc["netlist"] = doc["netlist"].replace("/netlist/", "/netlist moved/")
+    request.write_text(json.dumps(doc))
+    committed = (moved / "crypto_rot_top_synth.v").resolve()
+
+    done = _pnr_run(repo, tmp_path, "--through-cts")
+    assert done.returncode == 0, done.stderr
+    cts = _pnr_out(repo, "cts-request.json")
+    assert (cts.parent / json.loads(cts.read_text())["netlist"]).resolve() \
+        == committed, "the stage bound compares against the moved netlist"
+
+    done = _pnr_run(repo, tmp_path, "--record", fleet_external=True)
+    assert done.returncode == 0, done.stderr
+    batch = moved / "route-batch-request.json"
+    req = json.loads(batch.read_text())
+    assert req["netlist"] == "crypto_rot_top_synth.v"
+    assert (batch.parent / req["netlist"]).resolve() == committed, \
+        "the batch request compares against the moved netlist"
+    installed = moved / ".klt/place-and-route"
+    assert (repo / "layout/crypto_rot_top.gds").read_text() \
+        == (installed / "crypto_rot_top.gds").read_text(), \
+        "the job's artifacts install under the moved directory"
+    assert not old.exists(), "nothing is left behind under the old directory"
+
+
 def test_a_stale_netlist_prevents_any_invocation_and_record(tmp_path):
     repo = _pnr_repo(tmp_path, fresh_rc=3)
     done = _pnr_run(repo, tmp_path, "--through-cts", "--record")
