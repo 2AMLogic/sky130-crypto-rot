@@ -5,9 +5,9 @@
 # their RTL widths; gen.py --netlist refuses any other) and f_zr spliced in;
 # fv_p10_net.v is the RTL wrapper with those two ports. The RTL's own
 # P-7/P-8 assertions are not in the netlist (synthesis runs without FORMAL).
-# Engines are Yosys-internal (abc), as in the other netlist proofs here.
+# SymbiYosys invokes the host yosys-abc for these engines.
 #   net_bmc        bounded: the two statements from reset, depth @NET_DEPTH@
-#   net_prove      unbounded attempt: mode prove (BMC + k-induction)
+#   net_prove      unbounded attempt with ABC property-directed reachability
 #   net_neg_early  must FAIL: the response claimed in the zr cycle
 # A bounded or unbounded task that stops at its depth or the time cap is
 # recorded at the depth it reached (not a failure); a counterexample is.

@@ -38,8 +38,8 @@
 # datapath (vacuity_tb.v, Icarus), which must report every register nonzero.
 #
 # Knobs (environment): COVER_DEPTH (30), PROVE_DEPTH (12), CTL_DEPTH (30),
-# NET_TIMEOUT (900), NET_DEPTH (12), PDK_ROOT. Solver runs are single-threaded,
-# one at a time.
+# NET_TIMEOUT (900), NET_DEPTH (12), PDK_ROOT, SBY_JOBS (default 1). Each
+# independent task has its own work directory and timeout.
 
 set -euo pipefail
 
@@ -64,6 +64,8 @@ PROVE_DEPTH="${PROVE_DEPTH:-12}"
 CTL_DEPTH="${CTL_DEPTH:-30}"
 NET_TIMEOUT="${NET_TIMEOUT:-900}"
 NET_DEPTH="${NET_DEPTH:-12}"
+SBY_JOBS="${SBY_JOBS:-1}"
+[[ "${SBY_JOBS}" =~ ^[1-9][0-9]*$ ]] || { echo "SBY_JOBS must be a positive integer" >&2; exit 2; }
 
 for tool in sby yosys yosys-smtbmc z3; do
   if [ ! -x "${REPO_ROOT}/.venv/bin/${tool}" ]; then
@@ -97,20 +99,6 @@ grep -q "prove: depth ${PROVE_DEPTH}" p10_run.sby || { echo "error: prove depth 
 grep -q "ctl: depth ${CTL_DEPTH}" p10_run.sby || { echo "error: control depth knob did not land" >&2; exit 1; }
 grep -q "@[A-Z_]*@" p10_run.sby && { echo "error: an unsubstituted token remains in p10_run.sby" >&2; exit 1; }
 
-# the task list is p10.sby's own [tasks] section
-tasks="$(sby -f p10_run.sby --dumptasks)"
-for task in ${tasks}; do
-  sby -f p10_run.sby "${task}" > "${task}.out" 2>&1 || true
-  grep -E "DONE \(" "${task}.out" | tail -1 | sed "s/^/  ${task}: /" || echo "  ${task}: sby did not finish, see ${STAGE}/${task}.out"
-done
-
-# A misspelt name becomes a free implicit wire in Yosys, which would silently
-# weaken (or break) a property. Refuse any.
-if grep -il "implicitly declared" state.yosys.log p10_*/logfile.txt; then
-  echo "error: implicitly declared identifiers (see the files above)" >&2
-  exit 1
-fi
-
 echo "== vacuity witness in simulation (real datapath, Icarus): every P-10 register nonzero =="
 iverilog -g2012 -o vacuity.vvp vacuity_tb.v sha256_core_f.v hmac_sha256_f.v keyladder_f.v \
   aes_core_f.v ctr_drbg_f.v trng_if_f.v drbg_top_f.v crypto_rot_top_f.v 2> vacuity.compile.log \
@@ -139,17 +127,41 @@ if [ "${NETLIST}" = 1 ]; then
   python3 "${HERE}/gen.py" --netlist netlist/flat.v --stage netlist | tee netlist/bind.txt
   sed -e "s/^timeout 1500$/timeout ${NET_TIMEOUT}/" -e "s/@NET_DEPTH@/${NET_DEPTH}/g" \
       "${HERE}/p10_net.sby" > netlist/p10_net_run.sby
-  cd netlist
-  for task in $(sby -f p10_net_run.sby --dumptasks); do
-    sby -f p10_net_run.sby "${task}" > "${task}.out" 2>&1 || true
-    grep -E "DONE \(" "${task}.out" | tail -1 | sed "s/^/  ${task}: /" || echo "  ${task}: sby did not finish, see ${STAGE}/netlist/${task}.out"
-  done
-  if grep -il "implicitly declared" p10_*/logfile.txt; then
-    echo "error: implicitly declared identifiers in the netlist run (see the files above)" >&2
-    exit 1
+fi
+
+# Dispatch the long netlist tasks first. Each task still runs its own sby
+# command and writes the same logs and status consumed by make_record.py.
+# Keep the two fields together for xargs so it can schedule both decks
+# under one concurrency limit.
+list_tasks() {
+  sby -f "$1" --dumptasks | sed "s|^|$1 |"
+}
+{
+  if [ "${NETLIST}" = 1 ]; then
+    list_tasks netlist/p10_net_run.sby
   fi
-  cd ..
+  list_tasks p10_run.sby
+} > tasks.txt
+
+# -d gives each worker a private SymbiYosys status database as well.
+xargs -n 2 -P "${SBY_JOBS}" bash -c '
+  cd "$(dirname "$1")" || exit 1
+  deck="$(basename "$1")"
+  task="$2"
+  sby -f -d "${deck%.sby}_${task}" "${deck}" "${task}" > "${task}.out" 2>&1 || true
+  grep "DONE (" "${task}.out" | tail -1
+' _ < tasks.txt
+
+# Refuse implicit wires in either model. The record generator judges every
+# task, including negative controls whose expected status is FAIL.
+logs=(state.yosys.log p10_run_*/logfile.txt)
+if [ "${NETLIST}" = 1 ]; then
+  logs+=(netlist/p10_net_run_*/logfile.txt)
   rm -rf "${NET_TMP}"
+fi
+if grep -il "implicitly declared" "${logs[@]}"; then
+  echo "error: implicitly declared identifiers (see the files above)" >&2
+  exit 1
 fi
 
 cd "${REPO_ROOT}"

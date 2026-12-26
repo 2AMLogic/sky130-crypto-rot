@@ -240,7 +240,7 @@ Every non-`dat_o` output is checked with no cut at all; `dat_o`'s cone is checke
 | P-3 | not re-proven separately | Its structural content (key inputs fed only from slots/load) is covered by the same cones at the keyladder boundary (`keyladder-formal` P-2) plus P-12 here: any bus-readable register feeding a key input would put that register's bits in both a key-input cone and `dat_o`'s post-cut cone, which the table excludes. Not claimed as a separate proof. |
 | P-5, P-6 | re-proven at module level | `verification/records/keyladder-formal/` (proofs on the keyladder netlist). |
 | P-7, P-8, P-9 | re-proven at module level | `verification/records/drbg-trng-formal/` (netlist half, issue #177). |
-| P-10 | structural fallback only (see above) | This record re-proves only the clear-term structural check over the P-10 register list. The P-10 proof is on RTL only (`verification/records/zeroize-formal/`); its netlist re-proof is open (#458). |
+| P-10 | structural fallback only (see above) | This record re-proves only the clear-term structural check over the P-10 register list. The temporal RTL and netlist checks are recorded separately under `verification/records/zeroize-formal/`. |
 | P-12 | re-proven (structural) | This record. |
 | P-14 | re-proven (structural) | This record (`trng_bus_re` constant; no sibling-output path outside the DRBG output carrier). |
 

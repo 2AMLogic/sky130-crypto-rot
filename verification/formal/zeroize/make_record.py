@@ -25,8 +25,10 @@ verification/records/zeroize-formal/records/. Standard library only.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -82,7 +84,7 @@ EXPECT = {
 }
 NET_EXPECT = {
     "net_bmc": ("bounded check from reset, the two statements at the stated depth", "abc bmc3"),
-    "net_prove": ("unbounded attempt (mode prove: BMC + k-induction)", "abc pdr"),
+    "net_prove": ("unbounded proof attempt with property-directed reachability", "abc pdr"),
     "net_neg_early": ("negative control: the response claimed in the zr cycle must FAIL", "abc bmc3"),
 }
 
@@ -158,6 +160,24 @@ def judge_net(r: dict) -> str | None:
     if r["status"] == "FAIL":
         return ("FAIL: a counterexample on the mapped netlist (a finding; see the record)")
     return f"expected PASS, a run stopped at its cap, or FAIL, got {r['status']}"
+
+
+def netrow(r: dict) -> str:
+    description, engine = NET_EXPECT[r["task"]]
+    failed = ", ".join(f"`{a}`" for a in r["failed"]) or "-"
+    if r["status"] == "PASS":
+        result = ("PASS, unbounded" if r["mode"] == "prove"
+                  else f"PASS through depth {r['depth']}")
+    elif r["status"] == "FAIL":
+        result = f"FAIL in frame {r['steps']}"
+        if r["trace"]:
+            result += " (AIGER witness)"
+        if not r["failed"] and r["only_target"]:
+            failed = "`p10_direct_early` (only enabled assertion)"
+    else:
+        result = f"{r['status']} after step {r['steps']}"
+    return (f"| `{r['task']}` | {description} | `{engine}` | {result} | "
+            f"`{r['mode']}`, depth {r['depth']} | {failed} |")
 
 
 def survivors(stage: Path, task: str, layout: list[tuple[str, int, int]]) -> list[str]:
@@ -265,15 +285,20 @@ def main() -> int:
     witness_lines = [ln for ln in ((st / "vacuity.txt").read_text().splitlines()
                                    if (st / "vacuity.txt").exists() else []) if ln.startswith("VACUITY-SIM")]
     if net:
-        env = __import__("json").loads((REPO / NETLIST_INPUTS[1]).read_text())
+        abc = shutil.which(os.environ.get("ABC", "yosys-abc"))
+        if not abc:
+            sys.exit("cannot identify the ABC executable used by SymbiYosys")
+        meta["tool_versions"]["abc_binary"] = record_lib.sha256(Path(abc))
+        env = json.loads((REPO / NETLIST_INPUTS[1]).read_text())
         meta["netlist"] = {
             "path": NETLIST_INPUTS[0],
             "content_hash": record_lib.sha256(REPO / NETLIST_INPUTS[0]),
             "envelope_netlist_sha256": env.get("netlist_sha256"),
             "instance_count": env.get("instance_count"),
-            "pdk": "open_pdks " + record_lib.open_pdks_revision(Path(__import__("os").environ.get(
+            "pdk": "open_pdks " + record_lib.open_pdks_revision(Path(os.environ.get(
                 "PDK_ROOT", str(Path.home() / ".ciel")))),
             "deck": "sky130_fd_sc_hd__tt_025C_1v80",
+            "liberty_hash": record_lib.sha256(nst / "sky130_fd_sc_hd.lib"),
         }
 
     prove = next(r for r in runs if r["task"] == "prove")
@@ -300,20 +325,6 @@ def main() -> int:
                 "|---|---|---|---|---|\n"
                 + "\n".join(row(r, expect) for r in rows if pred(r["task"])))
 
-    def netrow(r: dict) -> str:
-        if r["status"] == "PASS":
-            res = "proven unbounded (k-induction)" if r["mode"] == "prove" and r["induction"] \
-                else f"proven to depth {r['depth']}"
-        elif r["status"] in ("TIMEOUT", "UNKNOWN"):
-            res = f"not reached: stopped at the time cap after step {r['steps']}"
-        elif r["status"] == "FAIL":
-            res = (f"**FAIL**: `{NET_EXPECT[r['task']][1]}` reports an output asserted in frame {r['steps']} "
-                   f"(a counterexample on the mapped netlist as modelled; `aigsmt none` produces no trace)")
-        else:
-            res = f"{r['status']}"
-        return (f"| `{r['task']}` | {NET_EXPECT[r['task']][0]} | {res} | `{r['mode']}`, depth {r['depth']}` | "
-                f"{', '.join(f'`{a}`' for a in r['failed']) or '-'} |")
-
     key = key_regs.regs_of(key_regs.KEY)
     scratch = key_regs.regs_of(key_regs.SCRATCH)
     control = key_regs.regs_of(key_regs.CONTROL)
@@ -331,19 +342,18 @@ def main() -> int:
     failed_net = [r["task"] for r in net if r["status"] == "FAIL" and r["task"] != "net_neg_early"]
     net_finding_text = ""
     if failed_net:
-        net_finding_text = (f"**Finding (netlist), tracked as #458.** In this run {', '.join(f'`{t}`' for t in failed_net)} "
+        net_finding_text = (f"**Netlist counterexample.** In this run {', '.join(f'`{t}`' for t in failed_net)} "
                             "FAILED on the mapped netlist as modelled, while the same statements are proven on "
-                            "the RTL. The cause is not established by this run. No netlist claim is made for "
-                            "P-10 until #458 is resolved.")
+                            "the RTL. The cause is not established by this run.")
     net_text = ""
     if net:
         net_text = f"""
 ## Netlist attempt ({meta['netlist']['deck']}, committed `klt synthesize` netlist)
 
-Netlist `{meta['netlist']['path']}`, sha256 `{meta['netlist']['content_hash']}` ({meta['netlist']['instance_count']} instances, {meta['netlist']['pdk']}); its envelope names `{meta['netlist']['envelope_netlist_sha256']}`. The netlist was flattened with the pinned Yosys through the liberty models (`read_liberty -ignore_miss_func`), the P-10 registers were bound by their surviving hierarchical names at the RTL widths (gen.py --netlist refused any other width, and any member whose name, offset or width in `f_key` differs from the RTL harness), and the same two statements were run from reset with `abc bmc3` (`net_bmc`) and `abc pdr` (`net_prove`). Engine per row is sby's `mode`; the engine is `abc` (Yosys-internal), as in the other netlist proofs of this repository.
+Netlist `{meta['netlist']['path']}`, sha256 `{meta['netlist']['content_hash']}` ({meta['netlist']['instance_count']} instances, {meta['netlist']['pdk']}); its envelope names `{meta['netlist']['envelope_netlist_sha256']}`. The netlist was flattened with the pinned Yosys through the liberty models (`read_liberty -ignore_miss_func`), the P-10 registers were bound by their surviving hierarchical names at the RTL widths (gen.py --netlist refused any other width, and any member whose name, offset or width in `f_key` differs from the RTL harness), and the same two statements were run from reset with `abc bmc3` (`net_bmc`) and `abc pdr` (`net_prove`). These netlist tasks check the two response bounds from `zr`. The four event-to-`zr` assertions run on RTL. Matching the layout matters because the low 1920 bits use the registered clear bound. The former KEY-then-SCRATCH order put the direct-cleared `ctx_q` in that group, so a legal context write triggered the old frame-4 failure (#458).
 
-| Task | What | Result | Mode, depth | Failed assertions |
-|---|---|---|---|---|
+| Task | What | Engine | Result | Mode, depth | Failed assertions |
+|---|---|---|---|---|---|
 {chr(10).join(netrow(r) for r in net)}
 
 {net_finding_text}
@@ -351,9 +361,10 @@ Netlist `{meta['netlist']['path']}`, sha256 `{meta['netlist']['content_hash']}` 
 This is the whole of the netlist claim: nothing is carried from the RTL proof by an equivalence argument (P-13 is open).
 """
 
-    body = f"""- **Claim**: P-10 of `spec/key-isolation-properties.md` on `rtl/crypto_rot_top.v`: a reset, the software `ZEROIZE` command, a synchronized TRNG alarm and the bus-fault escalation each clear every register of the list below, within the stated number of clock cycles, and keep them clear while the zeroize level is held. **Unbounded** (k-induction over every state, BMC from reset as the base case), on the real RTL datapath with no abstraction, on RTL only. The same register list is asserted for all four events, which is P-10's "the same set of registers as P-9". No netlist claim beyond the attempt below; no security, certification or side-channel claim.
+    command = "./verification/formal/zeroize/run.sh --record" + (" --netlist" if net else "")
+    body = f"""- **Claim**: P-10 of `spec/key-isolation-properties.md` on `rtl/crypto_rot_top.v`: a reset, the software `ZEROIZE` command, a synchronized TRNG alarm and the bus-fault escalation each clear every register of the list below, within the stated number of clock cycles, and keep them clear while the zeroize level is held. **Unbounded** (k-induction over every state, BMC from reset as the base case), on the real RTL datapath. The netlist section reports the independent checks starting at `zr` when run. The same register list is asserted for all four events, which is P-10's "the same set of registers as P-9". No security, certification or side-channel claim.
 - **Design provenance**: RTL, read by the pinned Yosys at the revision above. No file under `rtl/` is edited; `gen.py` splices observation ports into scratch copies under `flow/build/` and builds each mutant from a scratch copy (`TOP_NEG_ZEROIZE` is an existing RTL define). The DUT sources are read without `-formal`, which would also define the `FORMAL` macro and switch on the RTL's own P-7/P-8 assertions; only the wrapper is read with it.
-- **Run configuration** ({{timestamp}}): `./scripts/setup-env.sh --tools-only` then `./verification/formal/zeroize/run.sh --record --netlist` ; RTL engine `smtbmc z3`, netlist engines `abc bmc3` / `abc pdr`. Every input is free after the first cycle (no bus assumption); `rst_n` is low in the first cycle and free afterwards, so a reset during operation is covered too.
+- **Run configuration** ({{timestamp}}): `./scripts/setup-env.sh --tools-only` then `{command}`. The RTL engine is `smtbmc z3`. Every input is free after the first cycle (no bus assumption); `rst_n` is low in the first cycle and free afterwards, so a reset during operation is covered too.
 
 ## The two statements
 
@@ -372,7 +383,7 @@ The statements above start at `zr`. `p10_ev_*`, proven by the same `prove` tasks
 
 ## Proof and vacuity
 
-{table(lambda t: t in ("prove", "cover"))}
+{table(lambda t: not t.startswith("neg_"))}
 
 Both proofs close by k-induction (configured depth {prove['depth']} and {prove_abs['depth']}) with no hand-written strengthening.
 
@@ -392,7 +403,7 @@ The list is checked, not only reviewed: `gen.py` refuses a classified register t
 
 ## Negative controls (each must fail the matching statement)
 
-Every control starts from a clean state (`P10_CLEAN_INIT`) and isolates one event source by assumption, so its counterexample loads a register by a real path and shows it surviving that event (`neg_early_event` instead tests the event link's edge).
+All controls start with clear P-10 registers (`P10_CLEAN_INIT`). The seven mutant tasks isolate their named event source. The three early controls test the two register bounds and the software event link on the unmodified design.
 
 {table(lambda t: t.startswith("neg_"))}
 

@@ -23,7 +23,8 @@
 #                     show the reset case: the ladder also clears on !rst_n)
 #   neg_early_direct  the response claimed in the zr cycle: bound 1 is tight
 #   neg_early_reg     the response claimed one cycle after zr: bound 2 is tight
-#   neg_early_event   zr claimed in the software ZEROIZE write cycle itself
+#   neg_early_event   zr claimed in the software ZEROIZE write cycle itself:
+#                     the failing assertion witnesses a reachable write
 [tasks]
 prove
 prove_abstract

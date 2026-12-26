@@ -88,3 +88,20 @@ def test_check_only_fails_on_netlist_counterexample(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(sys, "argv", ["x", "--stage", str(tmp_path), "--check-only"])
     assert make_record.main() == 1
     assert "RESULT: FAIL" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("task", "mode", "expected"), [
+    ("net_bmc", "bmc", "`abc bmc3` | PASS through depth 12"),
+    ("net_prove", "prove", "`abc pdr` | PASS, unbounded"),
+])
+def test_record_distinguishes_netlist_proof_from_bounded_check(task, mode, expected):
+    row = {"task": task, "mode": mode, "depth": 12, "status": "PASS", "failed": []}
+    assert expected in make_record.netrow(row)
+
+
+def test_record_identifies_netlist_negative_control():
+    row = {"task": "net_neg_early", "mode": "bmc", "depth": 12, "status": "FAIL",
+           "steps": 4, "trace": True, "failed": [], "only_target": True}
+    result = make_record.netrow(row)
+    assert "FAIL in frame 4 (AIGER witness)" in result
+    assert "`p10_direct_early` (only enabled assertion)" in result
