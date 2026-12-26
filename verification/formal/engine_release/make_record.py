@@ -46,7 +46,7 @@ INPUTS = (
     "spec/target-spec.md",
 )
 
-# task -> (expected status, assertion-name prefix a FAIL must be about, what it is
+# task -> (expected status, assertion prefix or tuple of exact names allowed on FAIL, what it is
 #          [, covers that must be reached])
 EXPECT = {
     "p1": ("PASS", None, "statement 1: windows zero unless valid, zero while busy, own carrier's word"),
@@ -70,10 +70,12 @@ EXPECT = {
     "neg_p2_status": ("FAIL", "p4_2_", "carrier wired to a status register: STATUS.FAULT ORs `aes_blk[0]`"),
     "neg_p3_aesmask": ("FAIL", "p4_3_aes_", "mask check bypassed for AES (`a_ok` without the mask)"),
     "neg_p3_hmacmask": ("FAIL", "p4_3_hmac_", "mask check bypassed for HMAC (`KL_NEG_MASK`)"),
-    "neg_p3_b2b_bind": ("FAIL", "p4_3_", "class 3 gate without the pending-START term (before #454): an acknowledged "
-                                       "second START drives the start in flight, so the binding fails"),
-    "neg_p3_b2b_deny": ("FAIL", "p4_3_", "the same gate: the acknowledged second START replaces a denied request "
-                                       "and clears its DENY, so the DENY clause fails"),
+    "neg_p3_b2b_bind": ("FAIL", ("p4_3_aes_start_bound", "p4_3_hmac_start_bound"),
+                            "class 3 gate without the pending-START term (before #454): an acknowledged "
+                            "second START drives the start in flight, so the binding fails"),
+    "neg_p3_b2b_deny": ("FAIL", ("p4_3_aes_deny_set", "p4_3_hmac_deny_set"),
+                            "the same gate: the acknowledged second START replaces a denied request "
+                            "and clears its DENY, so the DENY clause fails"),
 }
 COVER_BLOCKS = {"cover_win": "P4_COVER_WIN", "cover_req": "P4_COVER_REQ", "cover_aes": "P4_COVER_AES",
                 "cover_drbg": "P4_COVER_DRBG", "cover_hmac": "P4_COVER_HMAC"}
@@ -107,7 +109,7 @@ def collect(stage: Path, task: str) -> dict:
 
 def judge(r: dict, want_covers: int) -> str | None:
     """None when the row meets its expectation, else why it does not."""
-    want, prefix, _ = EXPECT[r["task"]][:3]
+    want, allowed, _ = EXPECT[r["task"]][:3]
     if r["status"] != want:
         return f"expected {want}, got {r['status']}"
     if r["depth"] is None or r["mode"] is None:
@@ -120,9 +122,14 @@ def judge(r: dict, want_covers: int) -> str | None:
     if want == "FAIL":
         if not r["trace"] or not r["failed"]:
             return "no counterexample trace"
-        other = [a for a in r["failed"] if not a.startswith(prefix)]
+        if isinstance(allowed, tuple):
+            other = [a for a in r["failed"] if a not in allowed]
+            expected = " or ".join(allowed)
+        else:
+            other = [a for a in r["failed"] if not a.startswith(allowed)]
+            expected = f"{allowed}*"
         if other:
-            return f"failed on {other}, not on {prefix}*"
+            return f"failed on {other}, not on {expected}"
     return None
 
 
@@ -230,7 +237,7 @@ The `neg_*` tasks exercise injected defects; `neg_p3_b2b_bind` and `neg_p3_b2b_d
 
 - **Decision-cycle START (#462), closed.** Before #454 a START written on the decision cycle of a pending request was acknowledged and, combinationally, drove the start in flight; the earlier records of this flow carried that as a must-fail task and qualified statement 3 by it. The binding and the DENY clause are now proven without the exception and without an input assumption: bus inputs stay free, back-to-back accesses included. The gate that makes this so is exercised by `neg_p3_b2b_bind` and `neg_p3_b2b_deny`, which fail on the binding and on the DENY clause respectively, and `cover_req` reaches the refused second write for each engine while the first request's start is bound.
 - **Zeroize clears one edge late.** "After a zeroize, all three windows read zero" holds after the first clock edge with the level high. In the cycle the level rises (software `ZEROIZE`, escalation, or the synchronized alarm) the earlier result is still readable: the clears are synchronous and the DRBG flags clear in the cycle after the level. Consistent with P-9's bounded response; stated here because the issue's sentence does not carry the one-cycle bound.
-- **Back-to-back START writes.** A START written on the decision cycle of another, permitted or denied, is refused on the bus and replaces nothing: the first request runs or is denied on its own, and its `DENY` is set.
+- **Back-to-back START writes.** A START written on the decision cycle of another, permitted or denied, is refused on the bus and replaces nothing: a permitted first request runs with its own operands. If the first request is denied, the engine sets `DENY` in the cycle after the decision unless zeroized.
 - **`dat_o` outside an access.** With no access selected, `dat_o` shows the read mux for the current `adr_i`, including a carrier at a window address (and at an address with `adr_i[15:7]` set, whose low bits name a window: the mux ignores those bits; a selected access there is refused with zero data). No transfer samples it. Statement 2 is stated on selected accesses.
 
 ## What this supports of the P-2 and P-12 carrier cut, and what stays open

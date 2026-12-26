@@ -134,21 +134,28 @@ def test_the_start_binding_carries_no_exception(gen):
                  "!$past(ref_hmac_start_wr)", "if (!ref_aes_start_wr)", "if (!ref_hmac_start_wr)"):
         assert gone not in props and gone not in sby and gone not in src, gone
     assert "carries no exception" in src
-    for task, assertion in (("neg_p3_b2b_bind", "p4_3_aes_start_bound"),
-                            ("neg_p3_b2b_deny", "p4_3_aes_deny_set")):
-        want, prefix, _ = gen.EXPECT[task][:3]
-        assert (want, prefix) == ("FAIL", "p4_3_")
+    for task in ("neg_p3_b2b_bind", "neg_p3_b2b_deny"):
         assert f"-DP4_3{'S' if task.endswith('bind') else ''} top_b2b.v" in sby, task
-        assert gen.judge(_row(task, "FAIL", "bmc", 30, [assertion], True), 0) is None
-        # a control that trips another property, or that passes, is no control
-        why = gen.judge(_row(task, "FAIL", "bmc", 30, ["p4_1_aes_zero_while_busy"], True), 0)
-        assert why and "not on p4_3_*" in why
-        why = gen.judge(_row(task, "PASS", "bmc", 30, [], False), 0)
-        assert why and "expected FAIL" in why
     for block in ("P4_3", "P4_3S"):
         text = props.split(f"`ifdef {block}\n")[1].split("\n`endif")[0]
         assert "!ref_aes_start_wr" not in text and "!ref_hmac_start_wr" not in text, block
     assert "ref_aes_start_try && err_o" in props and "ref_hmac_start_try && err_o" in props
+
+
+@pytest.mark.parametrize("task, clause, sibling", [
+    ("neg_p3_b2b_bind", "start_bound", "p4_3_aes_start_pending"),
+    ("neg_p3_b2b_deny", "deny_set", "p4_3_hmac_no_start"),
+])
+def test_back_to_back_control_requires_its_own_assertion(gen, task, clause, sibling):
+    aes = f"p4_3_aes_{clause}"
+    hmac = f"p4_3_hmac_{clause}"
+    for failed in ([aes], [hmac], [aes, hmac]):
+        assert gen.judge(_row(task, "FAIL", "bmc", 30, failed, True), 0) is None
+    for failed in ([sibling], [aes, sibling], [aes + "_extra"], ["p4_1_aes_zero_while_busy"]):
+        why = gen.judge(_row(task, "FAIL", "bmc", 30, failed, True), 0)
+        assert why and aes in why and hmac in why
+    why = gen.judge(_row(task, "PASS", "bmc", 30, [], False), 0)
+    assert why and "expected FAIL" in why
 
 
 def test_record_renders_the_back_to_back_control(gen, tmp_path):
