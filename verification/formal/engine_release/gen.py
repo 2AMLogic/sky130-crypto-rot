@@ -107,6 +107,12 @@ def top_copy(src: str) -> str:
                   "    wire [1535:0] f_kl;\n    wire [15:0]  f_mask_kl;")
     src = replace(src, ".rel_deny(rel_deny));",
                   ".rel_deny(rel_deny),\n        .f_kl(f_kl), .f_mask(f_mask_kl));")
+    src = replace(src, ".blk_valid(), ",
+                  ".blk_valid(f_drbg_bv),\n`ifdef P4_DRBG_REAL\n        .f_obs(f_dobs),\n"
+                  "`endif\n        ")
+    src = replace(src, "    wire [127:0] drbg_blk;",
+                  "    wire [127:0] drbg_blk;\n    wire         f_drbg_bv;\n"
+                  "    wire [36:0]  f_dobs;")
     tail = f"""
     assign f_keep = {{{', '.join(KEEP)}}};
 `ifndef P4_NO_PROPS
@@ -136,6 +142,35 @@ def aes_shell(src: str) -> str:
     return replace(src, AES_ROUNDS, AES_ROUNDS_FREE)
 
 
+def drbg_top_copy(src: str) -> str:
+    src = replace(src, "    output wire [31:0]  trng_bus_wdata\n);",
+                  "    output wire [31:0]  trng_bus_wdata,\n"
+                  "    output wire [36:0]  f_obs\n);\n    wire [14:0] f_cobs;")
+    src = replace(src, ".aes_out(aes_out));", ".aes_out(aes_out), .f_obs(f_cobs));")
+    return replace(src, "\nendmodule",
+                   "\n    assign f_obs = {t_q, gen_q, cmd_inst_q, cmd_reseed_q, cmd_gen_q, gbits_q,\n"
+                   "                    d_done, d_err, done_q, f_cobs};\nendmodule")
+
+
+def ctr_copy(src: str) -> str:
+    # its own FORMAL block (P-7, P-8) belongs to drbg-trng-formal, not here
+    src = replace(src, "`ifdef FORMAL", "`ifdef CTR_DRBG_OWN_FORMAL", 2)
+    src = replace(src, "    input  wire [127:0] aes_out\n);",
+                  "    input  wire [127:0] aes_out,\n    output wire [14:0]  f_obs\n);")
+    return replace(src, "\nendmodule",
+                   "\n    assign f_obs = {state_q, op_q, gtot_q, gcnt_q, bv_q};\nendmodule")
+
+
+# the lines of trng_if that trng_if_shell.v repeats: the zeroize path
+TRNG_ZEROIZE = (
+    "else        begin rs1 <= 1'b1; rs2 <= rs1;  end",
+    "always @(posedge clk) begin a1 <= trng_alarm; a2 <= a1; end",
+    "if (!rst_n) begin zr_q <= 1'b1; zr_d1 <= 1'b1; end",
+    "else        begin zr_q <= ~rs2 | a2 | sw_zeroize; zr_d1 <= zr_q; end",
+    "assign zeroize = zr_q;",
+)
+
+
 # staged file -> (text edit, old, new, sites): one defect each, applied to a
 # scratch copy
 TOP_MUTANTS = {
@@ -144,6 +179,16 @@ TOP_MUTANTS = {
                      "((|fault_cls_q) | aes_blk[0]), eng_busy, state_q};", 1),
     # the DRBG_OUT window (four words) no longer gated by BLK_VALID (#447, 0012)
     "top_drbggate.v": (ungate_drbg, r"drbg_blk_ok \? (drbg_blk\[[^\]]*\]) : 32'd0;", r"\1;", 4),
+    # BLK_VALID is lost on an idle cycle
+    "top_drbgidle.v": (replace, "            drbg_err_s  <= drbg_err;\n        end\n",
+                       "            drbg_err_s  <= drbg_err;\n        end else if (!drbg_busy) begin\n"
+                       "            drbg_done_s <= 1'b0;\n        end\n", 1),
+}
+# the block register is written again after the output block
+CTR_MUTANTS = {
+    "ctr_block.v": (replace, "                        key_q <= t0_q ^ prov_q[255:128];\n",
+                    "                        key_q <= t0_q ^ prov_q[255:128];\n"
+                    "                        bd_q  <= aes_out;\n", 1),
 }
 AES_MUTANTS = {
     # the valid gate of block_out is removed: working state is readable
@@ -182,7 +227,15 @@ def stage(out: Path) -> None:
     (out / "hmac_rtl.v").write_text(hmac)
     for name, spec in HMAC_MUTANTS.items():
         (out / name).write_text(build(hmac, spec))
-    for f in ("props.vh", "miter.v", "p4.sby", "aes_abstract.v", "hmac_abstract.v",
+    (out / "drbg_top_f.v").write_text(drbg_top_copy((REPO / "rtl/drbg/drbg_top.v").read_text()))
+    ctr = (REPO / "rtl/drbg/ctr_drbg.v").read_text()
+    (out / "ctr_drbg_f.v").write_text(ctr_copy(ctr))
+    for name, spec in CTR_MUTANTS.items():
+        (out / name).write_text(ctr_copy(build(ctr, spec)))
+    trng_if = (REPO / "rtl/trng_if/trng_if.v").read_text()
+    for line in TRNG_ZEROIZE:
+        replace(trng_if, line, line)
+    for f in ("trng_if_shell.v", "aes_witness.v", "sha256_witness.v", "props.vh", "miter.v", "p4.sby", "aes_abstract.v", "hmac_abstract.v",
               "drbg_abstract.v", "sha256_abstract.v"):
         shutil.copy(HERE / f, out / f)
 

@@ -13,7 +13,7 @@
 # Exit 0 only if every task meets its expectation (make_record.py's EXPECT
 # table): proofs and covers PASS, every negative control FAILS with a
 # counterexample on the property it is the control for, and the observed state
-# list is complete. Solver runs are single-threaded, one at a time.
+# list is complete. Solver runs are single-threaded, two at a time.
 
 set -euo pipefail
 
@@ -50,10 +50,9 @@ python3 "${HERE}/gen.py" --check-state design.json | tee state.txt
 
 # the task list is p4.sby's own [tasks] section
 tasks="$(sby -f p4.sby --dumptasks)"
-for task in ${tasks}; do
-  sby -f p4.sby "${task}" > "${task}.out" 2>&1 || true
-  grep -E "DONE \(" "${task}.out" | tail -1 || echo "${task}: sby did not finish, see ${STAGE}/${task}.out"
-done
+long="cover_aes cover_hmac"
+printf '%s\n' ${long} $(printf '%s\n' ${tasks} | grep -vxE 'cover_aes|cover_hmac') \
+  | xargs -P 2 -I{} sh -c 'sby -f p4.sby {} > {}.out 2>&1; grep -E "DONE \(" {}.out | tail -1 || echo "{}: sby did not finish"'
 
 # A misspelt or hierarchical name becomes a free implicit wire in Yosys, which
 # would silently weaken (or break) a property. Refuse any.

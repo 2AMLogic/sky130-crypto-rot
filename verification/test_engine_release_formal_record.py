@@ -57,7 +57,7 @@ def test_every_cover_row_states_what_props_vh_holds(gen):
     assert others == []
 
 
-@pytest.mark.parametrize("task", ["p1", "p2", "p3", "p3_flag", "p4"])
+@pytest.mark.parametrize("task", ["p1", "p1_drbg", "p2", "p3", "p3_flag", "p4"])
 def test_a_proof_passes_only_as_an_unbounded_run(gen, task):
     assert gen.judge(_row(task, "PASS", "prove", 12, [], False), 0) is None
     why = gen.judge(_row(task, "PASS", "bmc", 12, [], False), 0)
@@ -116,5 +116,5 @@ def test_the_record_claims_no_netlist_proof(gen):
     """The record must say it is not a netlist proof and name the open DRBG half."""
     src = (REPO / GENERATOR).read_text()
     assert "Not a netlist proof" in src
-    assert "**not proven here**" in src
+    assert "finding_p3_b2b" in src
     assert "0x16-0x19, 0x28-0x2F, 0x62-0x65" in src

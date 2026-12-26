@@ -43,8 +43,9 @@ milestone are still ahead.
     a qualified single-violation statement (`verification/records/bus-fault-formal/`, #449).
   - P-4: proven on RTL only (`verification/records/engine-release-formal/`, #445). Over free
     engines: a carrier reaches the bus only at its result window, and a denied start starts no
-    engine. Over the real AES and HMAC control with free datapaths: the valid gates and zeroize.
-    Not a netlist proof; that `DRBG_OUT` is the completed generate's block stays open.
+    engine, except when a second START lands in the decision cycle. Over the real AES, HMAC and DRBG
+    control with free datapaths: the valid gates, zeroize and `DRBG_OUT` showing the completed
+    generate's block. Not a netlist proof.
 - **Gate-level simulation**: the AES and SHA-256 vectors pass on the `klt synthesize` netlists
   (`aes-core-sim-synth`, `sha256-core-sim-synth` records, #179 closed).
 - **TRNG interface**: `drbg_top` passes against the sibling's RTL at the `reuse.lock.json` pin
@@ -113,8 +114,8 @@ The remaining items depend on results from those checks.
 - **Bus-level and remaining properties.** P-11 has a recorded RTL proof with the engines
   abstracted and named exceptions (`verification/records/bus-fault-formal/`, #444); the RTL and
   spec differences it found are #449. P-4 has an RTL proof over abstract engines
-  (`verification/records/engine-release-formal/`, #445); its netlist half and the DRBG core's
-  part of `DRBG_OUT` stay open. P-1 at the bus and P-10 (#443) have no recorded proof.
+  (`verification/records/engine-release-formal/`, #445); its netlist half and the
+  back-to-back START case stay open. P-1 at the bus and P-10 (#443) have no recorded proof.
 - **P-13, sequential equivalence of netlist to RTL.** Does `klt equiv` scale to the full design
   with its key schedule? If not, the properties are re-run on each netlist rather than carried
   (spec, P-13). After routing this includes the post-route netlist.
