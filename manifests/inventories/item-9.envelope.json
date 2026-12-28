@@ -3,14 +3,14 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 9,
-  "summary": "T1 item 9 (Testbenches shipped): 117/117 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 9 (Testbenches shipped): 119/119 attestation checks passed (klt signoff --attest)",
   "source": "manifests/inventories/item-9.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 117,
-    "passed_count": 117,
+    "check_count": 119,
+    "passed_count": 119,
     "checks": [
       {
         "check": "present",
@@ -162,16 +162,23 @@
       {
         "check": "present",
         "role": "testbench",
+        "path": "verification/rtl/crypto_rot_top/fv_report.py",
+        "passed": true,
+        "content_hash": "sha256:318734a76aa5042d7e4ac1b18a67f427925236b790dc7505ac43e44570d37de6"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/make_record.py",
         "passed": true,
-        "content_hash": "sha256:c8ce90de31398751e4e0fbbb062a1dddb0bec981c333bc6649b523284516204e"
+        "content_hash": "sha256:6487fb59207a819b4f644fea0cf7bdd9949987e99f097e55e326b0dae0f719cb"
       },
       {
         "check": "present",
         "role": "testbench",
         "path": "verification/rtl/crypto_rot_top/run.sh",
         "passed": true,
-        "content_hash": "sha256:ab66efe7b64c2e338d4d3f43d4d701494b7894755b8940db927cdb434faf0a67"
+        "content_hash": "sha256:1edee7776dbccfa210dffbb91a60fcb1339829cb98bcc4687c3564136e96bf22"
       },
       {
         "check": "present",
@@ -572,6 +579,13 @@
       {
         "check": "dependency_binding",
         "role": "testbench",
+        "testbench": "verification/rtl/crypto_rot_top/fv_report.py",
+        "declared": 0,
+        "passed": true
+      },
+      {
+        "check": "dependency_binding",
+        "role": "testbench",
         "testbench": "verification/rtl/crypto_rot_top/make_record.py",
         "declared": 0,
         "passed": true
@@ -857,7 +871,7 @@
         "path": "manifests/inventories/item-9.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:8ac6fb9d2e3f8b0b803e1295dccc109fb03a75786356c74d5ee8e91f911b4754"
+      "content_hash": "sha256:621c939aab23d511fecb1b78b2289b9ede2d91e86ee80b5f70dbe08881c6343c"
     }
   }
 }
