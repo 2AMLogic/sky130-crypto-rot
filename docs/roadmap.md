@@ -8,7 +8,7 @@ The deliverable it is driving toward now is T1 on the klayout-tools design-evide
 not applicable, and every unmet item depends on the routed `crypto_rot_top` layout
 ([#47](https://github.com/2AMLogic/sky130-crypto-rot/issues/47)).
 
-Status as of 2026-12-21, `main` @ `8f595ec`.
+Status as of 2026-12-28, `main` @ `4706c3a`.
 
 `WORK_PLAN.md` is the machine-generated view of label state and `WORK_LOG.md` the merge history;
 this file is the plan and its reasons. The verdict of record is
@@ -24,9 +24,13 @@ milestone are still ahead.
 
 - **Spec ratified for v1**: `spec/target-spec.md`, `spec/trng-interface.md`,
   `spec/key-isolation-properties.md`, decision records 0001-0011 (0009 is the register map).
-- **Top-level RTL**: `rtl/crypto_rot_top.v` integrates the six blocks (`rtl/README.md`) behind the
-  register bus and passes 7/7 tests through it: AES and HMAC known-answer vectors, fault and
-  zeroize checks (`verification/records/crypto-rot-top-sim/`, #87 closed).
+- **Top-level RTL.** `rtl/crypto_rot_top.v` integrates the six blocks behind the register bus
+  (#87 closed). All 13 top-level tests passed, including AES and HMAC known-answer vectors,
+  fault handling and zeroization. [Functional-verification report](../verification/rtl/crypto_rot_top/functional-verification-report.json).
+- **T1 item 5.** PR #298 merged the functional-verification report for #296 (closed).
+  CI checks the report's freshness. The run record maps the tests to spec rows and lists
+  coverage gaps. Corner STA on the routed design remains open under #50.
+  [Run record and coverage table](../verification/records/crypto-rot-top-sim/records/20261228-044247-edabbb5.md).
 - **Top-level netlist.** PR #299 regenerated the committed netlist under klayout-tools 0.9.2
   (SHA-256 prefix `57246b5b3675`). It has 114694 instances and a CI freshness check.
   The November 17 run used the earlier netlist (`e16717679e42`) for its P-12 and P-2 structural
@@ -75,7 +79,7 @@ milestone are still ahead.
 | 2 Layout | unmet | #47 |
 | 3 DRC clean | unmet | #48 |
 | 4 LVS clean | unmet | #49 |
-| 5 Corner verification | unmet | #50 (functional half: #296) |
+| 5 Corner verification | unmet | #50 (corner STA pending) |
 | 6 Monte Carlo | not applicable (`manifests/item6-na-statement.json`) | - |
 | 7 Post-layout verification | unmet | #82 |
 | 8 Characterization report | unmet | #83 |
@@ -89,14 +93,10 @@ been on the evidence machinery (shared readers, one flow driver, the klayout-too
 
 ## Now
 
-1. **Route `crypto_rot_top`** (#47 (open), the one `loom:very-important` issue). Done when the
-   routed GDS is committed with the flow that produced it, an item-2 attestation pins it, and
-   `klt signoff` grades item 2 `met`. The batch runner has klayout-tools 0.10.0. The fleet path
-   still needs the repository client upgrade and a completed single-unit batch route.
-2. **Land the functional half of item 5** (#296 (open), PR #298 (open)). Done when the
-   `klt functional-verification` report for the top-level suite is committed with a CI freshness
-   check and a test-to-spec-row table, without claiming item 5 `met`. The PR's remaining defect is
-   a stale item-9 envelope, which needs a full cold-start re-attestation.
+**Route `crypto_rot_top`** (#47 (open), the one `loom:very-important` issue). Done when the
+routed GDS is committed with the flow that produced it, an item-2 attestation pins it, and
+`klt signoff` grades item 2 `met`. The batch runner has klayout-tools 0.10.0. The fleet path
+still needs the repository client upgrade and a completed single-unit batch route.
 
 ## Next
 
@@ -146,8 +146,6 @@ The remaining items depend on results from those checks.
   `--local-full-route` (estimated 4.5 to 6 hours). [Flow instructions](../flow/pnr/crypto_rot_top/README.md).
 - **#48, #49 and the STA half of #50** can start together after #47. Completing **#53** also
   requires #49's power-connectivity result. **#82 and #83** require both #47 and #50.
-- **PR #298** (for #296) is held: its item-9 envelope needs a full cold-start re-attestation that
-  the PR thread says the fleet could not run.
 
 ## Not planned
 

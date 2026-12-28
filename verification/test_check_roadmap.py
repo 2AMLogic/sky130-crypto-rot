@@ -89,8 +89,9 @@ def test_missing_token_fails(tmp_path):
     assert any("#47" in e and "no status token" in e for e in errs)
 
 
-def test_pr_open_claim_recorded_merged_fails(tmp_path):
-    errs = _run(tmp_path, {"pr90": "PR #90 (open)"})
+def test_closed_issue_and_merged_pr_on_one_plan_entry_are_both_reported(tmp_path):
+    errs = _run(tmp_path, {"i89": "#89 (open)", "pr90": "PR #90 (open)"})
+    assert any("issue #89" in e and "claimed open" in e and "closed" in e for e in errs)
     assert any("PR #90" in e and "claimed open" in e and "merged" in e for e in errs)
 
 
