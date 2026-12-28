@@ -36,9 +36,13 @@ Checks, per spec/key-isolation-properties.md:
         any output except as DRBG output (through the bd_q carrier, i.e. it
         is absent from every post-cut cone).
   P-10  structural clear-term fallback: the zeroize net `zr' is in the
-        cone of every key-bearing register bit (every key register's next-
-        state logic sees the zeroize term; the register-list completeness
-        itself stays the review item the spec names).
+        cone of every register the P-10 property asserts (key-bearing and
+        KDF-scratch registers alike; every one's next-state logic sees the
+        zeroize term). The register list is verification/formal/key_regs.py,
+        shared with the P-10 SymbiYosys flow (verification/formal/zeroize/),
+        and classifies EVERY register of every module, so the completeness
+        of the list is checked (every register is KEY, SCRATCH, CONTROL or
+        EXCLUDED with a reason), not only reviewed.
 
 Non-vacuity is machine-checked, not assumed: the carriers must have exactly
 their RTL widths, every key net must exist, the carriers and the slot bits
@@ -64,6 +68,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import netlist_graph  # noqa: E402
+import key_regs  # noqa: E402
 from netlist_graph import build, cone  # noqa: E402
 
 TOP = "crypto_rot_top"
@@ -73,16 +78,15 @@ TOP = "crypto_rot_top"
 # material per spec/key-isolation-properties.md: root key (an input port,
 # checked from ports), slot contents, AES round keys (both AES engines'),
 # HMAC K0/inner, DRBG Key/V and the KDF/df working values, the seed buffer.
-KEY_NETS = (
-    "u_kdf.s0", "u_kdf.s1", "u_kdf.s2", "u_kdf.s3",
-    "u_hmac.k0", "u_hmac.inner",
-    "u_aes.rk_q",
-    "u_drbg.u_drbg.key_q", "u_drbg.u_drbg.v_q", "u_drbg.u_drbg.prov_q",
-    "u_drbg.u_drbg.chain_q", "u_drbg.u_drbg.tk_q", "u_drbg.u_drbg.tx_q",
-    "u_drbg.u_drbg.t0_q",
-    "u_drbg.u_aes.rk_q", "u_drbg.u_aes.state_q",
-    "u_drbg.u_if.seed_q",
-)
+# The list is key_regs.py's (issue #443): one table for this check and the
+# P-10 SymbiYosys flow.
+KEY_NETS = key_regs.KEY_NETS
+# Every register the P-10 property asserts zero: the KEY registers plus the
+# KDF-scratch registers (not key material, so not in P-12's cones).
+CLEAR_NETS = key_regs.CLEAR_NETS
+# RTL width per register, for the binding check: synthesis may drop bits
+# that are constant zero (a register reads narrower), never add or rename.
+RTL_WIDTH = {n: w for n, w in key_regs.regs_of(key_regs.KEY) + key_regs.regs_of(key_regs.SCRATCH)}
 KEY_INPUT_PORTS = ("root_key",)
 # Sibling outputs: must reach the bus only as DRBG output (through bd_q).
 FOREIGN_INPUT_PORTS = ("trng_out_data",)
@@ -262,10 +266,33 @@ def main() -> int:
         failures.append("no $scopeinfo cell scopes found: the cell-type check would be vacuous")
 
     # ---- bit sets ----------------------------------------------------------
+    # Binding check for every register the P-10 property names: the net must
+    # exist (bits_of raises) and read no wider than its RTL declaration.
+    # Synthesis may drop bits that are constant zero (hmac_sha256's k0 keeps
+    # 256 of its 512 bits: the low half is loaded with zeros only), so a
+    # narrower net is recorded, not refused; a wider one or a missing one is.
+    clear_nets: dict[str, list[int]] = {}
+    wrong_width: dict[str, tuple[int, int]] = {}
+    for n in CLEAR_NETS:
+        bs = bits_of(n)
+        clear_nets[n] = bs
+        if len(bs) > RTL_WIDTH[n] or not bs:
+            wrong_width[n] = (len(bs), RTL_WIDTH[n])
+    result["checks"]["p10_register_binding"] = {
+        "registers": len(clear_nets),
+        "bits": sum(len(bs) for bs in clear_nets.values()),
+        "rtl_bits": sum(RTL_WIDTH[n] for n in clear_nets),
+        "narrower": {n: len(bs) for n, bs in clear_nets.items() if len(bs) != RTL_WIDTH[n]},
+        "wrong_width": wrong_width,
+    }
+    if wrong_width:
+        failures.append(f"P-10 register binding differs from the RTL width (netlist, rtl): "
+                        f"{wrong_width}")
+
     key: dict[int, str] = {}
     key_nets: dict[str, list[int]] = {}
     for n in KEY_NETS:
-        bs = bits_of(n)
+        bs = clear_nets[n]
         key_nets[n] = bs
         key.update({b: n for b in bs})
     foreign: dict[int, str] = {}
@@ -314,19 +341,23 @@ def main() -> int:
         failures.append("trng_bus_re is not constant (cone of "
                         f"{len(re_cone)} bits; the sequencer must never read the sibling)")
 
-    # P-10 structural fallback: zr in the cone of every key register (one
-    # register-level cone per net: the clear term must reach the register's
-    # next-state logic; per-bit cones share it by construction of the load
-    # mux, and the register is the granularity the spec's P-10 names).
+    # P-10 structural fallback: zr in the cone of every register the P-10
+    # property asserts -- key-bearing AND KDF-scratch (one register-level
+    # cone per net: the clear term must reach the register's next-state
+    # logic; per-bit cones share it by construction of the load mux, and the
+    # register is the granularity the spec's P-10 names). The DRBG and seed
+    # buffer clear from the registered zr_q, whose next-state logic reads
+    # sw_zeroize = zr, so zr is in their cones too.
     zr = bits_of(ZEROIZE_NET)
     no_clear = []
-    for n, bs in key_nets.items():
+    for n, bs in clear_nets.items():
         if zr[0] not in cone(bs, drivers, ins):
             no_clear.append(n)
-    result["checks"]["p10_clear_terms"] = {"registers": len(key_nets),
+    result["checks"]["p10_clear_terms"] = {"registers": len(clear_nets),
+                                           "key_registers": len(key_nets),
                                            "without_zr_term": sorted(no_clear)}
     if no_clear:
-        failures.append(f"key registers without a zr clear term: {sorted(no_clear)}")
+        failures.append(f"P-10 registers without a zr clear term: {sorted(no_clear)}")
 
     # ---- non-vacuity --------------------------------------------------------
     dat_o_uncut = cone(top["ports"]["dat_o"]["bits"], drivers, ins)

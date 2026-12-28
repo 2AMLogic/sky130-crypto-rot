@@ -21,6 +21,7 @@
     "clock_period_ns": 20.0
   },
   "seed": 1,
+  "threads": "max",
   "target_stage": "route",
   "io": {
     "layer_h": "met3",

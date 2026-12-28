@@ -27,14 +27,23 @@ leaves stdout empty) rather than as a statement that synthesis failed.
    into `<work dir>/synth.err`;
 3. refuses unless klt exited 0 and the response's `status` is `ok`;
 4. resolves the response's `netlist_path` through netlist_path() against the
-   repo root and copies that file to the staged path.
+   repo root and copies that file to the staged path. klt 0.10.0+ reports a
+   netlist under a git-ignored directory -- and every formal flow's work dir
+   is under the git-ignored flow/build/ -- as {"path": null, "scope":
+   "external"} (klayout-tools#9454): then the run's own handle is its
+   `run_id`, which names the one directory under <work>/.klt/synthesize/ this
+   run wrote (never a newest-first glob, which a previous run could satisfy),
+   and the response's `netlist_sha256` binds the file found there -- the same
+   resolution as the freshness guard, verification/rtl/crypto_rot_top/
+   netlist/check-fresh.sh (issue #437).
 
 On success it passes klt's stderr through, prints one line -- `  synth
 <toplevel>: run <run_id> -> <staged name>` -- and exits 0. Every refusal is
 one `synth_variant: <toplevel>: ...` line on stderr and exit 1, before
 anything is staged; a malformed command line is exit 2. A netlist is staged
-only from the path this run's own response names, never from a path rebuilt
-by convention.
+only from the path this run's own response names -- or, for an external
+envelope, from the run's own scratch directory under the response's digest --
+never from a path rebuilt by convention alone.
 
 The repo root is this file's (`flow/common/` sits two levels under it), the
 same base every record generator resolves against, so the drivers pass no
@@ -47,6 +56,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -67,6 +77,10 @@ STDERR = "synth.err"
 PDK_ROOT_DEFAULT = "~/.ciel"
 
 _INTEGER = re.compile(r"[0-9]+")
+# A klt run id, as check-fresh.sh accepts one: this shape cannot spell a path
+# separator, so a run id never leads the external lookup out of the scratch.
+_RUN_ID = re.compile(r"[A-Za-z0-9_-]+")
+_HASH_CHUNK = 1 << 16
 
 
 def _define(name: str) -> str:
@@ -122,6 +136,51 @@ def _klt_reason(stderr: str, report: dict) -> str:
     return lines[-1] if lines else "no output on stderr"
 
 
+def _sha256(path: Path) -> str:
+    """The file's sha256 hex digest, read a chunk at a time (a netlist is tens of MB)."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _netlist_file(report: dict, who: str, work: Path, toplevel: str, staged: Path) -> str:
+    """The netlist this run's response names, as a path to open.
+
+    A repo-scoped (or legacy string) `netlist_path` goes through netlist_path()
+    and resolves against the repo root. klt 0.10.0+ instead reports an output
+    under a git-ignored directory as {"path": null, "scope": "external"}
+    (klayout-tools#9454), and every formal flow's work dir is under the
+    git-ignored flow/build/, so that is the envelope this step gets from the
+    pinned klt. The run's own handle is then its `run_id`, which names the one
+    directory under <work>/.klt/synthesize/ this run wrote (the step ran klt
+    from the work dir, so its scratch lands there) -- never a newest-first
+    glob, which a previous run could satisfy -- and the response's
+    `netlist_sha256` binds the file found there: without that digest nothing
+    but the conventional path would name the file, which is what this step
+    exists not to trust. Any other envelope refuses through the shared reader.
+    """
+    envelope = report["netlist_path"]
+    if not (isinstance(envelope, dict) and envelope.get("scope") == "external"
+            and envelope.get("path") is None):
+        netlist = netlist_path(report, who)
+        return netlist if os.path.isabs(netlist) else os.path.join(REPO, netlist)
+    run_id = report.get("run_id")
+    if not (isinstance(run_id, str) and _RUN_ID.fullmatch(run_id)):
+        raise SystemExit(f"{who}: netlist_path {json.dumps(envelope)} names no file and the "
+                         f"report's run_id {run_id!r} names no run; refusing to stage {staged}")
+    netlist = work / ".klt" / "synthesize" / run_id / f"{toplevel}_synth.v"
+    if not netlist.is_file():
+        raise SystemExit(f"{who}: run {run_id} wrote no {toplevel}_synth.v under "
+                         f"{netlist.parent}; refusing to stage {staged}")
+    pinned = str(report.get("netlist_sha256") or "").removeprefix("sha256:")
+    if not pinned or _sha256(netlist) != pinned:
+        raise SystemExit(f"{who}: {netlist} does not hash to the response's netlist_sha256 "
+                         f"({pinned or 'absent'}); refusing to stage {staged}")
+    return str(netlist)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse(sys.argv[1:] if argv is None else argv)
     who = f"synth_variant: {args.toplevel}"
@@ -175,8 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{who}: synthesis status {status!r}, not ok -- refusing to stage {staged}")
     if "netlist_path" not in report:
         raise SystemExit(f"{who}: the report carries no netlist_path; refusing to stage {staged}")
-    netlist = netlist_path(report, who)
-    netlist = netlist if os.path.isabs(netlist) else os.path.join(REPO, netlist)
+    netlist = _netlist_file(report, who, work, args.toplevel, staged)
     if not os.path.isfile(netlist):
         raise SystemExit(f"{who}: the report names {netlist}, which is not a file")
     staged.parent.mkdir(parents=True, exist_ok=True)

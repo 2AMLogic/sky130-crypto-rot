@@ -9,6 +9,72 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-26
+
+- **PR #460**: Gate AES_DIN on AES busy, bound the escalation window by the operation, and fix the CLEAR exemption (#449)
+- **PR #472**: Remove the retired worktree:return npm shortcut (#471)
+- **PR #470**: chore(loom): resync installed Loom to v0.20.187
+- **PR #465**: Prove the START binding without the decision-cycle exception (#462)
+- **PR #469**: refactor(pnr): restore one klt place-and-route invocation across the modes
+- **PR #468**: fix(pnr): name the committed netlist once in the crypto_rot_top P&R driver
+- **PR #464**: fix(bus): refuse a second AES or HMAC START on the decision cycle of the first
+- **PR #461**: verification: prove P-4 on the top level: result windows, carriers, denied starts, zeroize (#445)
+- **PR #459**: formal: P-10 zeroize proof for crypto_rot_top (#443)
+- **PR #463**: chore(loom): resync installed Loom to v0.20.186
+- **Issue #449** (closed): Top level accepts an AES_DIN write while AES is busy (0009 gates it); escalation window and CLEAR exemption differ from the text
+- **Issue #471** (closed): Remove the retired worktree:return npm shortcut
+- **Issue #462** (closed): Back-to-back START writes: the engine start samples the newer write's slot and direction, including a denied one
+- **Issue #467** (closed): Restore one klt invocation for the crypto_rot_top P&R modes
+- **Issue #466** (closed): Use one committed netlist path in the crypto_rot_top P&R driver
+- **Issue #458** (closed): P-10 netlist frame-4 failure traced to register ordering in the proof harness
+- **Issue #454** (closed): A second AES_CTRL or HMAC_CTRL start on the next cycle takes over the slot and direction of the start in flight
+- **Issue #445** (closed): Prove P-4: engine results reach the bus only through valid result windows and permitted slots
+- **Issue #443** (closed): Prove P-10: reset, ZEROIZE, alarm and escalation clear every key-bearing register in crypto_rot_top
+
+### 2026-12-25
+
+- **PR #457**: chore(loom): resync installed Loom to v0.20.184
+- **PR #455**: fix(aes): AES_STATUS.DONE reads 0 from START until that operation completes
+- **PR #451**: fix(drbg): sticky BLK_VALID gates the DRBG_OUT window
+- **Issue #446** (closed): AES_STATUS.DONE stays set during the next AES operation
+- **Issue #447** (closed): DRBG_OUT and BLK_VALID behaviour disagrees with decision record 0009
+- **PR #450**: Prove P-11 on the bus front end; report where the RTL and the spec differ
+- **PR #452**: verification: drop the hand-kept self-test list from the CI model row
+- **Issue #444** (closed): Prove P-11: a bus violation exposes no key material and the defined escalation zeroizes
+- **Issue #432** (closed): Drop the hand-kept self-test list from the CI model row in verification/README.md (operator decision)
+
+### 2026-12-24
+
+- **PR #436**: Bump Repo Skills 0.29.20 -> 0.29.29
+- **PR #441**: verification: re-prove the crypto_rot_top netlist properties on the committed netlist
+- **PR #439**: chore(loom): resync installed Loom to v0.20.176
+- **Issue #437** (closed): Netlist-level formal property records do not cover the committed gate-level netlist
+
+### 2026-12-23
+
+- **PR #435**: feat: re-pin klt to 0.10.9 and dispatch the full route to the fleet
+- **Issue #438** (closed): synthesize-envelope.json commits an absolute worktree path where it used to commit a repo-relative one
+
+### 2026-12-22
+
+- **PR #433**: chore(loom): resync installed Loom to v0.20.165
+- **PR #430**: chore(loom): resync installed Loom to v0.20.164
+
+### 2026-12-21
+
+- **PR #428**: docs: refresh the roadmap to 2026-12-21
+- **PR #369**: docs: state klayout-tools 0.8.0 as verified history, not the pin
+- **Issue #303** (closed): core_flow.sh comments still name klayout-tools 0.8.0 as the pin after the 0.9.2 re-pin
+- **Issue #283** (closed): Merge queue: add the merge_group trigger and adapt the PR-metadata gates
+
+### 2026-12-19
+
+- **Issue #395** (closed): Track the Loom release that preserves checksum manifest paths on jq 1.6
+
+### 2026-12-18
+
+- **PR #422**: Bump Repo Skills 0.26.1 -> 0.29.20
+
 ### 2026-12-17
 
 - **PR #425**: refactor(pnr): share guard, dispatch and response check across modes
@@ -367,20 +433,4 @@ triage role. Entries are grouped by date, newest first.
 - **Issue #43** (closed): T1 item 1 (design sources): AES-128 encrypt/decrypt core RTL, one round per cycle, with FIPS 197 KAT bench
 - **PR #58**: feat(rtl): add HMAC-SHA-256 sequencer around sha256_core
 - **Issue #54** (closed): T1 item 1 (design sources): HMAC-SHA-256 RTL around sha256_core, RFC 4231 KATs (incl. long keys)
-
-### 2026-10-23
-
-- **PR #34**: ci: grade T1 evidence tier with a committed klt signoff record
-- **Issue #32** (closed): T1 item 10: commit a klt signoff block manifest, vendored checklist and signoff CI job as the verdict of record
-- **PR #35**: feat(rtl): SHA-256 hash core with KAT bench, negative control and synthesis record
-- **Issue #33** (closed): RTL: SHA-256 core (one round per cycle, hardware padding, 32-bit byte counter) with a cocotb KAT bench against verification/model/sha256.py
-
-### 2026-10-22
-
-- **PR #18**: ci: add lint, model and reuse CI jobs with real npm check scripts
-- **Issue #7** (closed): CI skeleton: lint, reference-model tests and evidence-format checks on every PR
-
-### 2026-10-21
-
-- **PR #27**: Bump Repo Skills 0.24.3 -> 0.24.7
 

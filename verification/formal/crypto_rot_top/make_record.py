@@ -52,6 +52,8 @@ INPUTS = (
     "verification/rtl/crypto_rot_top/netlist/flow-log.ys",
     "verification/rtl/crypto_rot_top/netlist/check-fresh.sh",
     "spec/key-isolation-properties.md",
+    "verification/formal/key_regs.py",
+    "verification/formal/netlist_graph.py",
 )
 
 
@@ -187,6 +189,7 @@ def main() -> int:
         for p, r in sorted(oc.items()))
     nonvac = clean["non_vacuity"]
     p10 = clean["checks"]["p10_clear_terms"]
+    binding = clean["checks"]["p10_register_binding"]
     neg_oc = neg["checks"]["output_cones"]
     neg_hits = ", ".join(
         f"`{p}`: {', '.join(r['key_nets'] + r['key_inputs'])}"
@@ -210,7 +213,7 @@ Every non-`dat_o` output is checked with no cut at all; `dat_o`'s cone is checke
 - **Scan/DFT structure**: every flattened instance scope in the netlist is a plain `sky130_fd_sc_hd__*` cell ({clean['checks']['cell_scopes']['cell_scopes']} cell scopes checked). Scan capability is matched on the property, not on a remembered family list: the pinned liberty is censused at run time and every cell whose definition references a scan pin (`SCD`/`SCE`) is refused whatever its name (measured here: {lib_cells} liberty cells, {lib_scan} scan-capable variants across {lib_fams} families -- the library does ship scan-capable cells, including the `sedfxtp`/`sedfxbp` scan-enable flops whose names no `sd*` prefix covers); the name arm stays as defense-in-depth (the `dl*` latches, `lpflow_*`, `probe*`, any scan/DFT-named cell, and every `sky130_fd_sc_hd__s*' name -- on the pinned liberty that prefix is exactly the scan-capable set). The netlist's port list equals the RTL module's (no debug/test/scan port inserted), and the recorded flow log contains no scan/DFT step (measured: {abc_excl} `abc` call(s) exclude the `lpflow_*`/`probe*` cell families, {sdft_hits} scan/DFT/boundary/test tokens). Negative controls: spliced scan-flop scopes (`sky130_fd_sc_hd__sdfxtp_1` and `sky130_fd_sc_hd__sedfxtp_1`, two families of different name shapes, each verified census-flagged), a spliced probe-cell scope and a spliced extra output port each make the structural check fail.
 - **P-14 (same machinery)**: `trng_bus_re`'s cone is empty (the sequencer never reads the sibling), and no `trng_out_data` bit reaches any output except as DRBG output (through the `bd_q` carrier).
 - **P-2 (same machinery, top level)**: no slot flop (`u_kdf.s0..s3`) in any output cone except through the engine datapath, the top-level counterpart of the module-level P-2 in `verification/records/keyladder-formal/`.
-- **P-10 structural fallback**: the zeroize net `zr` is in the cone of every one of the {p10['registers']} key-bearing registers checked (slots, K0/inner, AES round keys, DRBG Key/V and df working values, DRBG private-AES state, seed buffer). The register-list completeness stays the review item the spec names; this check is not the P-10 proof, which does not exist yet on either side.
+- **P-10 structural clear-term check**: the zeroize net `zr` is in the cone of every one of the {p10['registers']} registers the P-10 property asserts ({p10['key_registers']} key-bearing: slots, both HMAC engines' K0/inner, both SHA-256 cores' block buffer, chaining value and working variables, both AES engines' state and round keys, DRBG Key/V, df working values and generate buffer, the seed buffer; plus the KDF-scratch registers of section 5), each bound by its surviving hierarchical name at its RTL width ({binding['bits']} bits). The register list is `verification/formal/key_regs.py`, shared with the P-10 SymbiYosys flow (`verification/formal/zeroize/`), and classifies every register of every module, so completeness is checked there rather than only reviewed. This structural check is not the P-10 proof: the proof is `verification/records/zeroize-formal/`.
 
 ### Negative controls (each must make its check fail)
 
@@ -237,7 +240,7 @@ Every non-`dat_o` output is checked with no cut at all; `dat_o`'s cone is checke
 | P-3 | not re-proven separately | Its structural content (key inputs fed only from slots/load) is covered by the same cones at the keyladder boundary (`keyladder-formal` P-2) plus P-12 here: any bus-readable register feeding a key input would put that register's bits in both a key-input cone and `dat_o`'s post-cut cone, which the table excludes. Not claimed as a separate proof. |
 | P-5, P-6 | re-proven at module level | `verification/records/keyladder-formal/` (proofs on the keyladder netlist). |
 | P-7, P-8, P-9 | re-proven at module level | `verification/records/drbg-trng-formal/` (netlist half, issue #177). |
-| P-10 | structural fallback only (see above) | The P-10 proof itself does not exist on RTL or netlist; this record adds the clear-term structural check over the key-bearing register list. |
+| P-10 | structural fallback only (see above) | This record re-proves only the clear-term structural check over the P-10 register list. The temporal RTL and netlist checks are recorded separately under `verification/records/zeroize-formal/`. |
 | P-12 | re-proven (structural) | This record. |
 | P-14 | re-proven (structural) | This record (`trng_bus_re` constant; no sibling-output path outside the DRBG output carrier). |
 

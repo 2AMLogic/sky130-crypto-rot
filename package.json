@@ -3,7 +3,6 @@
   "description": "Loom-managed workspace with AI development orchestration",
   "private": true,
   "scripts": {
-    "worktree:return": "./.loom/scripts/worktree-return.sh",
     "check:ci": "npm run lint && npm run test && npm run check:reuse",
     "check:all": "npm run check:ci",
     "test": "python3 -m pytest verification/model verification/test_*.py",

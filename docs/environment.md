@@ -65,7 +65,7 @@ stops with a pointer.
 
 | Component | Pinned to | Resolved via |
 |---|---|---|
-| `klayout-tools` (`klt`) | PyPI [`klayout-tools==0.9.2`](https://pypi.org/project/klayout-tools/0.9.2/) (tag [`v0.9.2`](https://github.com/2AMLogic/klayout-tools/releases/tag/v0.9.2), commit `046ba74652fc`) | `pip install "klayout-tools==0.9.2"` (what `scripts/setup-env.sh` runs) |
+| `klayout-tools` (`klt`) | PyPI [`klayout-tools==0.10.9`](https://pypi.org/project/klayout-tools/0.10.9/) (tag [`v0.10.9`](https://github.com/2AMLogic/klayout-tools/releases/tag/v0.10.9), commit `af4268097dde`) | `pip install "klayout-tools==0.10.9"` (what `scripts/setup-env.sh` runs) |
 | Yosys + its embedded ABC | PyPI `yowasp-yosys==0.68.0.0.post1208`, verified by content: `yowasp_yosys/yosys.wasm` = `sha256:e37a7e65e3fa4efbbd64a9c1b0e906be16cdc6c4d5273109d17537f78449f38c` | `pip install "yowasp-yosys==0.68.0.0.post1208"` into `.venv`, then `.venv/bin/yosys -> yowasp-yosys`; the provision **fails** if the digest does not match |
 | SymbiYosys (`sby`), `yosys-smtbmc`, `yosys-witness` | shipped inside the same `yowasp-yosys==0.68.0.0.post1208` wheel (entry points `yowasp-sby`, `yowasp-yosys-smtbmc`, `yowasp-yosys-witness`); pinned by the same `yosys.wasm` digest; there is no standalone `sby` on PyPI | linked as `.venv/bin/sby`, `.venv/bin/yosys-smtbmc`, `.venv/bin/yosys-witness` by `scripts/setup-env.sh` |
 | `z3` (SMT solver for `sby`) | PyPI `z3-solver==5.3.2.0`, verified by content: `.venv/bin/z3` = `sha256:c45e787b5d1a3d94079d1e83b98e23bbc884ccaf542ea38c3814f31ac2f79197` | `pip install "z3-solver==5.3.2.0"` into `.venv` (the wheel ships a native `z3` binary); the provision **fails** if the digest does not match |
@@ -100,11 +100,42 @@ fired with the timing mode above; pinning it to a container digest or a
 built revision remains its own future decision, not part of that issue.
 
 `klt sta` does **not** need place-and-route on the pinned `klayout-tools`
-0.9.2: its DEF-free `verilog` mode times a structural netlist against
+0.10.9: its DEF-free `verilog` mode times a structural netlist against
 liberty plus a clock constraint alone and labels the result
 `geometry_source: "netlist_estimate"`. Pre-layout setup timing (issue #178)
 uses that mode; routed-DEF timing still needs place-and-route and remains
 out of scope (#50).
+
+## klt re-pin (2026-12-23)
+
+- `klt` moved from PyPI `klayout-tools==0.9.2` to PyPI `klayout-tools==0.10.9`
+  (issue #47). 0.10.1 or later is the first pin from which a single-unit
+  `klt place-and-route --backend batch` completes on the fleet's `heavy`
+  image: 0.10.0 carries the single-unit dispatch (klayout-tools#5799) and
+  the OpenROAD thread count (`threads` in the request, #6898), but its
+  client writes no image profile and the job lands on the `sim` image, which
+  has no OpenROAD (klayout-tools#9421, fixed in 0.10.1).
+- The release changes what `klt synthesize` produces. ABC now runs with
+  klt's own mapping script (`-script abc_stime_capture.script`) and the flow
+  gains a `clean` after it, so the committed crypto_rot_top netlist changed:
+  89164 instances and 629538.78 um^2 of cell area, where 0.9.2 gave 114694
+  and 725368.19 um^2 (the sequential area is the same 171090.34 um^2 in
+  both). The netlist, `synthesize-envelope.json` and `flow-log.ys` were
+  regenerated under 0.10.9, and `check-fresh.sh` passes: a second clean run
+  is byte-identical. The liberty deck hash the response records is
+  unchanged. Records that name the 0.9.2 netlist (`57246b5b3675`) or the
+  earlier one are append-only evidence about those artifacts and are not
+  regenerated.
+- The release also changes how a response locates its artifacts. They moved
+  from `.klt/synthesize/` to `.klt/synthesize/<run_id>/`, and an output under
+  a git-ignored directory is reported as `{"path": null, "scope": "external"}`
+  (klayout-tools#9454). `check-fresh.sh` stages its request under the ignored
+  `flow/build/`, so it now resolves the fresh netlist by the response's
+  `run_id` and binds that file by the response's `netlist_sha256`; the
+  gate-level and timing readers, whose requests sit in tracked directories,
+  still read a repo-scoped path. A fleet place-and-route run reports its
+  outputs the same way (the runner has no git checkout), which
+  `flow/pnr/crypto_rot_top/run.sh` handles when it stages them.
 
 ## klt re-pin (2026-11-20)
 

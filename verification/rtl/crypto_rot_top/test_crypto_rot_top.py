@@ -24,6 +24,25 @@ make it fail.
                        against verification/model/*, KDF refusals surfacing,
                        DENY paths, and the class 3 busy-write gates
                        (AES_CTRL / DRBG_CTRL / KDF_CTRL while busy).
+    test_aes_din_gate AES_DIN while AES is busy is class 3: refused, the
+                       input register unchanged, counted toward escalation
+                       (0009 table, 0013; #449).
+    test_hmac_abort    HMAC_CTRL CLEAR while HMAC is busy is the abort and
+                       is accepted, whatever SLOT holds; START is not exempt
+                       (0009, 0013; #449).
+    test_escalation_window a violation refused inside an operation stops
+                       counting the cycle the operation ends (0013; #449).
+    test_aes_done    AES_STATUS.DONE against 0009: zero from START until
+                       that operation completes (#446).
+    test_aes_consecutive_start
+                       a second AES_CTRL START on the cycle right after
+                       the first is refused (class 3) and the start in
+                       flight keeps its own slot and direction (#454), in
+                       all four allow/deny orders of the pair (#462).
+    test_hmac_consecutive_start
+                       the same for HMAC_CTRL in all four orders, plus
+                       CLEAR alone on the cycle after a START still
+                       aborts (#454).
     test_drbg          instantiate/generate/reseed from the stub's words
                        against verification/model/ctr_drbg.py, the GEN_BITS
                        >128 refusal (ERR=3 without starting), generate before
@@ -131,6 +150,56 @@ class Bus:
 
     async def read(self, addr):
         return await self.xfer(0, addr)
+
+    async def write_then_read(self, waddr, data, raddr):
+        """A write and a read on consecutive cycles, no idle cycle between.
+        Returns (write err, read data)."""
+        d = self.d
+        await FallingEdge(d.clk)
+        d.cyc_i.value = 1
+        d.stb_i.value = 1
+        d.we_i.value = 1
+        d.adr_i.value = waddr
+        d.dat_i.value = data
+        await RisingEdge(d.clk)
+        werr = bit(d.err_o)
+        await FallingEdge(d.clk)
+        d.we_i.value = 0
+        d.adr_i.value = raddr
+        await RisingEdge(d.clk)
+        rdata = bit(d.dat_o)
+        await FallingEdge(d.clk)
+        d.cyc_i.value = 0
+        d.stb_i.value = 0
+        return werr, rdata
+
+    async def writes2(self, addr1, data1, addr2, data2):
+        """Two writes on consecutive cycles: cyc_i/stb_i stay high across the
+        pair and only adr_i/dat_i change between them. 0005 does not require
+        a master to drop stb_i the cycle after a transfer, so the second write
+        lands on the decision cycle of a START issued by the first. Returns
+        [err of the first write, err of the second]."""
+        d = self.d
+        errs = []
+        await FallingEdge(d.clk)
+        for addr, wdata in ((addr1, data1), (addr2, data2)):
+            d.cyc_i.value = 1
+            d.stb_i.value = 1
+            d.we_i.value = 1
+            d.adr_i.value = addr
+            d.dat_i.value = wdata
+            await RisingEdge(d.clk)
+            ack, err, rdata = bit(d.ack_o), bit(d.err_o), bit(d.dat_o)
+            if ack + err != 1:
+                self.proto_viol.append(f"writes2 0x{addr:02X}: ack={ack} err={err}")
+            if err and rdata != 0:
+                self.proto_viol.append(f"err response 0x{addr:02X} with dat={rdata:#x}")
+            errs.append(err)
+            await FallingEdge(d.clk)
+        d.cyc_i.value = 0
+        d.stb_i.value = 0
+        d.we_i.value = 0
+        return errs
 
 
 class Top:
@@ -299,6 +368,40 @@ class Top:
             out += w.to_bytes(4, "big")
         return out, None
 
+    async def aes_dout(self):
+        out = []
+        for i in range(4):
+            w, e = await self.bus.read(AES_DOUT + i)
+            self.check(e == 0, "AES_DOUT read faulted")
+            out.append(w)
+        return from_words(out)
+
+    async def aes_start_watch(self, value, when):
+        """Write AES_CTRL, then read AES_STATUS from the very next cycle until
+        the operation ends: DONE must be 0 on every read that is BUSY or
+        precedes it, and 1 afterwards."""
+        err, st = await self.bus.write_then_read(AES_CTRL, value, AES_STATUS)
+        self.check(err == 0, f"{when}: start faulted")
+        self.check(st & 0x6 == 0, f"{when}: first AES_STATUS read {st:#x}")
+        busy_seen = 0
+        for _ in range(5_000):
+            st, _ = await self.bus.read(AES_STATUS)
+            if st & 1:
+                busy_seen += 1
+                self.check(st == 1, f"{when}: AES_STATUS {st:#x} while busy")
+            elif busy_seen:
+                break
+            else:
+                self.check(st == 0, f"{when}: AES_STATUS {st:#x} before busy")
+        self.check(busy_seen > 0, f"{when}: never busy")
+        for _ in range(3):                 # sticky, and a read does not clear
+            st, _ = await self.bus.read(AES_STATUS)
+            self.check(st == 2, f"{when}: AES_STATUS {st:#x} after completion")
+
+    async def irq_done(self):
+        v, _ = await self.bus.read(IRQ_PEND)
+        return v & 1
+
     async def feed_gap(self):
         """Let the serializer drain: the FEED gate refuses a word written while
         the previous one is still serializing (class 3 by 0009). MSG_READY
@@ -315,6 +418,10 @@ class Top:
         ready = await self.poll(HMAC_STATUS, 1 << 2, 20_000)
         if ready is None:
             return None, "MSG_READY never rose"
+        return await self.hmac_feed(msg, ready)
+
+    async def hmac_feed(self, msg, ready):
+        """Feed a message to a started HMAC operation and read the MAC."""
         n = len(msg)
         ctl_err = None
         if n == 0:
@@ -393,6 +500,43 @@ class Top:
                 return None, "OUT read faulted"
             out += w.to_bytes(4, "big")
         return out, None
+
+    async def drbg_window(self):
+        """(DRBG_STATUS.BLK_VALID, the four DRBG_OUT words as bytes)."""
+        out = []
+        for i in range(4):
+            w, e = await self.bus.read(DRBG_OUT + i)
+            self.check(e == 0, "DRBG_OUT read faulted")
+            out.append(w)
+        st, _ = await self.bus.read(DRBG_STATUS)
+        return st >> 7 & 1, from_words(out)
+
+    async def drbg_window_closed(self, when):
+        valid, out = await self.drbg_window()
+        self.check(valid == 0, f"BLK_VALID high {when}")
+        self.check(out == bytes(16), f"DRBG_OUT not zero {when}: {out.hex()}")
+
+    async def drbg_window_open(self, block, when):
+        """Read twice: BLK_VALID is sticky and a read does not consume."""
+        for _ in range(2):
+            valid, out = await self.drbg_window()
+            self.check(valid == 1, f"BLK_VALID low {when}")
+            self.check(out == block, f"DRBG_OUT wrong {when}: {out.hex()}")
+
+    async def drbg_command_closes(self, value, when):
+        """Write DRBG_CTRL and check the window on every poll until DONE."""
+        self.check(await self.bus.write(DRBG_CTRL, value) == 0, f"{when}: faulted")
+        busy_seen = 0
+        for _ in range(100_000):
+            valid, out = await self.drbg_window()
+            st, _ = await self.bus.read(DRBG_STATUS)
+            if st >> 1 & 1:
+                return st
+            busy_seen += st & 1
+            self.check(valid == 0 and out == bytes(16),
+                       f"window open {when}, before DONE: {valid} {out.hex()}")
+        self.check(False, f"{when}: never finished")
+        return 0
 
     async def sw_zeroize(self):
         if await self.bus.write(CTRL, 1):
@@ -697,6 +841,550 @@ async def test_kats(dut):
 
 
 @cocotb.test()
+async def test_aes_done(dut):
+    """AES_STATUS.DONE is sticky only until the next START (0009; #446)."""
+    t = Top(dut)
+    await t.reset()
+    key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
+    t.check(await t.kdf_load(0, 0b0001, key + bytes(16)) is None, "load slot 0")
+    for i, w in enumerate(words(FIPS_PT)):
+        await t.bus.write(AES_DIN + i, w)
+    want = model_aes.encrypt_block(key, FIPS_PT)
+    start = 0 << 4 | 1                     # slot 0, encrypt
+    denied = 0 << 4 | 1 << 1 | 1           # slot 0 is encrypt-only
+
+    # back to back: each operation hides the previous DONE and raises its own
+    for n in ("first", "second", "third"):
+        await t.bus.write(IRQ_PEND, 1)
+        t.check(await t.irq_done() == 0, f"{n}: IRQ_PEND.DONE did not clear")
+        await t.aes_start_watch(start, f"{n} operation")
+        t.check(await t.aes_dout() == want, f"{n}: AES_DOUT")
+        t.check(await t.irq_done() == 1, f"{n}: IRQ_PEND.DONE not raised")
+        await t.bus.write(IRQ_PEND, 1)
+        await t.cycles(20)
+        t.check(await t.irq_done() == 0, f"{n}: IRQ_PEND.DONE raised twice")
+
+    # denied start: DENY, no DONE, no interrupt; AES_DOUT keeps the last
+    # permitted result (the core is not restarted)
+    err, st = await t.bus.write_then_read(AES_CTRL, denied, AES_STATUS)
+    t.check(err == 0 and st & 0x2 == 0, f"denied: first read {err} {st:#x}")
+    for _ in range(40):
+        st, _ = await t.bus.read(AES_STATUS)
+        t.check(st == 4, f"denied: AES_STATUS {st:#x}")
+    t.check(await t.irq_done() == 0, "denied: IRQ_PEND.DONE raised")
+    t.check(await t.aes_dout() == want, "denied: AES_DOUT changed")
+    await t.aes_start_watch(start, "operation after a denied start")
+
+    # a START written on the very cycle the previous operation completes.
+    # Writes while busy are refused (one class 3 violation per operation, no
+    # escalation), so the first accepted delay is that cycle.
+    for delay in range(100):
+        await clear_faults(t)
+        t.check(await t.bus.write(AES_CTRL, start) == 0, "sweep: start faulted")
+        await t.cycles(delay)
+        err, st = await t.bus.write_then_read(AES_CTRL, start, AES_STATUS)
+        if not err:
+            t.check(st & 0x2 == 0, f"start at completion: first read {st:#x}")
+            for _ in range(100):
+                st, _ = await t.bus.read(AES_STATUS)
+                if not st & 1:
+                    break
+                t.check(st == 1, f"start at completion: {st:#x} while busy")
+            t.check(st == 2, f"start at completion: ends {st:#x}")
+            break
+        await t.poll_clear(AES_STATUS, 1, 100)
+    else:
+        t.check(False, "sweep never got a start accepted")
+    t.check(delay > 0, "sweep never saw a busy refusal")
+
+    for v in t.drain_proto():
+        t.check(False, v)
+    assert not t.fails, "first failing check: " + t.fails[0]
+
+
+@cocotb.test()
+async def test_aes_din_gate(dut):
+    """AES_DIN (0x12-0x15) is gated on AES busy (0009 table, 0013; #449).
+
+    A write to any of the four words while the core is busy is class 3: err_o
+    without ack_o, FAULT_CLS bit 2, and the input register unchanged -- seen
+    through the block's result on a second run, since the running block
+    sampled its input at start and the bus is the only access here. The same
+    write while idle is accepted. It counts toward the escalation like every
+    class-3 write: a second one inside the operation zeroizes, and one during
+    a key load zeroizes on its own. Back-to-back transfers sample every two
+    rising edges; a block started at E0 is busy at E2..E11 (encrypt) or
+    E2..E21 (decrypt).
+    """
+    t = Top(dut)
+    await t.reset()
+    await t.wait_ready()
+    ok = await t.seed_and_derive()
+    if not ok:
+        assert not t.fails, "first failing check: " + t.fails[0]
+        return
+    key = t.slot[0][1][:16]
+    pt = words(FIPS_PT)
+    poison = [~w & 0xFFFF_FFFF for w in pt]
+    want = model_aes.encrypt_block(key, FIPS_PT)
+
+    # -- while idle the write is accepted and the next block uses it --
+    for j, w in enumerate(pt):
+        t.check(await t.bus.write(AES_DIN + j, w) == 0, f"idle: DIN[{j}] write faulted")
+    t.check(await t.bus.write(AES_DIN + 1, poison[1]) == 0, "idle: AES_DIN[1] write refused")
+    fc, _ = await t.bus.read(FAULT_CLS)
+    t.check(fc == 0, f"idle: AES_DIN write recorded a fault ({fc:#x})")
+    block = from_words([pt[0], poison[1], pt[2], pt[3]])
+    t.check(await t.bus.write(AES_CTRL, 1) == 0, "idle: start faulted")
+    st = await t.poll(AES_STATUS, 1 << 1, 500)
+    t.check(st is not None, "idle: AES never finished")
+    got = await t.aes_dout()
+    t.check(got == model_aes.encrypt_block(key, block),
+            f"idle: accepted AES_DIN write not used: {got.hex()}")
+
+    # -- while busy: one refused write per operation, at each of the words --
+    for i in range(4):
+        for j, w in enumerate(pt):
+            t.check(await t.bus.write(AES_DIN + j, w) == 0, f"word {i}: DIN[{j}] write faulted")
+        await clear_faults(t)
+        t.check(await t.bus.write(AES_CTRL, 1) == 0, f"word {i}: start faulted")    # E0
+        werr, st = await t.bus.write_then_read(AES_DIN + i, poison[i], AES_STATUS)  # E2, E4
+        t.check(werr == 1, f"word {i}: AES_DIN write while busy not refused")
+        t.check(st == 1, f"word {i}: AES_STATUS {st:#x} after the refused write, want busy")
+        fc, _ = await t.bus.read(FAULT_CLS)
+        t.check(fc == 1 << 2, f"word {i}: FAULT_CLS {fc:#x}, want bit 2 only")
+        irq, _ = await t.bus.read(IRQ_PEND)
+        t.check(irq & 2 == 2, f"word {i}: ERROR pending not set")
+        st = await t.poll(AES_STATUS, 1 << 1, 200)
+        t.check(st is not None, f"word {i}: AES never finished")
+        t.check(await t.aes_dout() == want, f"word {i}: the running block was disturbed")
+        t.check(await t.bus.write(AES_CTRL, 1) == 0, f"word {i}: rerun start faulted")
+        st = await t.poll(AES_STATUS, 1 << 1, 200)
+        t.check(st is not None, f"word {i}: rerun never finished")
+        got = await t.aes_dout()
+        t.check(got == want, f"word {i}: a refused AES_DIN write changed the input "
+                             f"register: {got.hex()}")
+        st, _ = await t.bus.read(STATUS)
+        t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
+                f"word {i}: one refused write disturbed the block ({st:#010x})")
+
+    # -- a second refused write inside one operation escalates --
+    await clear_faults(t)
+    t.check(await t.bus.write(AES_CTRL, 1) == 0, "pair: start faulted")             # E0
+    t.check(await t.bus.write(AES_DIN, poison[0]) == 1, "pair: first write not refused")  # E2
+    st, _ = await t.bus.read(STATUS)                                                # E4
+    t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
+            f"pair: the first write escalated ({st:#010x})")
+    t.check(await t.bus.write(AES_DIN + 1, poison[1]) == 1, "pair: second write not refused")
+    st = await t.wait_state(ST_FAULT_Z)
+    t.check(st is not None, "pair: two refused AES_DIN writes in one operation did not escalate")
+    zc, _ = await t.bus.read(ZCAUSE)
+    t.check(zc & (1 << 2) == 1 << 2, f"pair: ZCAUSE {zc:#x}")
+
+    # -- one refused write during a key load escalates on its own --
+    await t.bus.write(CTRL, 1)
+    await t.wait_state(ST_UNSEEDED)
+    await clear_faults(t)
+    ok = await t.seed_and_derive()
+    if not ok:
+        assert not t.fails, "first failing check: " + t.fails[0]
+        return
+    for j, w in enumerate(pt):
+        t.check(await t.bus.write(AES_DIN + j, w) == 0, f"load: DIN[{j}] write faulted")
+    t.check(await t.bus.write(AES_CTRL, 1 << 4 | 1 << 1 | 1) == 0, "load: start faulted")  # E0, decrypt
+    t.check(await t.bus.write(KDF_CTRL, 0b0100 << 16 | 3 << 4 | 1 << 2) == 0,              # E2
+            "load: LOAD_BEGIN faulted")
+    t.check(await t.bus.write(KEY_LOAD, 0x12345678) == 0, "load: first KEY_LOAD word faulted")
+    t.check(await t.bus.write(AES_DIN + 2, poison[2]) == 1,                               # E6
+            "load: AES_DIN write while AES busy during a key load not refused")
+    st = await t.wait_state(ST_FAULT_Z)
+    t.check(st is not None, "load: the write during a key load did not escalate")
+    await t.cycles(8)
+    st, _ = await t.bus.read(STATUS)
+    t.check(st >> 16 == 0 and not (st >> 5) & 1, f"load: escalation left state ({st:#010x})")
+    zc, _ = await t.bus.read(ZCAUSE)
+    t.check(zc & (1 << 2) == 1 << 2, f"load: ZCAUSE {zc:#x}")
+
+    for v in t.drain_proto():
+        t.check(False, v)
+    assert not t.fails, "first failing check: " + t.fails[0] + " | " + "; ".join(t.fails)
+
+
+async def refused_class3(t, when, slots):
+    """The second of two consecutive writes was refused as class 3: err_o,
+    FAULT_CLS bit 2, the ERROR pending bit, and no escalation."""
+    fc, _ = await t.bus.read(FAULT_CLS)
+    t.check(fc & (1 << 2) == 1 << 2, f"{when}: FAULT_CLS bit 2 not set ({fc:#x})")
+    irq, _ = await t.bus.read(IRQ_PEND)
+    t.check(irq & 2 == 2, f"{when}: ERROR pending not set ({irq:#x})")
+    st, _ = await t.bus.read(STATUS)
+    t.check(st & 0x7 == ST_READY and st >> 16 == slots,
+            f"{when}: single refusal disturbed STATE or slots ({st:#010x})")
+
+
+@cocotb.test()
+async def test_aes_consecutive_start(dut):
+    """A second AES_CTRL START on the cycle right after the first (#454).
+
+    The master keeps stb_i high across the pair, so the second write lands
+    on the decision cycle of the first start, before BUSY has risen. It is
+    refused as class 3, and the start in flight runs with the first write's
+    own slot and direction. Before the fix the second write was acknowledged
+    and its SLOT and DECRYPT, combinationally, drove the first start: the
+    block ran under the second slot's key or under the zero key while
+    DENY blamed the second request. All four allow/deny orders of the pair
+    are covered: allow-allow and allow-deny in the loop, deny-allow and
+    deny-deny after it (#462).
+    """
+    t = Top(dut)
+    await t.reset()
+    await t.wait_ready()
+    e = await t.drbg_seed()
+    t.check(e is None, f"instantiate: {e}")
+    e, _ = await t.kdf_derive(0, 0b0001, t.rng.randbytes(32))     # encrypt only
+    t.check(e is None, f"slot 0: {e}")
+    e, _ = await t.kdf_derive(1, 0b0011, t.rng.randbytes(32))     # both directions
+    t.check(e is None, f"slot 1: {e}")
+    if t.fails:
+        assert False, "first failing check: " + t.fails[0]
+    key0, key1 = t.slot[0][1][:16], t.slot[1][1][:16]
+    for i, w in enumerate(words(FIPS_PT)):
+        await t.bus.write(AES_DIN + i, w)
+    enc0 = model_aes.encrypt_block(key0, FIPS_PT)
+    enc1 = model_aes.encrypt_block(key1, FIPS_PT)
+    dec1 = model_aes.decrypt_block(key1, FIPS_PT)
+    dec_zero = model_aes.decrypt_block(bytes(16), FIPS_PT)
+
+    def ctrl(slot, decrypt):
+        return (slot & 3) << 4 | decrypt << 1 | 1
+
+    # (first write, second write, what the first must produce, what ran
+    #  instead before the fix). The second is permitted and names another
+    # slot or direction, or is forbidden by its slot's use-mask.
+    rows = (
+        ("slot 1 encrypt", ctrl(0, 0), ctrl(1, 0), enc0, enc1),
+        ("slot 0 decrypt, forbidden", ctrl(0, 0), ctrl(0, 1), enc0, dec_zero),
+        ("slot 1 decrypt", ctrl(0, 0), ctrl(1, 1), enc0, dec1),
+        ("slot 1 decrypt after a slot 1 encrypt", ctrl(1, 0), ctrl(1, 1), enc1, dec1),
+    )
+    last = None
+    for what, first, second, want, ran_before in rows:
+        when = f"encrypt then {what}"
+        await clear_faults(t)
+        await t.bus.write(IRQ_PEND, 1)
+        errs = await t.bus.writes2(AES_CTRL, first, AES_CTRL, second)
+        t.check(errs == [0, 1], f"{when}: write responses {errs}, want [0, 1]")
+        await refused_class3(t, when, 0b11)
+        st = await t.poll(AES_STATUS, (1 << 1) | (1 << 2), 5_000)
+        t.check(st is not None and st & (1 << 2) == 0,
+                f"{when}: the first start was denied ({st and hex(st)})")
+        await t.poll_clear(AES_STATUS, 1, 100)
+        st, _ = await t.bus.read(AES_STATUS)
+        t.check(st == 2, f"{when}: AES_STATUS {st:#x}, want DONE without DENY")
+        got = await t.aes_dout()
+        t.check(got == want, f"{when}: block ran under the second write's slot or "
+                             f"direction: got {got.hex()}")
+        t.check(got != ran_before, f"{when}: block is what ran before the fix")
+        t.check(got != dec_zero, f"{when}: block ran under the zero key")
+        t.check(await t.irq_done() == 1, f"{when}: IRQ_PEND.DONE not raised")
+        last = want
+
+    # the first start denied by the ladder (slot 0 is encrypt-only); the
+    # second write, permitted or denied by its own slot, is refused too:
+    # nothing runs, DENY names the first and nothing replaces it, and
+    # AES_DOUT keeps the last result
+    rows = (
+        ("slot 0 encrypt", ctrl(0, 0)),
+        ("undefined slot 2 encrypt", ctrl(2, 0)),
+    )
+    for what, second in rows:
+        when = f"denied slot 0 decrypt then {what}"
+        await clear_faults(t)
+        await t.bus.write(IRQ_PEND, 1)
+        errs = await t.bus.writes2(AES_CTRL, ctrl(0, 1), AES_CTRL, second)
+        t.check(errs == [0, 1], f"{when}: write responses {errs}, want [0, 1]")
+        await refused_class3(t, when, 0b11)
+        st = await t.poll(AES_STATUS, 1 << 2, 100)
+        t.check(st is not None, f"{when}: DENY never rose")
+        for _ in range(200):
+            st, _ = await t.bus.read(AES_STATUS)
+            t.check(st == 4, f"{when}: AES_STATUS {st:#x}, want DENY only")
+        t.check(await t.irq_done() == 0, f"{when}: IRQ_PEND.DONE raised")
+        t.check(await t.aes_dout() == last, f"{when}: AES_DOUT changed")
+
+    for v in t.drain_proto():
+        t.check(False, v)
+    assert not t.fails, "first failing check: " + t.fails[0] + " | " + "; ".join(t.fails)
+
+
+@cocotb.test()
+async def test_hmac_consecutive_start(dut):
+    """The HMAC_CTRL counterpart of test_aes_consecutive_start, in all four
+    allow/deny orders, and the abort path: HMAC_CTRL with only CLEAR set, on
+    the cycle after a START, is exempt from the gate and still aborts the
+    operation (#454, 0009)."""
+    t = Top(dut)
+    await t.reset()
+    await t.wait_ready()
+    ok = await t.seed_and_derive()      # slot 0 AES-enc, slot 2 and 3 HMAC
+    if not ok:
+        assert not t.fails, "first failing check: " + t.fails[0]
+        return
+    key2, key3 = t.slot[2][1], t.slot[3][1]
+    msg = b"consecutive start"
+    mac2 = model_hmac(key2, msg)
+    mac3 = model_hmac(key3, msg)
+    mac_zero = model_hmac(bytes(32), msg)
+
+    def ctrl(slot):
+        return (slot & 3) << 4 | 1
+
+    async def hmac_idle():
+        """CLEAR alone: back to idle with no MAC, so a later DENY check
+        does not read the previous operation's MAC_VALID."""
+        await t.bus.write(HMAC_CTRL, 1 << 1)
+        st = await t.poll_clear(HMAC_STATUS, 1, 100)
+        t.check(st is not None, "HMAC never idle after CLEAR")
+
+    rows = (
+        ("slot 3", ctrl(3), mac3),
+        ("slot 0, forbidden", ctrl(0), mac_zero),
+    )
+    for what, second, ran_before in rows:
+        when = f"slot 2 then {what}"
+        await clear_faults(t)
+        await t.bus.write(IRQ_PEND, 1)
+        errs = await t.bus.writes2(HMAC_CTRL, ctrl(2), HMAC_CTRL, second)
+        t.check(errs == [0, 1], f"{when}: write responses {errs}, want [0, 1]")
+        await refused_class3(t, when, 0b1111)
+        ready = await t.poll(HMAC_STATUS, 1 << 2, 20_000)
+        t.check(ready is not None and ready & (1 << 3) == 0,
+                f"{when}: the first start was denied ({ready and hex(ready)})")
+        tag, why = await t.hmac_feed(msg, ready)
+        t.check(why is None, f"{when}: {why}")
+        st, _ = await t.bus.read(HMAC_STATUS)
+        t.check(st & 0b1001 == 0 and st & 2 == 2,
+                f"{when}: HMAC_STATUS {st:#x}, want MAC_VALID without DENY")
+        t.check(tag == mac2, f"{when}: MAC ran under the second write's slot: "
+                             f"got {tag and tag.hex()}")
+        t.check(tag != ran_before, f"{when}: MAC is what ran before the fix")
+        t.check(tag != mac_zero, f"{when}: MAC ran under the zero key")
+        t.check(await t.irq_done() == 1, f"{when}: IRQ_PEND.DONE not raised")
+
+    # the first start denied by the ladder (slot 0 is AES-encrypt-only);
+    # the second write, permitted (slot 2) or denied (slot 1, AES-decrypt
+    # only), is refused too: nothing runs, DENY names the first and nothing
+    # replaces it
+    rows = (
+        ("slot 2", ctrl(2)),
+        ("denied slot 1", ctrl(1)),
+    )
+    for what, second in rows:
+        when = f"denied slot 0 then {what}"
+        await hmac_idle()
+        await clear_faults(t)
+        await t.bus.write(IRQ_PEND, 1)
+        errs = await t.bus.writes2(HMAC_CTRL, ctrl(0), HMAC_CTRL, second)
+        t.check(errs == [0, 1], f"{when}: write responses {errs}, want [0, 1]")
+        await refused_class3(t, when, 0b1111)
+        st = await t.poll(HMAC_STATUS, 1 << 3, 100)
+        t.check(st is not None, f"{when}: DENY never rose")
+        for _ in range(200):
+            st, _ = await t.bus.read(HMAC_STATUS)
+            t.check(st & 0b0011 == 0, f"{when}: HMAC_STATUS {st:#x}, an operation ran")
+        t.check(await t.irq_done() == 0, f"{when}: IRQ_PEND.DONE raised")
+
+    # CLEAR alone on the cycle after a START: accepted, and it aborts
+    when = "slot 2 START then CLEAR"
+    await hmac_idle()
+    await clear_faults(t)
+    await t.bus.write(IRQ_PEND, 7)
+    errs = await t.bus.writes2(HMAC_CTRL, ctrl(2), HMAC_CTRL, 1 << 1)
+    t.check(errs == [0, 0], f"{when}: write responses {errs}, want [0, 0]")
+    st = await t.poll_clear(HMAC_STATUS, 1, 100)
+    t.check(st is not None, f"{when}: HMAC still busy")
+    for _ in range(400):
+        st, _ = await t.bus.read(HMAC_STATUS)
+        t.check(st & 0b0011 == 0, f"{when}: HMAC_STATUS {st:#x}, the aborted operation ran")
+    t.check(await t.irq_done() == 0, f"{when}: IRQ_PEND.DONE raised")
+    fc, _ = await t.bus.read(FAULT_CLS)
+    t.check(fc == 0, f"{when}: the abort write was refused ({fc:#x})")
+    tag, why = await t.hmac_run(2, msg)
+    t.check(why is None and tag == mac2, f"HMAC after the abort: {why}")
+
+    for v in t.drain_proto():
+        t.check(False, v)
+    assert not t.fails, "first failing check: " + t.fails[0] + " | " + "; ".join(t.fails)
+
+
+@cocotb.test()
+async def test_hmac_abort(dut):
+    """HMAC_CTRL CLEAR while HMAC is busy is the abort, and is accepted (0009, 0013; #449).
+
+    The class-3 gate exempts CLEAR set and START clear, whatever SLOT holds:
+    the write is acknowledged, records no fault and drops busy with no MAC.
+    START set is not exempt while busy, CLEAR set or not: the write is
+    refused as class 3 and the running operation is not aborted.
+    """
+    t = Top(dut)
+    await t.reset()
+    await t.wait_ready()
+    ok = await t.seed_and_derive()
+    if not ok:
+        assert not t.fails, "first failing check: " + t.fails[0]
+        return
+    slot2_key = t.slot[2][1]
+    start = 2 << 4 | 1
+
+    async def open_hmac(label):
+        t.check(await t.bus.write(HMAC_CTRL, start) == 0, f"{label}: start faulted")
+        ready = await t.poll(HMAC_STATUS, 1 << 2, 20_000)
+        t.check(ready is not None and ready & 1, f"{label}: HMAC not busy after start")
+
+    for label, abort in (("CLEAR", 1 << 1), ("CLEAR with SLOT 3", 1 << 1 | 3 << 4)):
+        await clear_faults(t)
+        t.check(await t.bus.write(IRQ_PEND, 1) == 0, f"{label}: IRQ_PEND write faulted")
+        await open_hmac(label)
+        # an empty message, then the abort while the core finalizes
+        t.check(await t.bus.write(HMAC_MSG_CTL, (1 << 3) | (1 << 2)) == 0, f"{label}: MSG_CTL faulted")
+        t.check(await t.bus.write(HMAC_MSG_DATA, 0) == 0, f"{label}: MSG_DATA faulted")
+        werr, st = await t.bus.write_then_read(HMAC_CTRL, abort, HMAC_STATUS)
+        t.check(werr == 0, f"{label}: abort while busy refused (err={werr})")
+        t.check(st & 3 == 0, f"{label}: HMAC_STATUS {st:#x} right after the abort")
+        fc, _ = await t.bus.read(FAULT_CLS)
+        t.check(fc == 0, f"{label}: the abort recorded a fault ({fc:#x})")
+        for _ in range(600):                 # longer than the finalization takes
+            st, _ = await t.bus.read(HMAC_STATUS)
+            t.check(st & 3 == 0, f"{label}: HMAC_STATUS {st:#x} after the abort")
+        st, _ = await t.bus.read(STATUS)
+        t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
+                f"{label}: the abort disturbed the block ({st:#010x})")
+        t.check(await t.irq_done() == 0, f"{label}: DONE raised by an aborted operation")
+
+    # -- CLEAR with a word partly serialized: the serializer is dropped too --
+    await clear_faults(t)
+    await open_hmac("partial word")
+    t.check(await t.bus.write(HMAC_MSG_DATA, 0x61626364) == 0, "partial word: MSG_DATA faulted")
+    t.check(await t.bus.write(HMAC_CTRL, 1 << 1) == 0, "partial word: abort refused")
+    await t.cycles(600)
+    # nothing is running, so two violations are two first violations
+    for n in range(2):
+        _, err = await t.bus.read(HMAC_CTRL)        # read of a WO register
+        t.check(err == 1, f"partial word: violation {n} not refused")
+        await t.cycles(4)
+    st, _ = await t.bus.read(STATUS)
+    t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
+            f"partial word: the aborted operation's window stayed open ({st:#010x})")
+    await clear_faults(t)
+    msg = b"after the abort"
+    tag, why = await t.hmac_run(2, msg)
+    t.check(why is None, f"partial word: fresh message after the abort: {why}")
+    t.check(tag == model_hmac(slot2_key, msg), "partial word: MAC of the fresh message")
+
+    # -- START with CLEAR while busy: class 3, refused, and nothing is aborted --
+    await clear_faults(t)
+    await open_hmac("start|clear")
+    werr, st = await t.bus.write_then_read(HMAC_CTRL, start | 1 << 1, HMAC_STATUS)
+    t.check(werr == 1, "start|clear: START|CLEAR while busy not refused")
+    t.check(st & 1 == 1, f"start|clear: a refused START|CLEAR aborted the operation ({st:#x})")
+    fc, _ = await t.bus.read(FAULT_CLS)
+    t.check(fc == 1 << 2, f"start|clear: FAULT_CLS {fc:#x}, want bit 2 only")
+    # the operation is still open: an empty message completes it
+    t.check(await t.bus.write(HMAC_MSG_CTL, (1 << 3) | (1 << 2)) == 0, "start|clear: MSG_CTL faulted")
+    t.check(await t.bus.write(HMAC_MSG_DATA, 0) == 0, "start|clear: MSG_DATA faulted")
+    st = await t.poll(HMAC_STATUS, 1 << 1, 60_000)
+    t.check(st is not None, "start|clear: MAC_VALID never rose after a refused START|CLEAR")
+    tag = b""
+    for i in range(8):
+        w, e = await t.bus.read(HMAC_MAC + i)
+        t.check(e == 0, "start|clear: MAC read faulted")
+        tag += w.to_bytes(4, "big")
+    t.check(tag == model_hmac(slot2_key, b""), "start|clear: MAC after a refused START|CLEAR")
+    st, _ = await t.bus.read(STATUS)
+    t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
+            f"start|clear: one refused write disturbed the block ({st:#010x})")
+
+    for v in t.drain_proto():
+        t.check(False, v)
+    assert not t.fails, "first failing check: " + t.fails[0] + " | " + "; ".join(t.fails)
+
+
+@cocotb.test()
+async def test_escalation_window(dut):
+    """The escalation window is the operation exactly (0013; #449).
+
+    A violation refused inside an operation stops counting the cycle the
+    operation ends. An encrypt block started at E0 is busy at E2..E11 and
+    idle at E12, and back-to-back transfers sample every two rising edges, so
+    a violation at E2 is inside the operation and the next at E12 is in the
+    first cycle after it. The second must not zeroize; neither when a command
+    write opens a new operation at E12 and the violation lands inside that
+    one at E14. A second violation inside the new operation (E20) still does.
+    Before the fix the flag was kept until a clock edge with no operation,
+    and the E12 violation zeroized.
+    """
+    t = Top(dut)
+    await t.reset()
+    await t.wait_ready()
+    ok = await t.seed_and_derive()
+    if not ok:
+        assert not t.fails, "first failing check: " + t.fails[0]
+        return
+    for j, w in enumerate(words(FIPS_PT)):
+        t.check(await t.bus.write(AES_DIN + j, w) == 0, f"DIN[{j}] write faulted")
+
+    async def run_block(restart):
+        """Start a block at E0, one violation at E2, status at E4..E10; with
+        restart, a new start at E12 (the first cycle after the block)."""
+        t.check(await t.bus.write(AES_CTRL, 1) == 0, "start faulted")
+        _, err = await t.bus.read(CTRL)                      # E2: in the operation
+        t.check(err == 1, "first violation not refused")
+        for e in (4, 6, 8, 10):
+            st, _ = await t.bus.read(AES_STATUS)
+            t.check(st == 1, f"AES_STATUS {st:#x} at E{e}, want busy")
+        if restart:
+            t.check(await t.bus.write(AES_CTRL, restart) == 0, "restart at E12 faulted")
+
+    # -- a violation in the first cycle after the operation --
+    await clear_faults(t)
+    t.check(await t.bus.write(ZCAUSE, 0xF) == 0, "ZCAUSE write faulted")
+    await run_block(0)
+    _, err = await t.bus.read(CTRL)                          # E12: after the operation
+    t.check(err == 1, "violation after the operation not refused")
+    await t.cycles(8)
+    st, _ = await t.bus.read(STATUS)
+    t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
+            f"a violation after the operation zeroized ({st:#010x})")
+    zc, _ = await t.bus.read(ZCAUSE)
+    t.check(zc & (1 << 2) == 0, f"ZCAUSE escalation bit set after the operation ({zc:#x})")
+    fc, _ = await t.bus.read(FAULT_CLS)
+    t.check(fc == 1 << 3, f"FAULT_CLS {fc:#x}, want class 4 only")
+
+    # -- a command write in that cycle: the new operation counts from zero --
+    await clear_faults(t)
+    t.check(await t.bus.write(ZCAUSE, 0xF) == 0, "ZCAUSE write faulted")
+    await run_block(1 << 4 | 1 << 1 | 1)                     # decrypt: busy E14..E33
+    _, err = await t.bus.read(CTRL)                          # E14: first violation of the new one
+    t.check(err == 1, "violation in the new operation not refused")
+    st, _ = await t.bus.read(STATUS)                         # E16
+    t.check(st & 0x7 == ST_READY and st >> 16 == 0b1111,
+            f"a violation inside the new operation counted the old one ({st:#010x})")
+    zc, _ = await t.bus.read(ZCAUSE)                         # E18
+    t.check(zc & (1 << 2) == 0, f"ZCAUSE escalation bit set inside the new operation ({zc:#x})")
+    _, err = await t.bus.read(CTRL)                          # E20: second violation inside it
+    t.check(err == 1, "second violation in the new operation not refused")
+    st = await t.wait_state(ST_FAULT_Z)
+    t.check(st is not None, "second violation inside the new operation did not escalate")
+    zc, _ = await t.bus.read(ZCAUSE)
+    t.check(zc & (1 << 2) == 1 << 2, f"ZCAUSE {zc:#x}")
+
+    for v in t.drain_proto():
+        t.check(False, v)
+    assert not t.fails, "first failing check: " + t.fails[0] + " | " + "; ".join(t.fails)
+
+
+
+@cocotb.test()
 async def test_drbg(dut):
     t = Top(dut)
     await t.reset()
@@ -708,8 +1396,7 @@ async def test_drbg(dut):
     # generate before instantiate: refused, error 1, no output
     out, why = await t.drbg_generate(128)
     t.check(why == "err 1" and out is None, f"generate before instantiate: {why}")
-    blk, e = await t.bus.read(DRBG_OUT)
-    t.check(e == 0 and blk == 0, f"DRBG_OUT not zero before any generate: {blk:#x}")
+    await t.drbg_window_closed("after a generate refused before instantiate")
     await clear_faults(t)
 
     # GEN_BITS above 128: ERR=3 without starting the core (0009)
@@ -729,24 +1416,56 @@ async def test_drbg(dut):
     t.check(e is None, f"instantiate: {e}")
     st, _ = await t.bus.read(STATUS)
     t.check(st & 0x7 == ST_READY and st >> 5 & 1 == 1, f"post-instantiate STATUS {st:#010x}")
+    await t.drbg_window_closed("before the first generate")
     out, why = await t.drbg_generate(128)
     t.check(why is None and out == t.drbg_model.generate(16), f"generate 128: {why}")
-    again = b""
-    for i in range(4):
-        w, _ = await t.bus.read(DRBG_OUT + i)
-        again += w.to_bytes(4, "big")
-    t.check(again == out, "DRBG_OUT read does not consume")
+    await t.drbg_window_open(out, "after completion")
+
+    # a following generate: closed while it runs, then the new block
+    st = await t.drbg_command_closes(128 << 16 | 3, "during a following generate")
+    t.check(st & 1 == 0 and (st >> 2) & 3 == 0, f"following generate: {st:#x}")
+    await t.drbg_window_open(t.drbg_model.generate(16), "after a following generate")
+
+    # every other accepted command closes the window: a refused generate
+    # (oversized at the top level, zero bits in the core) and CMD 0
+    for value, err, when in (((256 << 16) | 3, 3, "after an oversized generate"),
+                             (3, 3, "after a zero-bit generate"),
+                             (0, 0, "after CMD 0")):
+        out, why = await t.drbg_generate(128)
+        t.check(why is None and out == t.drbg_model.generate(16), f"generate {when}: {why}")
+        await t.drbg_window_open(out, "before the closing command")
+        t.check(await t.bus.write(DRBG_CTRL, value) == 0, f"{when}: faulted")
+        await t.cycles(50)
+        st, _ = await t.bus.read(DRBG_STATUS)
+        t.check((st >> 2) & 3 == err, f"{when}: ERR {st:#x}")
+        await t.drbg_window_closed(when)
+    await clear_faults(t)
+    out, why = await t.drbg_generate(128)
+    t.check(why is None and out == t.drbg_model.generate(16), f"generate before reseed: {why}")
+    await t.drbg_window_open(out, "before reseed")
 
     # reseed from 8 fresh words; model agrees
     e = await t.drbg_seed(reseed=True)
     t.check(e is None, f"reseed: {e}")
+    await t.drbg_window_closed("after a following reseed")
     out, why = await t.drbg_generate(128)
     t.check(why is None and out == t.drbg_model.generate(16), f"generate after reseed: {why}")
+
+    # instantiate again: the previous block does not survive it
+    await t.drbg_window_open(out, "before re-instantiate")
+    t.stub.pops.clear()
+    e = await t.drbg_seed()
+    t.check(e is None, f"instantiate over a seeded DRBG: {e}")
+    await t.drbg_window_closed("after a following instantiate")
+    out, why = await t.drbg_generate(128)
+    t.check(why is None and out == t.drbg_model.generate(16), f"generate before zeroize: {why}")
+    await t.drbg_window_open(out, "before zeroize")
 
     # software ZEROIZE: state gone, UNSEEDED, then re-instantiate works
     await t.sw_zeroize()
     st, _ = await t.bus.read(STATUS)
     t.check(not (st >> 5) & 1 and st >> 16 == 0, f"post-zeroize seeded/slots {st:#010x}")
+    await t.drbg_window_closed("after zeroize")
     t.stub.pops.clear()
     e = await t.drbg_seed()
     t.check(e is None, f"re-instantiate after zeroize: {e}")

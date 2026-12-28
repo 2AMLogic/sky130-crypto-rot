@@ -10,6 +10,11 @@ flow/build/
 # at the top of every run.sh invocation, so the generator is the only copy
 # the records hash and the only one tracked here.
 /verification/rtl/trng_if/sim-*-request.json
+# flow/pnr/crypto_rot_top's batch request: run.sh derives it at the top of
+# every --record invocation into the committed netlist's own directory (the
+# batch backend uploads the request's directory and refuses a netlist outside
+# it), so the committed layout/place-and-route.json is the only copy tracked.
+/verification/rtl/crypto_rot_top/netlist/route-batch-request.json
 # local klt install, created by the setup script
 .venv/
 # >>> loom-managed (do not edit) >>>

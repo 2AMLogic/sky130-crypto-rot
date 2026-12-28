@@ -14,8 +14,14 @@ The real step runs here against a scratch repo, with a stub `klt` on PATH
 (the shape of verification/test_pnr_flow.py's): the stub writes a decoy at
 the conventional path and the netlist where the response's `netlist_path`
 says, so a step that rebuilt the path from `run_id` would stage the decoy.
+klt 0.10.0+ reports a netlist under a git-ignored directory -- every formal
+flow's work dir is one -- as {"path": null, "scope": "external"}
+(klayout-tools#9454), which names no file at all: the step then takes the
+response's own `run_id` and binds the file in that run's scratch by the
+response's `netlist_sha256`, the way the freshness guard does (issue #437).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -250,15 +256,62 @@ def test_a_status_other_than_ok_refuses_before_anything_is_staged(tmp_path, drop
     assert seen in done.stderr and "not ok" in done.stderr
 
 
-@pytest.mark.parametrize("bad", [{"path": None, "scope": "external"},
-                                 {"path": "x.v", "scope": "other"},
+@pytest.mark.parametrize("bad", [{"path": "x.v", "scope": "other"},
                                  {"path": "", "scope": "repo"},
+                                 {"path": "/abs/x.v", "scope": "external"},
                                  {"scope": "repo"}],
-                        ids=["external", "other-scope", "empty-path", "no-path"])
+                        ids=["other-scope", "empty-path", "external-with-a-path", "no-path"])
 def test_an_envelope_the_shared_reader_refuses_refuses_the_step(tmp_path, bad):
     repo = _repo(tmp_path)
     done = _refuses(tmp_path, repo, *_plain(repo), patch={"netlist_path": bad})
     assert "not repo-relative" in done.stderr
+
+
+def test_an_external_netlist_path_resolves_by_this_runs_run_id_and_digest(tmp_path):
+    """klt 0.10.0+ reports an output under a git-ignored directory as
+    {"path": null, "scope": "external"} (klayout-tools#9454), and every formal
+    flow's work dir is under the git-ignored flow/build/, so that is the
+    envelope the step gets from the pinned klt. The run's handle is then its
+    run_id -- the one directory under <work>/.klt/synthesize/ that run wrote,
+    never a newest-first glob -- and the response's netlist_sha256 binds the
+    file found there: the stub's conventional-path file, which under this
+    envelope is the netlist klt wrote. A digest that does not match, an absent
+    digest, a run that wrote nothing, a run_id that could escape the scratch
+    and a report with no run_id each refuse before anything is staged."""
+    repo = _repo(tmp_path)
+    work, staged, top, sep, src = _plain(repo)
+    written = work / ".klt/synthesize/run-stub/ctr_drbg_synth.v"
+    external = {"path": None, "scope": "external"}
+
+    def digest(text):
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def answer(**patch):
+        return {"netlist_path": external, **patch}
+
+    done = _run(tmp_path, repo, work, staged, top, sep, src,
+                patch=answer(netlist_sha256=digest("decoy netlist\n")))
+    assert done.returncode == 0, done.stderr
+    assert staged.read_text() == "decoy netlist\n"
+    assert done.stdout == f"  synth ctr_drbg: run run-stub -> {staged.name}\n"
+    staged.unlink()
+
+    done = _refuses(tmp_path, repo, work, staged, top, sep, src,
+                    patch=answer(netlist_sha256=digest("another netlist\n")))
+    assert "netlist_sha256" in done.stderr and str(written) in done.stderr
+
+    done = _refuses(tmp_path, repo, work, staged, top, sep, src, patch=answer(netlist_sha256=None))
+    assert "netlist_sha256" in done.stderr and "absent" in done.stderr
+
+    done = _refuses(tmp_path, repo, work, staged, top, sep, src, patch=answer(run_id="run-gone"))
+    assert "run-gone" in done.stderr and "wrote no ctr_drbg_synth.v" in done.stderr
+
+    done = _refuses(tmp_path, repo, work, staged, top, sep, src, patch=answer(run_id="../escape"))
+    assert "'../escape'" in done.stderr and "names no run" in done.stderr
+
+    done = _refuses(tmp_path, repo, work, staged, top, sep, src, patch=answer(), drop=("run_id",))
+    assert "names no run" in done.stderr
+    assert written.read_text() == "decoy netlist\n", "a refusal stages nothing and keeps the run"
 
 
 def test_a_response_without_a_netlist_path_refuses(tmp_path):

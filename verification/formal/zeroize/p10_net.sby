@@ -1,0 +1,50 @@
+# p10_net.sby -- the P-10 statements on the committed klt-synthesized
+# sky130_fd_sc_hd netlist of crypto_rot_top (issue #443), read through the
+# pinned liberty models. crypto_rot_top_net.v is the flattened netlist with
+# f_key (the P-10 registers, bound by their surviving hierarchical names at
+# their RTL widths; gen.py --netlist refuses any other) and f_zr spliced in;
+# fv_p10_net.v is the RTL wrapper with those two ports. The RTL's own
+# P-7/P-8 assertions are not in the netlist (synthesis runs without FORMAL).
+# SymbiYosys invokes the host yosys-abc for these engines.
+#   net_bmc        bounded: the two statements from reset, depth @NET_DEPTH@
+#   net_prove      unbounded attempt with ABC property-directed reachability
+#   net_neg_early  must FAIL: the response claimed in the zr cycle
+# A bounded or unbounded task that stops at its depth or the time cap is
+# recorded at the depth it reached (not a failure); a counterexample is.
+[tasks]
+net_bmc
+net_prove
+net_neg_early
+
+[options]
+timeout 1500
+aigsmt none
+net_bmc: mode bmc
+net_bmc: depth @NET_DEPTH@
+net_prove: mode prove
+net_prove: depth @NET_DEPTH@
+net_neg_early: mode bmc
+net_neg_early: depth @NET_DEPTH@
+net_neg_early: expect fail
+
+[engines]
+net_bmc: abc bmc3
+net_prove: abc pdr
+net_neg_early: abc bmc3
+
+[script]
+net_bmc: read_liberty -overwrite -ignore_miss_dir -ignore_miss_func sky130_fd_sc_hd.lib
+net_prove: read_liberty -overwrite -ignore_miss_dir -ignore_miss_func sky130_fd_sc_hd.lib
+net_neg_early: read_liberty -overwrite -ignore_miss_dir -ignore_miss_func sky130_fd_sc_hd.lib
+read_verilog crypto_rot_top_net.v
+net_bmc: read_verilog -formal -sv fv_p10_net.v
+net_prove: read_verilog -formal -sv fv_p10_net.v
+net_neg_early: read_verilog -formal -sv -DP10_CLEAN_INIT -DP10_EARLY_DIRECT -DP10_ONLY_TARGET fv_p10_net.v
+prep -top fv_p10
+async2sync
+dffunmap
+
+[files]
+crypto_rot_top_net.v
+fv_p10_net.v
+sky130_fd_sc_hd.lib

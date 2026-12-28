@@ -16,21 +16,24 @@
 // cyc_i && stb_i and the master drops stb_i the next cycle. adr_i is a word
 // address; any bit above [6] makes the access undefined (class 1). Violation
 // classes (section 5): 1 undefined address, 2 write to a read-only register,
-// 3 write while the addressed engine is busy (per the 0009 Gate column;
-// HMAC_CTRL with only the CLEAR bit set is exempt), 4 read of a write-only
-// location. Every refused access returns err_o with dat zero, sets the
-// matching FAULT_CLS bit and the ERROR pending bit, and never reaches the
-// engine.
+// 3 write while the addressed engine is busy (per the 0009 Gate column).
+// This includes a pending START for AES_CTRL and HMAC_CTRL, with HMAC
+// CLEAR exempt when START is clear regardless of SLOT (0013). Class 4 is a read of a write-only location. A refused
+// access returns err_o with dat zero, sets the matching FAULT_CLS bit and
+// the ERROR pending bit, and never reaches the engine.
 //
 // Operation model (section 5 escalation; this is the definition #87 states
-// against the bus front end): an operation is the span in which an engine is
-// busy, a key-load sequence is open, or an HMAC message word is being
-// serialized. The first violation inside an operation sets FAULT status and
-// is refused; a SECOND violation inside the same operation, or ANY violation
-// while a key-load sequence is open, escalates: every key slot and the DRBG
-// state are zeroized and STATE = FAULT_ZEROIZED until a software ZEROIZE.
-// The engine command registers are AES_CTRL, HMAC_CTRL, HMAC_MSG_CTL,
-// HMAC_MSG_DATA, KDF_CTRL, KEY_LOAD and DRBG_CTRL.
+// against the bus front end, and record 0013 fixes its edges): an operation
+// is the span in which an engine is busy, a key-load sequence is open, or an
+// HMAC message word is being serialized. The first violation inside an
+// operation sets FAULT status and is refused; a SECOND violation inside the
+// same operation, or ANY violation while a key-load sequence is open,
+// escalates: every key slot and the DRBG state are zeroized and STATE =
+// FAULT_ZEROIZED until a software ZEROIZE. The window is that span exactly:
+// it opens when an engine, the ladder's load state or the serializer reports
+// busy, not at the command write, and it closes when the last of them is
+// done, so a violation in the first cycle after an operation is a first
+// violation whatever was refused inside it.
 //
 // Zeroize (section 5): the zeroize level ZR is asserted by reset (rs2 low),
 // the synchronized TRNG alarm, the software ZEROIZE command (CTRL bit 0: a
@@ -50,13 +53,21 @@
 // FAULT_ZEROIZED on escalation; recovery is a software ZEROIZE -> UNSEEDED.
 //
 // Engine sequencing: an engine CTRL write with START first releases the slot
-// key (the ladder's request pulse); one cycle later the engine start runs
-// only if the ladder did not answer rel_deny -- a denied start never runs,
-// and AES_STATUS/HMAC_STATUS.DENY (sticky until the next CTRL write) says
-// so. If the engine went busy between the CTRL write and the decision cycle
-// (a master issuing two CTRL writes on consecutive cycles), the start is
-// suppressed and DENY latched: no block runs, and nothing is swallowed
-// silently. The KDF command is a single-cycle decode of KDF_CTRL with
+// key (the ladder's request pulse); one cycle later, the decision cycle, the
+// engine start runs only if the ladder did not answer rel_deny -- a denied
+// start never runs, and AES_STATUS/HMAC_STATUS.DENY (sticky until the next
+// CTRL write) says so. The start issued on the decision cycle takes its
+// slot, its direction and therefore its key from the request latched by the
+// write that issued it. A master that does not drop stb_i between transfers
+// can put a second CTRL START on that very cycle, while the engine's own
+// busy is still low: that write is a class 3 violation (a start of the
+// addressed engine is pending), refused with err_o before it reaches the
+// ladder. It can lend neither its slot nor its direction to the start in
+// flight, so no block or MAC runs under a slot its request never named or
+// under the zero key, and the refusal is on the bus (FAULT_CLS, ERROR
+// pending). If an engine is busy at a decision cycle after all, the start
+// is suppressed and DENY latched: nothing is swallowed silently. The KDF
+// command is a single-cycle decode of KDF_CTRL with
 // cmd_ctx from the KDF_CTX words written before it; the key-load window is
 // the ladder's own: KEY_LOAD is accepted only between LOAD_BEGIN and the
 // eighth word. DRBG_CTRL decodes CMD 1/2/3 into the drbg_top request pulses;
@@ -151,12 +162,18 @@ module crypto_rot_top (
     wire [3:0]   slot_valid, slot_locked;
     wire         rel_deny;
     wire         drbg_busy, drbg_done, drbg_seeded, drbg_reseed_required,
-                 drbg_alarm_zeroized, drbg_blk_valid;
+                 drbg_alarm_zeroized;
     wire [1:0]   drbg_err;
     wire [127:0] drbg_blk;
 
     // HMAC message serializer state (a FEED-gate and operation-window input)
     wire ser_active;
+
+    // Engine start requests in flight: a CTRL START write latches its slot
+    // and direction here for the decision cycle one cycle later (Engine
+    // sequencing). The class 3 gate uses these flags for CTRL writes, so
+    // they are declared before the gate.
+    reg  aes_req_q, hmac_req_q;
 
     // key-load window state (a KDF-LOAD-gate and escalation input)
     reg  load_seq_q;
@@ -218,11 +235,21 @@ module crypto_rot_top (
     // ------------------------------------------------------------------
     // violation classes (0009 "Section 5 violation classes are decidable")
     // ------------------------------------------------------------------
+    // HMAC_CTRL CLEAR exemption (0009, record 0013): CLEAR set and START
+    // clear. SLOT and the reserved bits are not looked at: without START they
+    // have no effect, so the write is the abort and is accepted while busy.
     wire hmac_clear_only = wr & d_hmac_ctrl & dat_i[1] & ~dat_i[0];
     wire cls1 = sel & (hi | ~defined);
     wire cls2 = wr & defined & acc_ro;
-    wire cls3 = (wr & d_aes_ctrl & aes_busy)
-              | (wr & d_hmac_ctrl & hmac_busy & ~hmac_clear_only)
+    // Gate CTRL writes on the decision cycle (aes_req_q / hmac_req_q)
+    // as well as while the core is busy. On the decision cycle the
+    // engine's own busy has not risen yet. Refusing the second CTRL
+    // write keeps the first start's slot and direction. The pending
+    // START flags are specific to the CTRL gates. HMAC CLEAR alone
+    // can still abort on the decision cycle or while the core is busy.
+    wire cls3 = (wr & d_aes_ctrl & (aes_busy | aes_req_q))
+              | (wr & d_aes_din & aes_busy)
+              | (wr & d_hmac_ctrl & (hmac_busy | hmac_req_q) & ~hmac_clear_only)
               | (wr & (d_msg_ctl | d_msg_data) & (ser_active | ~hmac_in_ready))
               | (wr & d_kdf_ctrl & kdf_busy)
               | (wr & d_kdf_ctx & kdf_busy)
@@ -244,11 +271,14 @@ module crypto_rot_top (
     // operation window and escalation (see header)
     // ------------------------------------------------------------------
     wire eng_busy = aes_busy | hmac_busy | kdf_busy | drbg_busy;
-    wire cmd_wr = hit & wr & (d_aes_ctrl | d_hmac_ctrl | d_kdf_ctrl | d_drbg_ctrl
-                            | d_msg_ctl | d_msg_data | d_key_load);
-    wire op_now = eng_busy | load_seq_q | ser_active | cmd_wr;
-    reg  fault_q;                      // a violation inside the current operation
-    wire escalate_now = viol & (fault_q | (load_seq_q & kdf_busy));
+    wire key_load_open = load_seq_q & kdf_busy;   // the ladder is in its load state
+    wire op_now = eng_busy | key_load_open | ser_active;
+    // fault_q is set by a refused violation while an operation is on and
+    // cleared on the first clock edge with none on, so it is still high in
+    // the cycle after the operation ends. It counts only while an operation
+    // is on NOW: that cycle is then inside the same operation.
+    reg  fault_q;                      // a violation was refused in this operation
+    wire escalate_now = viol & op_now & (fault_q | key_load_open);
     always @(posedge clk or negedge rst_n)
         if (!rst_n)            fault_q <= 1'b0;
         else if (escalate_now) fault_q <= 1'b0;
@@ -294,7 +324,7 @@ module crypto_rot_top (
     // ------------------------------------------------------------------
     // AES engine (public aes_core)
     // ------------------------------------------------------------------
-    reg         aes_req_q, aes_dec_q, aes_done_s, aes_deny_s, aes_done_d;
+    reg         aes_dec_q, aes_done_s, aes_deny_s, aes_done_d;
     reg [1:0]   aes_slot_q;
     reg [127:0] aes_din_q;
 
@@ -305,6 +335,7 @@ module crypto_rot_top (
     wire aes_denied   = aes_req_q & rel_deny;
     wire aes_swallow  = aes_req_q & ~rel_deny & aes_busy;   // see header
     wire aes_start    = aes_req_q & ~rel_deny & ~aes_busy;
+    wire aes_done_ev  = aes_done & ~aes_done_d;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -312,6 +343,11 @@ module crypto_rot_top (
             aes_done_s <= 1'b0; aes_deny_s <= 1'b0; aes_done_d <= 1'b0;
         end else begin
             aes_done_d <= aes_done;
+            // DONE is set by the completion edge, not by the core's level
+            // flag: aes_done stays high until the core accepts the next start,
+            // and indefinitely after a denied one. The clears below follow, so
+            // a START or zeroize on the completion cycle wins.
+            if (aes_done_ev) aes_done_s <= 1'b1;
             if (zr) begin
                 aes_req_q  <= 1'b0;
                 aes_done_s <= 1'b0;
@@ -326,11 +362,8 @@ module crypto_rot_top (
                 aes_req_q <= 1'b0;
                 if (aes_denied || aes_swallow) aes_deny_s <= 1'b1;
             end
-            if (aes_done) aes_done_s <= 1'b1;
         end
     end
-
-    wire aes_done_ev = aes_done & ~aes_done_d;
 
     // AES_DIN window (0x12-0x15, WO): word 0 is the most significant
     always @(posedge clk) begin
@@ -355,7 +388,7 @@ module crypto_rot_top (
     // ------------------------------------------------------------------
     // HMAC engine (hmac_sha256; slot key only: key_long = 0, key_len = 32)
     // ------------------------------------------------------------------
-    reg         hmac_req_q, hmac_deny_s, macv_d;
+    reg         hmac_deny_s, macv_d;
     reg [1:0]   hmac_slot_q;
     reg [1:0]   ctl_nb_q;          // bytes of the next word, minus one
     reg         ctl_last_q, ctl_empty_q;
@@ -406,7 +439,9 @@ module crypto_rot_top (
         if (!rst_n) begin
             ctl_nb_q <= 2'd3; ctl_last_q <= 1'b0; ctl_empty_q <= 1'b0;
             ser_q <= 1'b0; ser_iq <= 2'd0; ser_wq <= 32'd0;
-        end else if (zr) begin
+        end else if (zr || hmac_clear_wr) begin
+            // an accepted abort drops the word in flight and its control with
+            // the core, so no operation window outlives the engine
             ctl_nb_q <= 2'd3; ctl_last_q <= 1'b0; ctl_empty_q <= 1'b0;
             ser_q <= 1'b0; ser_iq <= 2'd0;
         end else begin
@@ -507,6 +542,12 @@ module crypto_rot_top (
     // ------------------------------------------------------------------
     reg        drbg_done_s;
     reg [1:0]  drbg_err_s;
+    reg        drbg_gen_s;             // the last accepted command is a generate
+
+    // DRBG_STATUS.BLK_VALID (0012): that generate completed without error.
+    // It gates the DRBG_OUT window, so the block held in drbg_top across a
+    // later command is never readable.
+    wire drbg_blk_ok = drbg_done_s & drbg_gen_s & (drbg_err_s == 2'd0);
 
     wire drbg_ctrl_wr = hit & wr & d_drbg_ctrl;
     wire [1:0]  drbg_cmd  = dat_i[1:0];
@@ -515,10 +556,11 @@ module crypto_rot_top (
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            drbg_done_s <= 1'b0; drbg_err_s <= 2'd0;
+            drbg_done_s <= 1'b0; drbg_err_s <= 2'd0; drbg_gen_s <= 1'b0;
         end else if (zr) begin
-            drbg_done_s <= 1'b0; drbg_err_s <= 2'd0;
+            drbg_done_s <= 1'b0; drbg_err_s <= 2'd0; drbg_gen_s <= 1'b0;
         end else if (drbg_ctrl_wr) begin
+            drbg_gen_s  <= (drbg_cmd == 2'd3);
             drbg_done_s <= drbg_reject;
             drbg_err_s  <= drbg_reject ? 2'd3 : 2'd0;
         end else if (drbg_done) begin
@@ -536,7 +578,7 @@ module crypto_rot_top (
         .busy(drbg_busy), .done(drbg_done), .err(drbg_err),
         .seeded(drbg_seeded), .reseed_required(drbg_reseed_required),
         .alarm_zeroized(drbg_alarm_zeroized),
-        .blk_valid(drbg_blk_valid), .blk_last(), .blk_data(drbg_blk),
+        .blk_valid(), .blk_last(), .blk_data(drbg_blk),
         .trng_clk(trng_clk), .trng_out_data(trng_out_data), .trng_out_valid(trng_out_valid),
         .trng_gated(trng_gated), .trng_startup_done(trng_startup_done), .trng_alarm(trng_alarm),
         .trng_rst_n(trng_rst_n), .trng_out_ready(trng_out_ready),
@@ -651,13 +693,13 @@ module crypto_rot_top (
             7'h48, 7'h49, 7'h4A, 7'h4B: rdata = 32'd0;   // WO
             7'h4C: rdata = 32'd0;                    // WO: reads are class 4
             7'h60: rdata = 32'd0;                    // WO
-            7'h61: rdata = {24'd0, drbg_blk_valid,
+            7'h61: rdata = {24'd0, drbg_blk_ok,
                             drbg_alarm_zeroized, drbg_reseed_required, drbg_seeded,
                             drbg_err_s, drbg_done_s, drbg_busy};
-            7'h62: rdata = drbg_blk[127:96];
-            7'h63: rdata = drbg_blk[95:64];
-            7'h64: rdata = drbg_blk[63:32];
-            7'h65: rdata = drbg_blk[31:0];
+            7'h62: rdata = drbg_blk_ok ? drbg_blk[127:96] : 32'd0;
+            7'h63: rdata = drbg_blk_ok ? drbg_blk[95:64] : 32'd0;
+            7'h64: rdata = drbg_blk_ok ? drbg_blk[63:32] : 32'd0;
+            7'h65: rdata = drbg_blk_ok ? drbg_blk[31:0] : 32'd0;
             default: rdata = 32'd0;                  // undefined: class 1
         endcase
     end

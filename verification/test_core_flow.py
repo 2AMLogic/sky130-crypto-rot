@@ -444,11 +444,11 @@ def test_gate_negctl_synthesizes_original_sources_with_native_define(tmp_path, o
 
 def test_gate_negctl_judges_where_klt_anchors_its_artifacts():
     """A stdin request makes klt anchor its artifacts to the working directory
-    (pinned 0.8.0), so the gate-level control must run from ${OUT}/<where>
-    and judge the helper's CWD-default evidence path. A carried-over absolute
-    path greps a file klt never wrote, the control fails closed, and AC3 cannot
-    pass -- which is exactly what carrying the pre-#175 evidence argument across
-    the #175 merge did."""
+    (verified on klt 0.8.0), so the gate-level control must run from
+    ${OUT}/<where> and judge the helper's CWD-default evidence path. A
+    carried-over absolute path greps a file klt never wrote, the control fails
+    closed, and AC3 cannot pass -- which is exactly what carrying the pre-#175
+    evidence argument across the #175 merge did."""
     body = re.search(r"^core_flow_gate_negctl\(\) \{.*?^\}", TEXT, re.S | re.M).group(0)
     cd = re.search(r'^\s*cd "\$\{OUT\}/\$\{where\}"$', body, re.M)
     call = re.search(r"core_flow_negctl_one (.*?)(?=\n\s*fi)", body, re.S)
@@ -585,6 +585,50 @@ def test_all_three_readers_refuse_an_unsupported_envelope_before_use(tmp_path, b
     done, out = _render(tmp_path, report, GATE_REQUESTS[0])
     assert done.returncode != 0 and "not repo-relative" in done.stderr
     assert not out.exists(), "an envelope the timing path refuses must not render a request"
+
+
+def test_the_freshness_guard_resolves_an_external_netlist_by_run_id(tmp_path):
+    """klt 0.10.0+ reports an output under a git-ignored directory as
+    {"path": null, "scope": "external"} (klayout-tools#9454), and the
+    freshness stage under flow/build/ is git-ignored. The gate and timing
+    readers still refuse that envelope; the guard instead takes the
+    response's run_id -- the one directory under .klt/synthesize/ that run
+    wrote, never a newest-first glob -- and binds the file found there by
+    the response's own netlist_sha256."""
+    run_dir = tmp_path / ".klt/synthesize/run-abc123"
+    run_dir.mkdir(parents=True)
+    netlist = run_dir / "crypto_rot_top_synth.v"
+    netlist.write_text("module m; endmodule\n")
+    report = tmp_path / "synth.json"
+    external = {"path": None, "scope": "external"}
+    report.write_text(json.dumps({
+        "status": "ok", "run_id": "run-abc123", "netlist_path": external,
+        "netlist_sha256": hashlib.sha256(netlist.read_bytes()).hexdigest()}))
+
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode == 0, fresh.stderr
+    assert fresh.stdout.strip() == str(netlist)
+
+    done, dest = _sta_request(tmp_path, report)
+    assert done.returncode != 0 and "not repo-relative" in done.stderr
+    assert not dest.exists()
+
+    report.write_text(json.dumps({"status": "ok", "netlist_path": external}))
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode != 0 and "not repo-relative" in fresh.stderr
+    assert fresh.stdout == "", "external without a run_id names no file"
+
+    report.write_text(json.dumps({
+        "status": "ok", "run_id": "run-abc123", "netlist_path": external,
+        "netlist_sha256": "0" * 64}))
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode != 0 and "netlist_sha256" in fresh.stderr
+    assert fresh.stdout == ""
+
+    report.write_text(json.dumps({
+        "status": "ok", "run_id": "../escape", "netlist_path": external}))
+    fresh = _fresh_resolve(report)
+    assert fresh.returncode != 0 and "not repo-relative" in fresh.stderr
 
 
 def test_a_legacy_string_netlist_path_still_resolves_in_every_reader(tmp_path):

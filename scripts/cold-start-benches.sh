@@ -40,14 +40,27 @@
 # instead; the stub benches still run, and the real-sibling half of the
 # trng-if-sim record is then not covered.
 #
-# Wall time is about 18 minutes, dominated by the SHA-256 million-`a` KAT
-# (1092 s measured for the `klt signoff --attest 9` run that produced the
-# committed envelope, against the 1800 s that command allows).
+# The SHA-256 million-`a` bench dominates wall time. It runs alongside the
+# other cores, which use separate build directories.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
+
+# Keep the lock on an inherited descriptor. If klt kills this shell on a
+# timeout, a running bench still holds the lock until it finishes using
+# the checkout. Keep the lock file in place so retries open the same inode.
+mkdir -p flow/build
+exec 9>>flow/build/cold-start.lock
+python3 - <<'PY'
+import fcntl
+
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit("cold-start benches are still running in this checkout")
+PY
 
 # klayout-tools#5780: yosys's abc pass deadlocks when the temp path is long
 # (yosys-abc's readline wraps the echoed `source' line and the protocol never
@@ -68,13 +81,33 @@ trap 'rm -rf "${COLD_TMP}"' EXIT
 .venv/bin/python verification/check_reuse.py
 .venv/bin/python -m pytest verification/test_check_reuse.py
 
-for core in sha256 aes drbg hmac keyladder crypto_rot_top trng_if; do
-  if [ "${core}" = sha256 ]; then
-    ./verification/rtl/sha256/run.sh --million-a
-  else
-    ./verification/rtl/${core}/run.sh
-  fi
-  ./verification/rtl/${core}/run.sh --negative-control
-done
+# Run only a single command in the background. The main shell dispatches
+# every other bench, so a klt timeout cannot leave a worker dispatching more.
+run_remaining_benches() {
+  for core in aes drbg hmac keyladder crypto_rot_top trng_if; do
+    ./verification/rtl/${core}/run.sh || return
+    ./verification/rtl/${core}/run.sh --negative-control || return
+  done
+  ./verification/formal/run.sh
+}
 
-./verification/formal/run.sh
+./verification/rtl/sha256/run.sh --million-a >"${COLD_TMP}/sha256.log" 2>&1 &
+SHA_PID=$!
+
+# Drain the SHA-256 bench before cleanup, including when a foreground bench
+# fails. Its control runs after the positive bench has released its outputs.
+REMAINING_RC=0
+run_remaining_benches >"${COLD_TMP}/remaining.log" 2>&1 || REMAINING_RC=$?
+SHA_RC=0
+wait "${SHA_PID}" || SHA_RC=$?
+if [ "${SHA_RC}" -eq 0 ]; then
+  ./verification/rtl/sha256/run.sh --negative-control >>"${COLD_TMP}/sha256.log" 2>&1 || SHA_RC=$?
+fi
+if [ "${SHA_RC}" -eq 0 ]; then cat "${COLD_TMP}/sha256.log"; fi
+if [ "${REMAINING_RC}" -eq 0 ]; then cat "${COLD_TMP}/remaining.log"; fi
+if [ "${SHA_RC}" -ne 0 ]; then cat "${COLD_TMP}/sha256.log"; fi
+if [ "${REMAINING_RC}" -ne 0 ]; then cat "${COLD_TMP}/remaining.log"; fi
+if [ "${SHA_RC}" -ne 0 ] || [ "${REMAINING_RC}" -ne 0 ]; then
+  echo "RESULT: cold-start failure (SHA-256=${SHA_RC}, remaining=${REMAINING_RC})" >&2
+  exit 1
+fi
