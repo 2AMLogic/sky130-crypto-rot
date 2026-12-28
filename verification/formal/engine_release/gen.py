@@ -191,8 +191,10 @@ TOP_MUTANTS = {
     # and drives the start in flight (#462)
     "top_b2b.v": (replace,
                   "wire cls3 = (wr & d_aes_ctrl & (aes_busy | aes_req_q))\n"
+                  "              | (wr & d_aes_din & aes_busy)\n"
                   "              | (wr & d_hmac_ctrl & (hmac_busy | hmac_req_q) & ~hmac_clear_only)",
                   "wire cls3 = (wr & d_aes_ctrl & aes_busy)\n"
+                  "              | (wr & d_aes_din & aes_busy)\n"
                   "              | (wr & d_hmac_ctrl & hmac_busy & ~hmac_clear_only)", 1),
 }
 # the block register is written again after the output block
