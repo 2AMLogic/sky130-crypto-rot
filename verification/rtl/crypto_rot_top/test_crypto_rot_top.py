@@ -768,8 +768,8 @@ async def test_kats(dut):
     got, why = await t.aes_run(1, 1, ct1)
     t.check(got == FIPS_PT, f"derived-key decrypt: {why} got={got and got.hex()} want={FIPS_PT.hex()}")
 
-    # ---- HMAC: RFC 4231 cases 1-3 (case 4's 131-byte key is not on the bus;
-    # case 5 is truncated output, also not applicable here) ----
+    # ---- HMAC: RFC 4231 cases 1-3. Case 4 fits the slot and is untested.
+    # Case 5 truncates the tag. Cases 6-7 exceed the bus key slot. ----
     cases = vectorlib.parse_rfc4231(vectorlib.check_provenance("rfc4231.txt"))
     for case in (1, 2, 3):
         key, data, want = cases[case]

@@ -24,7 +24,7 @@ EXPERIMENT = "crypto-rot-top-sim"
 # The inputs OUTSIDE this directory. The tracked files beside this generator
 # are derived by record_lib.own_inputs(), and the shared flow helpers by
 # shared_inputs(); neither is listed here (issues #124, #146).
-INPUTS = (
+BENCH_INPUTS = (
     "rtl/sha256/sha256_core.v",
     "rtl/hmac/hmac_sha256.v",
     "rtl/keyladder/keyladder.v",
@@ -33,15 +33,23 @@ INPUTS = (
     "rtl/trng_if/trng_if.v",
     "rtl/drbg/drbg_top.v",
     "rtl/crypto_rot_top.v",
+    "verification/__init__.py",
+    "verification/model/__init__.py",
     "verification/model/aes.py",
     "verification/model/hmac_sha256.py",
+    "verification/model/sha256.py",
     "verification/model/kdf.py",
     "verification/model/ctr_drbg.py",
     "verification/model/vectorlib.py",
     "verification/vectors/fips197.txt",
+    "verification/vectors/fips197.txt.source.json",
     "verification/vectors/rfc4231.txt",
+    "verification/vectors/rfc4231.txt.source.json",
     "verification/rtl/trng_if/trngmodel.py",
 )
+
+SPEC_ROWS = "manifests/spec-rows.json"
+INPUTS = (*BENCH_INPUTS, SPEC_ROWS)
 
 # Which test covers which ratified spec row (issue #296). Keys are the
 # testcases of test_crypto_rot_top.py; values are row ids in
@@ -71,7 +79,7 @@ ROW_NOTES = {
     "1.4": "single-block ECB through the bus (FIPS 197); the SP 800-38A F.1 multi-block vectors are the aes core bench's row",
     "2.1": "through HMAC-SHA-256 only (RFC 4231 + model cross-checks); the direct FIPS 180-4 digests and the million-`a` are the sha256 core bench's row",
     "2.3": "empty, partial-final-word and multi-word messages exercise the hardware padding path; the 55/56/63/64/119 boundary sweep is the sha256 core bench's row",
-    "2.4": "RFC 4231 cases 1-3 only (case 4's 131-byte key is not bus-reachable in v1, 0009; cases 6-7 not run here)",
+    "2.4": "RFC 4231 cases 1-3 only. Case 4 fits the 32-byte bus key slot and is untested here. Case 5 requires a truncated tag, and cases 6-7 use 131-byte keys that exceed the slot",
     "2.5": "the TB half only (bus keys enter through the write-only KEY_LOAD window); the never-on-the-bus half is FORMAL P-3/P-5",
     "3.1": "the TB half only (root-key derivations match the model); FORMAL P-1 is the sibling's",
     "3.6": "the TB half only (no read path found); FORMAL P-1/P-2 are the sibling's",
@@ -79,7 +87,7 @@ ROW_NOTES = {
 }
 GAP_NOTES = {
     "1.6": "the 11-cycle count is measured in the aes core bench; this suite polls DONE and makes no cycle claim",
-    "2.2": "the 32-bit byte counter and the boundary-length sweep are the sha256 core bench's row; this suite's messages are at most 24 bytes",
+    "2.2": "the 32-bit byte counter and the boundary-length sweep are the sha256 core bench's row; RFC 4231 case 3 exercises a 50-byte HMAC message through the bus",
     "2.6": "the 65-cycle count is measured in the sha256 core bench",
     "4.4": "the 2^16 reseed interval is the drbg core bench's row (and FORMAL P-8); this suite checks only the v1 GEN_BITS <= 128 cap (0009), narrower than the row's 1024 bits",
     "4.7": "a wording constraint, not a testable row: the spec names no verification method, and the Claim above uses the sanctioned seeding wording",
@@ -104,7 +112,7 @@ def fv_extra_check(out_dir):
 
     ok, text, data = fv_report.verify_run(out_dir)
     sim = json.loads((Path(out_dir) / "sim.json").read_text())
-    spec = json.loads((REPO / "manifests/spec-rows.json").read_text())
+    spec = json.loads((REPO / SPEC_ROWS).read_text())
     rows = {r["id"]: r["item"] for r in spec["rows"]}
     problems = []
     if spec.get("status") != "ratified":
@@ -149,7 +157,7 @@ def fv_extra_check(out_dir):
 def body(ctx) -> str:
     sim, syn = ctx.sim, ctx.syn
     args = ctx.args
-    return f"""- **Claim**: `rtl/crypto_rot_top.v` -- the top level integrating `rtl/aes/aes_core.v`, `rtl/hmac/hmac_sha256.v`, `rtl/keyladder/keyladder.v` and `rtl/drbg/drbg_top.v` (which embeds `trng_if`) behind the ratified register bus (0005) and register map (0009) -- runs the published AES and HMAC known-answer vectors end to end through the bus with slot keys (FIPS 197 both directions with the vector key loaded into a slot; RFC 4231 cases 1-3 with the case key loaded; case 4's 131-byte key is not bus-reachable in v1 and case 5 is truncated output, both out of scope by 0009), derives slot keys that match `verification/model/kdf.py` and produces DRBG output that matches `verification/model/ctr_drbg.py` seeded from the sibling stub's words; refuses every access class 0009 makes a violation (undefined address, write to a read-only register, write while the addressed engine is busy -- `AES_DIN` included, with the `HMAC_CTRL` `CLEAR` abort exempt whatever `SLOT` holds -- and read of a write-only location) with `err_o`, a zero read value, the `FAULT_CLS` bit and the ERROR pending bit; escalates (zeroize + `FAULT_ZEROIZED`) on a second violation within one operation and on any violation during key load, an operation being the span decision record 0013 fixes, so a violation in the first cycle after one is a first violation; and performs every `target-spec.md` section 5 zeroize event (software `ZEROIZE`, synchronized TRNG alarm through `ALARM_ZEROIZED` and its recovery at the source, TRNG `gated` to `RESEED_REQUIRED` with keys kept, reset, and zeroize during an in-flight AES operation). The lifecycle FSM (`STATUS.STATE`), `ZCAUSE`, `FAULT_CLS`, sticky `IRQ_PEND` with the single mask and level `irq_o`, the DENY paths (a denied start runs no block) and the GEN_BITS > 128 refusal (ERR=3 without starting) are all checked. A correctness claim for this block's simulated behaviour only; it is not a key-isolation proof (the FORMAL sibling is #46's second child) and makes no side-channel, timing, entropy or certification claim (0008).
+    return f"""- **Claim**: `rtl/crypto_rot_top.v` -- the top level integrating `rtl/aes/aes_core.v`, `rtl/hmac/hmac_sha256.v`, `rtl/keyladder/keyladder.v` and `rtl/drbg/drbg_top.v` (which embeds `trng_if`) behind the ratified register bus (0005) and register map (0009) -- runs the published AES and HMAC known-answer vectors end to end through the bus with slot keys (FIPS 197 both directions with the vector key loaded into a slot; RFC 4231 cases 1-3 with the case key loaded; case 4's 25-byte key fits the v1 bus slot and remains untested here, case 5 requires a truncated tag, and cases 6-7 exceed the slot), derives slot keys that match `verification/model/kdf.py` and produces DRBG output that matches `verification/model/ctr_drbg.py` seeded from the sibling stub's words; refuses every access class 0009 makes a violation (undefined address, write to a read-only register, write while the addressed engine is busy -- `AES_DIN` included, with the `HMAC_CTRL` `CLEAR` abort exempt whatever `SLOT` holds -- and read of a write-only location) with `err_o`, a zero read value, the `FAULT_CLS` bit and the ERROR pending bit; escalates (zeroize + `FAULT_ZEROIZED`) on a second violation within one operation and on any violation during key load, an operation being the span decision record 0013 fixes, so a violation in the first cycle after one is a first violation; and performs every `target-spec.md` section 5 zeroize event (software `ZEROIZE`, synchronized TRNG alarm through `ALARM_ZEROIZED` and its recovery at the source, TRNG `gated` to `RESEED_REQUIRED` with keys kept, reset, and zeroize during an in-flight AES operation). The lifecycle FSM (`STATUS.STATE`), `ZCAUSE`, `FAULT_CLS`, sticky `IRQ_PEND` with the single mask and level `irq_o`, the DENY paths (a denied start runs no block) and the GEN_BITS > 128 refusal (ERR=3 without starting) are all checked. A correctness claim for this block's simulated behaviour only; it is not a key-isolation proof (the FORMAL sibling is #46's second child) and makes no side-channel, timing, entropy or certification claim (0008).
 - **Design provenance**: RTL, pre-synthesis simulation (Icarus); the synthesis figure is the `klt synthesize` output for the same sources. No gate-level simulation was run.
 - **Run configuration**: `./scripts/setup-env.sh` then `./verification/rtl/crypto_rot_top/run.sh --record`. Simulation: `klt functional-verification verification/rtl/crypto_rot_top/sim-request.json` (engine icarus, `random_seed` 1). Synthesis: `klt synthesize verification/rtl/crypto_rot_top/synth-request.json --pdk sky130A --pdk-root {args.pdk_root}`, liberty corner `tt_025C_1v80`, single corner, pre-P&R, cell area only, no clock target. No STA was run.
 - **Statistical convention**: deterministic; zero-mismatch pass/fail. The bench drives the bus only (no hierarchical DUT access); the sibling pins come from the port-protocol stub `verification/rtl/trng_if/trngmodel.py` (40:1 clock ratio), as for the `drbg_top` bench. Golden values: the committed, provenance-checked FIPS 197 and RFC 4231 vector files for the published KATs; `verification/model/` for the derived-key AES/HMAC cross-checks and the DRBG (whose seed words are the stub's, so the model is seeded with exactly what the block saw). Key-adjacent readback is a directed sweep of all 128 word addresses against the set of 32-bit words of the root key, every slot key (derived and loaded), the seed words and the DRBG `Key`/`V` from the model. Negative controls: `./verification/rtl/crypto_rot_top/run.sh --negative-control` builds four variants and the bench fails on each: `TOP_NEG_ZEROIZE` (the zeroize level no longer reaches the key ladder), `TOP_NEG_FAULT` (an undefined-address access no longer records `FAULT_CLS` bit 0), `KL_NEG_ZEROIZE` (the ladder's own control: slot 3 omitted from zeroize) and `TOP_NEG_IRQ_STICKY` (a register write on an event cycle swallows the event again: `IRQ_PEND`/`ZCAUSE` lose set dominance and the directed `test_irq_sticky` fails).

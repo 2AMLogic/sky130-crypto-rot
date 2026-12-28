@@ -118,14 +118,14 @@ npm run check:ci      # everything above
 On PRs that touch `rtl/` or `verification/`, the `verify` job also provisions
 `.venv` and runs the benches, negative controls and SymbiYosys tasks, and the
 `netlist-freshness` job re-synthesizes the committed crypto_rot_top netlist
-from the RTL and byte-compares it (issue #88); the `fv-report-freshness` job
-re-hashes the committed crypto_rot_top functional-verification report against
-its envelope (issue #296). Locally:
+from the RTL and byte-compares it (issue #88). The `fv-report-freshness` job
+checks the report's native klt provenance and verifies its input envelope
+(issue #296). Run the same checks locally with these commands.
 
 ```
 ./scripts/setup-env.sh --tools-only && ./scripts/ci-verify.sh   # what the verify job runs
 ./scripts/setup-env.sh && ./verification/rtl/crypto_rot_top/netlist/check-fresh.sh   # exit 0 fresh, 3 stale
-python3 verification/rtl/crypto_rot_top/fv_report.py check # exit 0 fresh, 3 stale
+.venv/bin/python3 verification/rtl/crypto_rot_top/fv_report.py check # exit 0 fresh, 3 stale
 ```
 
 The PDK-heavy legs stay local (`./scripts/setup-env.sh` provisions `.venv`,

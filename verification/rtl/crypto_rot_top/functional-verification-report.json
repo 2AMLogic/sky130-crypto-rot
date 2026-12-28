@@ -13,79 +13,79 @@
       "name": "test_status_regs",
       "status": "passed",
       "sim_time_ns": 2970.0,
-      "real_time_s": 0.046
+      "real_time_s": 0.024
     },
     {
       "name": "test_irq_sticky",
       "status": "passed",
       "sim_time_ns": 9070.0,
-      "real_time_s": 0.066
+      "real_time_s": 0.04
     },
     {
       "name": "test_kats",
       "status": "passed",
       "sim_time_ns": 169270.0,
-      "real_time_s": 2.773
+      "real_time_s": 2.309
     },
     {
       "name": "test_aes_done",
       "status": "passed",
       "sim_time_ns": 11910.0,
-      "real_time_s": 0.12
+      "real_time_s": 0.198
     },
     {
       "name": "test_aes_din_gate",
       "status": "passed",
       "sim_time_ns": 107530.00000000003,
-      "real_time_s": 1.259
+      "real_time_s": 1.497
     },
     {
       "name": "test_aes_consecutive_start",
       "status": "passed",
       "sim_time_ns": 63450.0,
-      "real_time_s": 0.569
+      "real_time_s": 0.619
     },
     {
       "name": "test_hmac_consecutive_start",
       "status": "passed",
       "sim_time_ns": 118270.0,
-      "real_time_s": 1.098
+      "real_time_s": 1.109
     },
     {
       "name": "test_hmac_abort",
       "status": "passed",
       "sim_time_ns": 141830.0,
-      "real_time_s": 1.318
+      "real_time_s": 1.256
     },
     {
       "name": "test_escalation_window",
       "status": "passed",
       "sim_time_ns": 54750.0,
-      "real_time_s": 0.587
+      "real_time_s": 0.613
     },
     {
       "name": "test_drbg",
       "status": "passed",
       "sim_time_ns": 82590.0,
-      "real_time_s": 0.907
+      "real_time_s": 0.889
     },
     {
       "name": "test_zeroize",
       "status": "passed",
       "sim_time_ns": 184810.0,
-      "real_time_s": 2.149
+      "real_time_s": 1.96
     },
     {
       "name": "test_escalation",
       "status": "passed",
       "sim_time_ns": 149709.99999999988,
-      "real_time_s": 1.69
+      "real_time_s": 1.758
     },
     {
       "name": "test_key_readback",
       "status": "passed",
       "sim_time_ns": 59290.0,
-      "real_time_s": 0.633
+      "real_time_s": 0.82
     }
   ],
   "coverage": null,
@@ -98,12 +98,12 @@
     "results_xml": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/results_icarus.xml",
       "scope": "repo",
-      "sha256": "sha256:9e98f62c009a776c3b19edca509789739faac11fcc1e6d6f271d6a80f00957ac"
+      "sha256": "sha256:63222a5f28073b2ed81b8af9214c06370a70cb49f0616bcd261dd06d32dcde97"
     },
     "test_log": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/test_icarus.log",
       "scope": "repo",
-      "sha256": "sha256:336b08509a52383f9082b8d7e6133f5ace7e8b69b60dbd4bb3fe3a0608efba4c"
+      "sha256": "sha256:d677e0ba777285ef0116dd204706426ec4d9facdcc27a9eaf732268241aea653"
     },
     "build_log": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/build_icarus.log",

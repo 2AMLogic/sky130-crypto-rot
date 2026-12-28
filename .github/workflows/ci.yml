@@ -156,8 +156,8 @@ jobs:
       - if: steps.changed.outputs.run == 'true'
         run: ./verification/rtl/crypto_rot_top/netlist/check-fresh.sh
 
-  # Check the report, request, HDL, cocotb module and golden inputs with
-  # Python's standard library. Exit 3 indicates the report needs a new run.
+  # Use pinned klt to check the report's request and HDL provenance.
+  # The envelope also covers the cocotb module and golden inputs.
   fv-report-freshness:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -180,4 +180,10 @@ jobs:
         with:
           python-version: "3.13"
       - if: steps.changed.outputs.run == 'true'
+        run: |
+          pin="$(python3 -c 'from verification.check_pins import record_lib; print(record_lib.pin("KLT_VERSION"))')"
+          python3 -m pip install "klayout-tools==$pin" pytest
+      - if: steps.changed.outputs.run == 'true'
         run: python3 verification/rtl/crypto_rot_top/fv_report.py check
+      - if: steps.changed.outputs.run == 'true'
+        run: python3 -m pytest verification/test_fv_report.py

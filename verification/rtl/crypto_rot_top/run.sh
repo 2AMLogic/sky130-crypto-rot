@@ -45,8 +45,9 @@ if [ "${NEG}" = 1 ]; then
   exit 0
 fi
 
+# Capture the Python and vector inputs before klt starts. The native report
+# provenance covers the request and HDL, and sync verifies the full snapshot.
+FV_INPUTS="$(python3 "${HERE}/fv_report.py" snapshot)"
 core_flow_sim
-# Refresh the report and its input hashes after a passing simulation.
-# sync leaves an already matching report in place on repeat runs.
-python3 "${HERE}/fv_report.py" sync "${OUT}/sim.json"
+python3 "${HERE}/fv_report.py" sync "${OUT}/sim.json" --inputs "${FV_INPUTS}"
 core_flow_finish "${SIM_ONLY}" "${RECORD}"

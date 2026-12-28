@@ -1,8 +1,8 @@
 {
   "schema": "sky130-crypto-rot.fv-report-envelope/1",
   "report": "functional-verification-report.json",
-  "report_sha256": "sha256:4fb5c4f23eef4c9c495bfe2b120bc2aa39471a4381e96c618ca28d6e0d9e19bb",
-  "raw_report_sha256": "sha256:4fb5c4f23eef4c9c495bfe2b120bc2aa39471a4381e96c618ca28d6e0d9e19bb",
+  "report_sha256": "sha256:360b16367219a7e799d998f26be623b3df6a4d4d3dcb98c2a6bf96d98b9b3f7a",
+  "raw_report_sha256": "sha256:360b16367219a7e799d998f26be623b3df6a4d4d3dcb98c2a6bf96d98b9b3f7a",
   "normalized_fields": [],
   "klt_version": "0.10.9",
   "engine_version": "13.0",
@@ -41,6 +41,14 @@
       "content_hash": "sha256:dd167dd3c18295d8804dd209110acc316c71ee0371b34f5b58ec5caef99553b6"
     },
     {
+      "path": "verification/__init__.py",
+      "content_hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "verification/model/__init__.py",
+      "content_hash": "sha256:f667604d46a3d500a2b050c38b8f8713c031215c6c44c06d97662ffd123ed120"
+    },
+    {
       "path": "verification/model/aes.py",
       "content_hash": "sha256:1dd6381d75fd067558c3bdbbda5adeb586ddc0321277b8548a8c8dd7346421c0"
     },
@@ -57,6 +65,10 @@
       "content_hash": "sha256:b58220fbd3de5f51871d0a11213124affb790c5f3a92b9646bc819801bd78788"
     },
     {
+      "path": "verification/model/sha256.py",
+      "content_hash": "sha256:ccda25566a7a49ad8d71a71e7b3ec162f5aee1723d115c30685f4e6065ceead7"
+    },
+    {
       "path": "verification/model/vectorlib.py",
       "content_hash": "sha256:d59ec9eea1beff374f7e7f26ffe1fc1fcdca1b7031acdd3bb72b298e52e8b194"
     },
@@ -70,7 +82,7 @@
     },
     {
       "path": "verification/rtl/crypto_rot_top/test_crypto_rot_top.py",
-      "content_hash": "sha256:0c0c3883ae15de2992b23932740f99a02a9daf90ab97e29c116d6b0174ff8ff4"
+      "content_hash": "sha256:13bdb18c54e5ea5e81ecc28fc216c1958e3d4be23261744d7d77020839c4ec35"
     },
     {
       "path": "verification/rtl/trng_if/trngmodel.py",
@@ -81,8 +93,16 @@
       "content_hash": "sha256:a4101ff7ba68b14d863b257e03ea205133fac5088013e56a4347837963fea846"
     },
     {
+      "path": "verification/vectors/fips197.txt.source.json",
+      "content_hash": "sha256:ea63035251b7e0bb0c61c35f480833740d9051dab4e64b2b6cbf65707547479d"
+    },
+    {
       "path": "verification/vectors/rfc4231.txt",
       "content_hash": "sha256:72178527ce93500e730bc8eb182b857e583096d652b64ece0879c52ba1df973b"
+    },
+    {
+      "path": "verification/vectors/rfc4231.txt.source.json",
+      "content_hash": "sha256:b6ca98c437bd1b035fcf2cf41d71b69e628c803cf8f3efcbc1d3a268af5634f8"
     }
   ]
 }
