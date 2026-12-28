@@ -1,0 +1,108 @@
+{
+  "schema": "sky130-crypto-rot.fv-report-envelope/1",
+  "report": "functional-verification-report.json",
+  "report_sha256": "sha256:360b16367219a7e799d998f26be623b3df6a4d4d3dcb98c2a6bf96d98b9b3f7a",
+  "raw_report_sha256": "sha256:360b16367219a7e799d998f26be623b3df6a4d4d3dcb98c2a6bf96d98b9b3f7a",
+  "normalized_fields": [],
+  "klt_version": "0.10.9",
+  "engine_version": "13.0",
+  "cocotb_version": "2.1.0",
+  "inputs": [
+    {
+      "path": "rtl/aes/aes_core.v",
+      "content_hash": "sha256:ddafbfc1c40aeea17210b4552177ebb6aaec9938ffb0725483244b18a6955790"
+    },
+    {
+      "path": "rtl/crypto_rot_top.v",
+      "content_hash": "sha256:5ea36668d902362ec3aa00503503fc989fd5a0ee6d8801baf5dbc1e708b45b0d"
+    },
+    {
+      "path": "rtl/drbg/ctr_drbg.v",
+      "content_hash": "sha256:90d5046e948be6965c5f58b996b4ecad8495c325751ff6951165bbf5d741e321"
+    },
+    {
+      "path": "rtl/drbg/drbg_top.v",
+      "content_hash": "sha256:6ddcaee88ee40a68081568e168d8329a0901809efefb6f8d37f7db41a1f2e595"
+    },
+    {
+      "path": "rtl/hmac/hmac_sha256.v",
+      "content_hash": "sha256:d1ff3c5117fe617af13453484ee084701fad63f50fbb7d821c827a929f971702"
+    },
+    {
+      "path": "rtl/keyladder/keyladder.v",
+      "content_hash": "sha256:955e7634d8e6fce5eaf7861fc18df6149972d8671cea808d1826fbce598120a7"
+    },
+    {
+      "path": "rtl/sha256/sha256_core.v",
+      "content_hash": "sha256:33d341a467c548b6c52f757d1fd1503a6aa84b92f71ba7f5017dc905cb56f29c"
+    },
+    {
+      "path": "rtl/trng_if/trng_if.v",
+      "content_hash": "sha256:dd167dd3c18295d8804dd209110acc316c71ee0371b34f5b58ec5caef99553b6"
+    },
+    {
+      "path": "verification/__init__.py",
+      "content_hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "verification/model/__init__.py",
+      "content_hash": "sha256:f667604d46a3d500a2b050c38b8f8713c031215c6c44c06d97662ffd123ed120"
+    },
+    {
+      "path": "verification/model/aes.py",
+      "content_hash": "sha256:1dd6381d75fd067558c3bdbbda5adeb586ddc0321277b8548a8c8dd7346421c0"
+    },
+    {
+      "path": "verification/model/ctr_drbg.py",
+      "content_hash": "sha256:c400deb3c1846c95020b30a477c78395ace0c5295e772cea065b60f9151f5786"
+    },
+    {
+      "path": "verification/model/hmac_sha256.py",
+      "content_hash": "sha256:d778ac5e62abace0e7cb5d5167996df5bd8352f46e1de0bf90f0e0a7bb37d6b9"
+    },
+    {
+      "path": "verification/model/kdf.py",
+      "content_hash": "sha256:b58220fbd3de5f51871d0a11213124affb790c5f3a92b9646bc819801bd78788"
+    },
+    {
+      "path": "verification/model/sha256.py",
+      "content_hash": "sha256:ccda25566a7a49ad8d71a71e7b3ec162f5aee1723d115c30685f4e6065ceead7"
+    },
+    {
+      "path": "verification/model/vectorlib.py",
+      "content_hash": "sha256:d59ec9eea1beff374f7e7f26ffe1fc1fcdca1b7031acdd3bb72b298e52e8b194"
+    },
+    {
+      "path": "verification/rtl/crypto_rot_top/sim-request.json",
+      "content_hash": "sha256:e769a90e497969247839043f5ccbd82d45dc3bf9469ada2f87d04bcb58c080b8"
+    },
+    {
+      "path": "verification/rtl/crypto_rot_top/tb_top.v",
+      "content_hash": "sha256:0b774a87e3f4b3f4c867961f4be6993467bd1869938e75d672c70bb28ec5884a"
+    },
+    {
+      "path": "verification/rtl/crypto_rot_top/test_crypto_rot_top.py",
+      "content_hash": "sha256:13bdb18c54e5ea5e81ecc28fc216c1958e3d4be23261744d7d77020839c4ec35"
+    },
+    {
+      "path": "verification/rtl/trng_if/trngmodel.py",
+      "content_hash": "sha256:68534a4fec42ca5bdecbba50dbc1b8fe7530c3321bb555796e3b949d95e7fd09"
+    },
+    {
+      "path": "verification/vectors/fips197.txt",
+      "content_hash": "sha256:a4101ff7ba68b14d863b257e03ea205133fac5088013e56a4347837963fea846"
+    },
+    {
+      "path": "verification/vectors/fips197.txt.source.json",
+      "content_hash": "sha256:ea63035251b7e0bb0c61c35f480833740d9051dab4e64b2b6cbf65707547479d"
+    },
+    {
+      "path": "verification/vectors/rfc4231.txt",
+      "content_hash": "sha256:72178527ce93500e730bc8eb182b857e583096d652b64ece0879c52ba1df973b"
+    },
+    {
+      "path": "verification/vectors/rfc4231.txt.source.json",
+      "content_hash": "sha256:b6ca98c437bd1b035fcf2cf41d71b69e628c803cf8f3efcbc1d3a268af5634f8"
+    }
+  ]
+}

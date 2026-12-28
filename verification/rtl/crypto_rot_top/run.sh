@@ -6,10 +6,15 @@
 #
 #   ./scripts/setup-env.sh                              # once: .venv, pinned yosys, PDK
 #   ./verification/rtl/crypto_rot_top/run.sh            # cocotb + Icarus, then klt synthesize
+#                                                       # (also refreshes the committed
+#                                                       # functional-verification report,
+#                                                       # issue #296: fv_report.py sync)
 #   ./verification/rtl/crypto_rot_top/run.sh --record   # same, then write a record under
 #                                                       # verification/records/crypto-rot-top-sim/records/
 #   ./verification/rtl/crypto_rot_top/run.sh --sim-only # simulation only: stop before synthesis
-#                                                       # (what scripts/ci-verify.sh runs)
+#                                                       # (what scripts/ci-verify.sh runs; the
+#                                                       # cheapest way to regenerate the
+#                                                       # committed fv report on drift)
 #   ./verification/rtl/crypto_rot_top/run.sh --negative-control
 #                                                       # four controls (top zeroize disconnected,
 #                                                       # class-1 fault unrecorded, ladder slot omitted
@@ -40,5 +45,9 @@ if [ "${NEG}" = 1 ]; then
   exit 0
 fi
 
+# Capture the Python and vector inputs before klt starts. The native report
+# provenance covers the request and HDL, and sync verifies the full snapshot.
+FV_INPUTS="$(python3 "${HERE}/fv_report.py" snapshot)"
 core_flow_sim
+python3 "${HERE}/fv_report.py" sync "${OUT}/sim.json" --inputs "${FV_INPUTS}"
 core_flow_finish "${SIM_ONLY}" "${RECORD}"
