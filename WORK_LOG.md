@@ -9,6 +9,11 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-28
+
+- **PR #298**: verification: commit the crypto_rot_top functional-verification report with a freshness envelope and spec-row coverage
+- **Issue #296** (closed): T1 item 5, functional half: commit the klt functional-verification JSON report for the top-level suite (needs no layout)
+
 ### 2026-12-26
 
 - **PR #460**: Gate AES_DIN on AES busy, bound the escalation window by the operation, and fix the CLEAR exemption (#449)
