@@ -221,10 +221,10 @@ ABSTRACT = {
     "sha256_core": [
         ("    wire [31:0] w_new = sg1 + w9 + sg0 + w0;\n",
          "    (* anyseq *) wire [31:0] w_new;\n"),
-        ("    wire [31:0] t1  = h + bs1 + ch + kconst(t) + w0;\n",
-         "    (* anyseq *) wire [31:0] t1;\n"),
-        ("    wire [31:0] t2  = bs0 + maj;\n",
-         "    (* anyseq *) wire [31:0] t2;\n"),
+        ("    wire [31:0] a_new = ksadd(rb[63:32], rb[31:0]);\n",
+         "    (* anyseq *) wire [31:0] a_new;\n"),
+        ("    wire [31:0] e_new = ksadd(re[63:32], re[31:0]);\n",
+         "    (* anyseq *) wire [31:0] e_new;\n"),
         ("    wire [255:0] sum = {\n"
          "        hh[255:224] + a, hh[223:192] + b, hh[191:160] + c, hh[159:128] + d,\n"
          "        hh[127:96]  + e, hh[95:64]   + f, hh[63:32]    + g, hh[31:0]    + h\n"
