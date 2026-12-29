@@ -1,14 +1,12 @@
 # p1.sby -- P-1 at the bus of rtl/crypto_rot_top.v (issue #488). Sources are
 # staged by gen.py.
 #   p1          the two-copy check, BMC + k-induction (miter.v)
-#   p1_bmc      the same, plain BMC past the spec's ~70-cycle operation
 #   cover       non-vacuity of the two-copy setup
 #   tie_*       each tied signal on the real module (tie.v)
 #   neg_*       a planted defect that must make the matching property fail
 # Every signal tied across the two copies is one `connect` line below.
 [tasks]
 p1 miter prove
-p1_bmc miter bmc
 cover miter cov
 cover_root miter wit
 tie_aes prove
@@ -22,8 +20,6 @@ neg_tie_hmac hm long
 [options]
 prove: mode prove
 prove: depth 6
-bmc: mode bmc
-bmc: depth 80
 cov: mode cover
 cov: depth 30
 wit: mode cover
@@ -38,7 +34,6 @@ smtbmc z3
 
 [script]
 p1: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
-p1_bmc: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
 cover: read_verilog -formal -sv -DP1_COVER aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
 cover_root: read_verilog -formal -sv -DP1_COVER -DP1_WITNESS aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
 neg_leak_status: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakstatus.v keyladder_f.v miter.v

@@ -3,9 +3,8 @@
 (issue #488).
 
 Reads the SymbiYosys work directories under --stage. Fails (exit 1) unless every
-task meets its EXPECT row: proofs PASS in `mode prove` (BMC + k-induction), the
-plain BMC PASSes at its depth, the cover task reaches every cover statement of
-miter.v, each negative control FAILS with a trace on the named assertions only,
+task meets its EXPECT row: proofs PASS in `mode prove` (BMC + k-induction), each
+cover task reaches every cover statement of its block of miter.v, each negative control FAILS with a trace on the named assertions only,
 the state list is complete and p1.sby's task list is EXPECT's.
 
 With no --check-only it also writes an append-only record under
@@ -52,7 +51,6 @@ INPUTS = (
 EXPECT = {
     "p1": ("PASS", "prove", (), "the two-copy check: `dat_o` (outside the exception), `ack_o`, `err_o`, "
                                 "`irq_o`, non-key state and engine control inputs are equal"),
-    "p1_bmc": ("PASS", "bmc", (), "the same assertions, plain BMC past the spec's ~70-cycle operation"),
     "cover": ("PASS", "cover", (), "non-vacuity of the two-copy setup, free bus"),
     "cover_root": ("PASS", "cover", (), "non-vacuity with a root-derived slot; directed bus inputs"),
     "tie_aes": ("PASS", "prove", (), "`aes_core`: `busy`, `done` do not depend on key or block"),
@@ -227,7 +225,7 @@ Each tie check assumes equal control inputs; `miter.v` asserts them (`p1_eng`: t
 
 ## Depth
 
-`p1` closes by induction because the compared non-key state (`p1_state`) is inductive with abstract engines: no unrolling to an operation's length is needed. `p1_bmc` also runs to depth {by_task['p1_bmc']['depth']}, past the ~70 cycles of the spec's P-1 row. The abstract engines can finish in any number of cycles, including the real ones.
+The BMC depth actually unrolled from reset is **{by_task['p1']['depth']}**, the base case of `p1`, which is below the ~70 cycles of the spec's P-1 row. The k-induction step then closes, so the assertions hold at every depth of this model: the compared non-key state (`p1_state`) is equal again after any cycle that starts with it equal, whatever the engines do, and no unrolling to an operation's length is needed. A plain BMC to depth 80 was tried and dropped: it adds nothing to the induction and did not get past step 15 in about 9 minutes on a loaded host. The abstract engines can finish in any number of cycles, including the real ones. The covers do run past 70 cycles (`cover_root`).
 
 ## Limits
 
