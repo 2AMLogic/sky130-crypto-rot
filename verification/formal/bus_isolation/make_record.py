@@ -59,6 +59,8 @@ EXPECT = {
                                       "or data"),
     "tie_drbg": ("PASS", "prove", (), "`drbg_top` + `ctr_drbg`: its tied flags do not depend on seed or "
                                       "AES blocks"),
+    "read_only": ("FAIL", "bmc", ("p1_dat",), "the exception as #488 words it (`dat_o` differs on window "
+                                              "**reads** only): does not hold"),
     "neg_leak_status": ("FAIL", "bmc", ("p1_dat",), "planted leak: a slot bit ORed into `STATUS.FAULT`"),
     "neg_leak_irq": ("FAIL", "bmc", ("p1_irq",), "planted leak: a slot bit ORed into `irq_o`"),
     "neg_tie_hmac": ("FAIL", "bmc", ("tie_hmac_in_ready", "tie_hmac_core_in", "tie_inv"),
@@ -179,9 +181,13 @@ def main() -> int:
     by_task = {r["task"]: r for r in runs}
     tied = ", ".join(f"`{name}`" for name in ties())
 
-    body = f"""- **Claim**: P-1 at the bus of `rtl/crypto_rot_top.v` (#488): two copies from the same reset, with the same control inputs and bus accesses and different key values, show the same `ack_o`, `err_o` and `irq_o` in every cycle and the same `dat_o` except on the result windows of record 0009. Proven by k-induction (k = {by_task['p1']['depth']}), so for every cycle count, **over abstract engine models and under the ties listed below**. **RTL only, not a netlist proof.** No security, certification or side-channel claim.
+    body = f"""- **Claim**: P-1 at the bus of `rtl/crypto_rot_top.v` (#488): two copies from the same reset, with the same control inputs and bus accesses and different key values, show the same `ack_o`, `err_o` and `irq_o` in every compared cycle (see Startup) and the same `dat_o` except on reads of, and idle cycles addressing, the result windows of record 0009. **The narrower requirement of #488, `dat_o` differing on window reads only, does NOT hold** (task `read_only`), so #488 is not met in full. Proven by k-induction (k = {by_task['p1']['depth']}), so for every cycle count, **over abstract engine models and under the ties listed below**. **RTL only, not a netlist proof.** No security, certification or side-channel claim.
 - **Design provenance**: RTL, read by the pinned Yosys at the revision above. No file under `rtl/` is edited; `gen.py` splices observation ports into scratch copies under `flow/build/`, and builds each mutant from a scratch copy.
-- **Run configuration** ({{timestamp}}): `./scripts/setup-env.sh --tools-only` then `./verification/formal/bus_isolation/run.sh --record`; engine `smtbmc z3`, two tasks at a time. Inputs are free except in `cover_root`, which fixes the bus.
+- **Run configuration** ({{timestamp}}): `./scripts/setup-env.sh --tools-only` then `./verification/formal/bus_isolation/run.sh --record`; engine `smtbmc z3`, two tasks at a time. After startup, inputs are free apart from the assumptions below; `cover_root` also fixes the bus.
+
+## Startup: what is observed
+
+`miter.v` assumes `rst_n` low in the first four cycles (steps 0-3) from an arbitrary initial state. All six assertions are enabled from the fifth cycle (step 4) and stay enabled, later resets included. Nothing is claimed about the outputs in steps 0-3.
 
 ## Task results
 
@@ -202,10 +208,12 @@ def main() -> int:
 
 ## The exception (the whole of it)
 
-`dat_o` is not compared in two cases, both at word addresses 0x16-0x19 (`AES_DOUT`), 0x28-0x2F (`HMAC_MAC`) and 0x62-0x65 (`DRBG_OUT`):
+In `p1`, `dat_o` is not compared in two cases, both at word addresses 0x16-0x19 (`AES_DOUT`), 0x28-0x2F (`HMAC_MAC`) and 0x62-0x65 (`DRBG_OUT`):
 
 1. a read: `cyc_i & stb_i & !we_i` with `adr_i[15:7] == 0`;
 2. no access selected (`!(cyc_i & stb_i)`) with `adr_i[6:0]` in a window. The read mux follows `adr_i` without a selected access, so the window word is on `dat_o` then, although nothing is transferred.
+
+Case 2 is wider than #488 allows. Task `read_only` removes it and fails on `p1_dat` (counterexample step in the table): with no access selected, `dat_o` differs between the copies in a window word. Whether to gate the read mux in the RTL or to revise the requirement is not decided here.
 
 `ack_o`, `err_o` and `irq_o` are never excepted. Writes to a window address and selected accesses with `adr_i[15:7]` nonzero are compared.
 
@@ -217,7 +225,8 @@ The engines are the P-4 stand-ins (`../engine_release/*_abstract.v`): every outp
 |---|---|
 | `u_aes` `busy`, `done` | `tie_aes`, on `aes_core` with its real control and its four round-function results free (the P-4 shell) |
 | `u_hmac` `in_ready`, `mac_valid`, `busy`; `u_kdf.prf` `in_ready`, `mac_valid` | `tie_hmac`, on the real `hmac_sha256` sequencer with `key_long` = 0 and `key_len` = 32 as at both instances; its hash core's `in_ready` and `digest_valid` are tied, and `tie_sha` checks those on the real `sha256_core` |
-| `u_drbg` `busy`, `done`, `err`, `seeded`, `reseed_required`, `alarm_zeroized` | `tie_drbg`, on the real `drbg_top` and `ctr_drbg`. `err` is checked only while `done` is high: it has no reset, and the top reads it only with `done` |
+| `u_drbg` `busy`, `done`, `seeded`, `reseed_required`, `alarm_zeroized` | `tie_drbg`, on the real `drbg_top` and `ctr_drbg` |
+| `u_drbg` `err`, only while `done` is high (an assumption in `miter.v`, not a `connect`) | `tie_drbg` (`tie_drbg_err`, the same condition). `err` has no reset, so it is left free per copy while `done` is low |
 | inside `tie_drbg`: `trng_if` `seed_ready`, `alarm_zeroized` | **Not proven.** Written justification: `trng_if` has no key input. Its inputs are the TRNG pins (shared) and `rst_n`, `sw_zeroize`, `seed_req`, `seed_release` and `seed_reseed`, which carry no key value; `seed_reseed` is compared only while `drbg_top` is busy. The seed itself is left free per copy |
 | inside `tie_drbg`: the DRBG's `aes_core` `busy`, `done` | `tie_aes` |
 
@@ -229,6 +238,7 @@ The BMC depth actually unrolled from reset is **{by_task['p1']['depth']}**, the 
 
 ## Limits
 
+- Supersedes 20261229-210456-d98b8b3 and 20261229-211935-8f57be3: their software-load cover could be met by an aborted load, and they tied `err` in every cycle.
 - RTL only. The netlist re-proof that the spec's N mark asks for is open; the mark is not changed.
 - Over abstract engines: that a result window shows nothing but the engine's defined output is not shown here (P-4 covers its gates), and no property of the algorithms is claimed. Leakage through `AES_DOUT`, `HMAC_MAC` or `DRBG_OUT` values is the allowed dependence and is not examined.
 - The TRNG interface outputs (`trng_*`) are not compared: P-1 names the host bus. They are P-14.

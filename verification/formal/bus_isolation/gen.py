@@ -57,12 +57,14 @@ def keyladder_copy(src: str) -> str:
                   "    output wire [511:0] f_kl,\n"
                   "    output wire [1023:0] f_slots,\n"
                   "    output wire [11:0]  f_kl_eng,\n"
-                  "    output wire [5:0]   f_kl_seq\n);")
+                  "    output wire [10:0]  f_kl_seq\n);")
     return replace(src, "\nendmodule",
                    f"\n    assign f_kl = {{{', '.join(KL_KEEP)}}};\n"
                    f"    assign f_slots = {{{', '.join(SLOTS)}}};\n"
                    f"    assign f_kl_eng = {{{KL_ENG}}};\n"
-                   "    assign f_kl_seq = {state, par_root, dst};\nendmodule")
+                   "    // slot valids, the eighth-word commit of a load, sequencer\n"
+                   "    assign f_kl_seq = {slot_valid, ld_word && cnt == 6'd7 && rst_n && !zeroize,\n"
+                   "                       state, par_root, dst};\nendmodule")
 
 
 def top_copy(src: str) -> str:
@@ -72,8 +74,9 @@ def top_copy(src: str) -> str:
                   f"    output wire [{ENG_W - 1}:0] f_eng,\n"
                   "    output wire [1023:0] f_slots,\n"
                   "    output wire [383:0] f_keys,\n"
-                  "    output wire [9:0]   f_ev\n);\n"
-                  "    wire [511:0] f_kl;\n    wire [11:0]  f_kl_eng;\n    wire [5:0]   f_kl_seq;\n"
+                  "    output wire [14:0]  f_ev,\n"
+                  "    output wire [2:0]   f_drbg\n);\n"
+                  "    wire [511:0] f_kl;\n    wire [11:0]  f_kl_eng;\n    wire [10:0]  f_kl_seq;\n"
                   "    wire [2:0]   u_drbg_req;")
     src = replace(src, ".rel_deny(rel_deny));",
                   ".rel_deny(rel_deny),\n        .f_kl(f_kl), .f_slots(f_slots), "
@@ -85,6 +88,8 @@ def top_copy(src: str) -> str:
     assign f_keep = {{{', '.join(TOP_KEEP)}}};
     assign f_eng  = {{{TOP_ENG}}};
     assign f_keys = {{aes_key, hmac_key}};
+    // for the DRBG err assumption of miter.v
+    assign f_drbg = {{drbg_done, drbg_err}};
     // for the covers: ladder sequencer, ladder zeroize, engine starts
     assign f_ev   = {{f_kl_seq, kl_zr, aes_start, hmac_start, wr & d_kdf_ctrl & hit}};
 endmodule"""

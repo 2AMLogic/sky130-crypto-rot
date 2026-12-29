@@ -13,6 +13,7 @@ tie_aes prove
 tie_sha prove
 tie_hmac hm prove
 tie_drbg prove
+read_only miter ctl
 neg_leak_status miter ctl
 neg_leak_irq miter ctl
 neg_tie_hmac hm long
@@ -36,6 +37,7 @@ smtbmc z3
 p1: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
 cover: read_verilog -formal -sv -DP1_COVER aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
 cover_root: read_verilog -formal -sv -DP1_COVER -DP1_WITNESS aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+read_only: read_verilog -formal -sv -DP1_STRICT aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
 neg_leak_status: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakstatus.v keyladder_f.v miter.v
 neg_leak_irq: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakirq.v keyladder_f.v miter.v
 miter: prep -flatten -top p1_miter
@@ -52,7 +54,6 @@ miter: connect -set u_b.u_kdf.prf.a_in_ready u_a.u_kdf.prf.a_in_ready
 miter: connect -set u_b.u_kdf.prf.a_mac_valid u_a.u_kdf.prf.a_mac_valid
 miter: connect -set u_b.u_drbg.a_busy u_a.u_drbg.a_busy
 miter: connect -set u_b.u_drbg.a_done u_a.u_drbg.a_done
-miter: connect -set u_b.u_drbg.a_err u_a.u_drbg.a_err
 miter: connect -set u_b.u_drbg.a_seeded u_a.u_drbg.a_seeded
 miter: connect -set u_b.u_drbg.a_reseed_required u_a.u_drbg.a_reseed_required
 miter: connect -set u_b.u_drbg.a_alarm_zeroized u_a.u_drbg.a_alarm_zeroized

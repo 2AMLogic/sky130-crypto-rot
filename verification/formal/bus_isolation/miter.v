@@ -21,9 +21,10 @@ module p1_miter (
     wire [1023:0] a_keep, b_keep, a_slots, b_slots;
     wire [255:0]  a_eng, b_eng;
     wire [383:0]  a_keys, b_keys;
-    wire [9:0]    a_ev, b_ev;
+    wire [14:0]   a_ev, b_ev;
+    wire [2:0]    a_drbg, b_drbg;   // {done, err} of u_drbg
 
-`define COPY(U, DI, RK, DO, ACK, ERR, IRQ, KEEP, ENG, SLOTS, KEYS, EV) \
+`define COPY(U, DI, RK, DO, ACK, ERR, IRQ, KEEP, ENG, SLOTS, KEYS, EV, DRBG) \
     crypto_rot_top U ( \
         .clk(clk), .rst_n(rst_n), .cyc_i(cyc_i), .stb_i(stb_i), .we_i(we_i), \
         .adr_i(adr_i), .dat_i(DI), .dat_o(DO), .ack_o(ACK), .err_o(ERR), .irq_o(IRQ), \
@@ -31,16 +32,20 @@ module p1_miter (
         .trng_out_data(trng_out_data), .trng_out_valid(trng_out_valid), \
         .trng_gated(trng_gated), .trng_startup_done(trng_startup_done), .trng_alarm(trng_alarm), \
         .trng_rst_n(), .trng_out_ready(), .trng_bus_addr(), .trng_bus_we(), .trng_bus_re(), \
-        .trng_bus_wdata(), .f_keep(KEEP), .f_eng(ENG), .f_slots(SLOTS), .f_keys(KEYS), .f_ev(EV));
+        .trng_bus_wdata(), .f_keep(KEEP), .f_eng(ENG), .f_slots(SLOTS), .f_keys(KEYS), .f_ev(EV), .f_drbg(DRBG));
 
-    `COPY(u_a, dat_i_a, root_key_a, a_dat, a_ack, a_err, a_irq, a_keep, a_eng, a_slots, a_keys, a_ev)
-    `COPY(u_b, dat_i_b, root_key_b, b_dat, b_ack, b_err, b_irq, b_keep, b_eng, b_slots, b_keys, b_ev)
+    `COPY(u_a, dat_i_a, root_key_a, a_dat, a_ack, a_err, a_irq, a_keep, a_eng, a_slots, a_keys, a_ev, a_drbg)
+    `COPY(u_b, dat_i_b, root_key_b, b_dat, b_ack, b_err, b_irq, b_keep, b_eng, b_slots, b_keys, b_ev, b_drbg)
 
     reg [2:0] f_cyc;
     initial f_cyc = 3'd0;
     always @(posedge clk) if (f_cyc != 3'd4) f_cyc <= f_cyc + 3'd1;
     always @* if (f_cyc != 3'd4) assume (!rst_n);
     wire f_on = (f_cyc == 3'd4);
+
+    // drbg_top's err has no reset: it is equal only while done is high, which
+    // is what tie_drbg_err checks. done itself is tied (p1.sby).
+    always @* if (f_on) assume (!a_drbg[2] || a_drbg[1:0] == b_drbg[1:0]);
 
     // "the same bus accesses": the write data may differ ONLY on an accepted
     // write of KEY_LOAD (word address 0x4C, all 16 address bits compared)
@@ -60,7 +65,12 @@ module p1_miter (
 
 `ifndef P1_COVER
     always @* if (f_on) begin
+`ifdef P1_STRICT
+        // the exception as issue #488 words it, reads only: does NOT hold
+        p1_dat:   assert (f_win_read || a_dat == b_dat);
+`else
         p1_dat:   assert (f_win_read || f_win_idle || a_dat == b_dat);
+`endif
         p1_ack:   assert (a_ack == b_ack);
         p1_err:   assert (a_err == b_err);
         p1_irq:   assert (a_irq == b_irq);
@@ -68,25 +78,28 @@ module p1_miter (
         p1_eng:   assert (a_eng == b_eng);
     end
 `else
-    // Non-vacuity. f_ev = {ladder state, par_root, dst, kl_zr, aes_start,
+    // Non-vacuity. f_ev = {slot valids, load commit, ladder state, par_root, dst, kl_zr, aes_start,
     // hmac_start, accepted KDF_CTRL write}
     wire [2:0] f_st   = a_ev[9:7];
     wire       f_proot = a_ev[6];
     wire [1:0] f_dst  = a_ev[5:4];
     wire       f_zr = a_ev[3], f_aes_go = a_ev[2], f_hmac_go = a_ev[1];
-    // how each slot got its value: from the root, or loaded by software
+    wire [3:0] f_valid  = a_ev[14:11];
+    wire       f_commit = a_ev[10];  // the eighth key word is being written
+    // how each valid slot got its value: from the root, or loaded by software
     reg [3:0] f_root, f_load;
     initial {f_root, f_load} = 8'd0;
     reg [2:0] f_st_d;
-    reg [1:0] f_dst_d;
     always @(posedge clk) begin
-        f_st_d <= f_st; f_dst_d <= f_dst;
+        f_st_d <= f_st;
         if (!rst_n || f_zr) begin f_root <= 4'd0; f_load <= 4'd0; end
         else begin
+            // an invalid slot holds no completed value (load begun or aborted)
+            f_root <= f_root & f_valid; f_load <= f_load & f_valid;
             // S_WAIT (3) -> S_CLR (4): a derivation wrote slot dst
             if (f_st == 3'd4 && f_st_d == 3'd3) begin f_root[f_dst] <= f_proot; f_load[f_dst] <= 1'b0; end
-            // S_LOAD (5) -> S_IDLE (0): the eighth key word was written
-            if (f_st == 3'd0 && f_st_d == 3'd5) begin f_load[f_dst_d] <= 1'b1; f_root[f_dst_d] <= 1'b0; end
+            // zeroize also leaves S_LOAD, so completion is the commit itself
+            if (f_commit) begin f_load[f_dst] <= 1'b1; f_root[f_dst] <= 1'b0; end
         end
     end
     wire [3:0] f_diff = {a_slots[1023:768] != b_slots[1023:768], a_slots[767:512] != b_slots[767:512],
@@ -104,7 +117,7 @@ module p1_miter (
     end
 `ifndef P1_WITNESS
     always @(posedge clk) if (f_on && rst_n) begin
-        cov_loaded_slot_differs: cover (|(f_load & f_diff));
+        cov_loaded_slot_differs: cover (|(f_load & f_valid & f_diff));
         // the key port differs on the cycle the engine samples it
         cov_aes_start_differs:   cover (f_aes_go && f_aes_kd);
         cov_hmac_start_differs:  cover (f_hmac_go && f_hmac_kd);
@@ -134,7 +147,7 @@ module p1_miter (
         if (f_cyc == 3'd4) assume (rst_n);
     end
     always @(posedge clk) if (f_on && rst_n) begin
-        cov_root_slot_differs: cover (|(f_root & f_diff));
+        cov_root_slot_differs: cover (|(f_root & f_valid & f_diff));
         cov_root_aes_start:    cover (f_root[0] && f_aes_go && f_aes_kd);
         cov_root_hmac_start:   cover (f_root[0] && f_hmac_go && f_hmac_kd);
     end

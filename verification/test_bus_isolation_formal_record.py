@@ -63,7 +63,25 @@ def test_only_key_load_data_may_differ(gen):
     assert "(adr_i == 16'h004c) & a_ack" in miter
     assert "assume (f_key_word || dat_i_a == dat_i_b)" in miter
     # the only other assumption outside the directed witness is the reset
-    assert miter.split("`ifndef P1_WITNESS")[0].count("assume (") == 2
+    assert miter.split("`ifndef P1_WITNESS")[0].count("assume (") == 3
+
+
+def test_drbg_err_is_equal_only_with_done(gen):
+    miter = (HERE / "miter.v").read_text()
+    assert "assume (!a_drbg[2] || a_drbg[1:0] == b_drbg[1:0])" in miter
+    assert "u_drbg.a_err" not in gen.ties()
+
+
+def test_the_read_only_requirement_stays_executable(gen):
+    miter = (HERE / "miter.v").read_text()
+    assert "p1_dat:   assert (f_win_read || a_dat == b_dat);" in miter
+    assert gen.EXPECT["read_only"][:3] == ("FAIL", "bmc", ("p1_dat",))
+
+
+def test_the_load_cover_needs_a_committed_valid_slot(gen):
+    miter = (HERE / "miter.v").read_text()
+    assert "if (f_commit) begin f_load[f_dst] <= 1'b1;" in miter
+    assert "cover (|(f_load & f_valid & f_diff));" in miter
 
 
 def test_the_exception_is_dat_o_only(gen):
