@@ -42,7 +42,7 @@ mkdir -p "${OUT}"
 
 echo "== klt sta: every corner, one netlist =="
 klt sta "${HERE}/sta-request.json" --pdk sky130A --pdk-root "${PDK_ROOT}" \
-  --work-dir "${OUT}/klt" --format json > "${OUT}/sta.json"
+  --format json > "${OUT}/sta.json"
 
 LIB_DIR="${PDK_ROOT}/sky130A/libs.ref/sky130_fd_sc_hd"
 CORNERS="$(python3 -c 'import json,sys; print(*json.load(open(sys.argv[1]))["pdk"]["corners"])' "${HERE}/sta-request.json")"
