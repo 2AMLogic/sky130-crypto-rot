@@ -238,7 +238,7 @@ The BMC depth actually unrolled from reset is **{by_task['p1']['depth']}**, the 
 
 ## Limits
 
-- Supersedes 20261229-210456-d98b8b3 and 20261229-211935-8f57be3: their software-load cover could be met by an aborted load, and they tied `err` in every cycle.
+- In the earlier records 20261229-210456-d98b8b3 and 20261229-211935-8f57be3 the software-load cover could be met by an aborted load, and `err` was tied in every cycle.
 - RTL only. The netlist re-proof that the spec's N mark asks for is open; the mark is not changed.
 - Over abstract engines: that a result window shows nothing but the engine's defined output is not shown here (P-4 covers its gates), and no property of the algorithms is claimed. Leakage through `AES_DOUT`, `HMAC_MAC` or `DRBG_OUT` values is the allowed dependence and is not examined.
 - The TRNG interface outputs (`trng_*`) are not compared: P-1 names the host bus. They are P-14.
