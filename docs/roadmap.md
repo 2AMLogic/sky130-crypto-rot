@@ -40,8 +40,11 @@ milestone are still ahead.
   - P-5, P-6: proven on RTL and on the `keyladder` netlist (`verification/records/keyladder-formal/`).
   - P-7, P-8, P-9: proven on RTL and on the synthesized netlist at module level, AES abstracted
     (`verification/records/drbg-trng-formal/`, #177 closed).
-  - P-1: bounded only at the key-ladder boundary (RTL depth 24, netlist depth 10); at the bus it
-    is not re-proven on the full netlist. P-3 is not claimed as a separate proof.
+  - P-1 (#488): at the bus, proven on RTL by k-induction with abstract engines, with `dat_o`
+    excepted only on the three result windows; each tied engine signal is checked on its RTL
+    module except the `trng_if` handshake (`verification/records/bus-isolation-formal/`). On the
+    netlist it is bounded at the key-ladder boundary only (depth 10) and not proven at the bus.
+    P-3 is not claimed as a separate proof.
   - P-10 (#443): unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
     escalation to `zr`. From `zr`, 5,423 bits clear within one edge and the other 1,920 within
     two. ABC BMC3 checked those bounds through 12 frames on the committed netlist (`c60ce32c`),
@@ -121,13 +124,13 @@ The remaining items depend on results from those checks.
 - **Bus-level and remaining properties.** P-11 has a recorded RTL proof with abstract engines
   and named exceptions (`verification/records/bus-fault-formal/`, #444). P-4 has a qualified RTL
   proof (#445). Its netlist proof remains open; the back-to-back START case (#462) is closed.
-  P-1 still needs a bus-level proof.
+  P-1 has a bus-level RTL proof with abstract engines (#488); its netlist proof remains open.
 - **P-13, sequential equivalence of netlist to RTL.** Does `klt equiv` scale to the full design
   with its key schedule? If not, the properties are re-run on each netlist rather than carried
   (spec, P-13). After routing this includes the post-route netlist.
-- **Unbounded P-1.** Can the two-trace product close by induction without hand-written
-  strengthening, or at a depth that covers one 478-cycle derivation on the mapped netlist? If not,
-  P-1 stays at the depth reached (spec, Open questions 1 and 3).
+- **P-1 on the netlist.** On RTL with abstract engines the two-trace product closes by induction
+  (#488). Can it on the mapped netlist, or reach a depth that covers one 478-cycle derivation? If
+  not, netlist P-1 stays at the depth reached (spec, Open questions 1 and 3).
 - **`gated`-persists-then-`RESEED_REQUIRED`.** The spec names the transition but no persistence
   threshold, so none is implemented; the threshold needs a decision record before it can be built
   or tested (`trng-if-sim` record, "Not covered").
@@ -160,5 +163,6 @@ not drive architecture before the target closes.
 1. The November 21 CTS run on the pre-upgrade netlist measured 1.8092 mm^2 core at 41.43 % utilization against a placeholder budget of 0.50 mm^2 (fallback 0.75 mm^2). Should the area row be re-set to the measured figure by a decision record before the route, or should the design be reduced toward the budget first?
 2. `sha256_core` misses the 50 MHz target before layout (worst setup slack -1.567 ns at `ss_100C_1v60`, fmax 46.4 MHz). Should timing work on that core start now, or wait for the post-route STA in #50 and take the 25 MHz fallback row if it does not close?
 3. With the 0.10.0 runner deployed, should the client upgrade and re-attestation land ahead of #47 or as part of it? If the fleet route must wait for that work, should #47 use the manual local route?
-4. P-1 at the bus has no issue and no recorded proof (P-4 is #445). Should it be filed now that the top level exists, or after the T1 layout chain?
+4. P-1 at the bus is proven on RTL (#488). Should the netlist re-proof be filed now, or after the
+   T1 layout chain?
 5. While every unmet T1 item waits on #47, what should new proposals target: the property work in question 4, more consolidation of the evidence machinery, or nothing until the route lands?

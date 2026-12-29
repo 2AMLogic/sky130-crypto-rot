@@ -1,0 +1,105 @@
+# p1.sby -- P-1 at the bus of rtl/crypto_rot_top.v (issue #488). Sources are
+# staged by gen.py.
+#   p1          the two-copy check, BMC + k-induction (miter.v)
+#   p1_bmc      the same, plain BMC past the spec's ~70-cycle operation
+#   cover       non-vacuity of the two-copy setup
+#   tie_*       each tied signal on the real module (tie.v)
+#   neg_*       a planted defect that must make the matching property fail
+# Every signal tied across the two copies is one `connect` line below.
+[tasks]
+p1 miter prove
+p1_bmc miter bmc
+cover miter cov
+cover_root miter wit
+tie_aes prove
+tie_sha prove
+tie_hmac hm prove
+tie_drbg prove
+neg_leak_status miter ctl
+neg_leak_irq miter ctl
+neg_tie_hmac hm long
+
+[options]
+prove: mode prove
+prove: depth 6
+bmc: mode bmc
+bmc: depth 80
+cov: mode cover
+cov: depth 30
+wit: mode cover
+wit: depth 90
+ctl: mode bmc
+ctl: depth 30
+long: mode bmc
+long: depth 90
+
+[engines]
+smtbmc z3
+
+[script]
+p1: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+p1_bmc: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+cover: read_verilog -formal -sv -DP1_COVER aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+cover_root: read_verilog -formal -sv -DP1_COVER -DP1_WITNESS aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+neg_leak_status: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakstatus.v keyladder_f.v miter.v
+neg_leak_irq: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakirq.v keyladder_f.v miter.v
+miter: prep -flatten -top p1_miter
+miter: cd p1_miter
+# every stand-in value of copy B is removed, the tied ones are re-driven from
+# copy A, and the rest become free again, independently of copy A
+miter: delete t:$anyseq c:*u_b* %i
+miter: connect -set u_b.u_aes.a_busy u_a.u_aes.a_busy
+miter: connect -set u_b.u_aes.a_done u_a.u_aes.a_done
+miter: connect -set u_b.u_hmac.a_in_ready u_a.u_hmac.a_in_ready
+miter: connect -set u_b.u_hmac.a_mac_valid u_a.u_hmac.a_mac_valid
+miter: connect -set u_b.u_hmac.a_busy u_a.u_hmac.a_busy
+miter: connect -set u_b.u_kdf.prf.a_in_ready u_a.u_kdf.prf.a_in_ready
+miter: connect -set u_b.u_kdf.prf.a_mac_valid u_a.u_kdf.prf.a_mac_valid
+miter: connect -set u_b.u_drbg.a_busy u_a.u_drbg.a_busy
+miter: connect -set u_b.u_drbg.a_done u_a.u_drbg.a_done
+miter: connect -set u_b.u_drbg.a_err u_a.u_drbg.a_err
+miter: connect -set u_b.u_drbg.a_seeded u_a.u_drbg.a_seeded
+miter: connect -set u_b.u_drbg.a_reseed_required u_a.u_drbg.a_reseed_required
+miter: connect -set u_b.u_drbg.a_alarm_zeroized u_a.u_drbg.a_alarm_zeroized
+miter: setundef -undriven -anyseq
+
+tie_aes: read_verilog -formal -sv -DTIE_AES aes_tie.v tie.v
+tie_aes: prep -flatten -top tie_miter
+tie_sha: read_verilog -formal -sv -DTIE_SHA sha_tie.v tie.v
+tie_sha: prep -flatten -top tie_miter
+tie_hmac: read_verilog -formal -sv -DTIE_HMAC hmac_tie.v sha256_abstract.v tie.v
+neg_tie_hmac: read_verilog -formal -sv -DTIE_HMAC hmac_keytime.v sha256_abstract.v tie.v
+hm: prep -flatten -top tie_miter
+hm: cd tie_miter
+hm: delete t:$anyseq c:*u_b* %i
+hm: connect -set u_b.core.a_in_ready u_a.core.a_in_ready
+hm: connect -set u_b.core.a_digest_valid u_a.core.a_digest_valid
+hm: setundef -undriven -anyseq
+tie_drbg: read_verilog -formal -sv -DTIE_DRBG drbg_tie.v ctr_tie.v trng_if_shell.v aes_abstract.v tie.v
+tie_drbg: prep -flatten -top tie_miter
+tie_drbg: cd tie_miter
+tie_drbg: delete t:$anyseq c:*u_b* %i
+tie_drbg: connect -set u_b.u_if.a_ready u_a.u_if.a_ready
+tie_drbg: connect -set u_b.u_if.a_alarm_zeroized u_a.u_if.a_alarm_zeroized
+tie_drbg: connect -set u_b.u_aes.a_busy u_a.u_aes.a_busy
+tie_drbg: connect -set u_b.u_aes.a_done u_a.u_aes.a_done
+tie_drbg: setundef -undriven -anyseq
+
+[files]
+top_f.v
+top_leakstatus.v
+top_leakirq.v
+keyladder_f.v
+aes_abstract.v
+hmac_abstract.v
+drbg_abstract.v
+sha256_abstract.v
+trng_if_shell.v
+aes_tie.v
+sha_tie.v
+hmac_tie.v
+hmac_keytime.v
+drbg_tie.v
+ctr_tie.v
+miter.v
+tie.v
