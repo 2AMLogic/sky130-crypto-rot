@@ -47,7 +47,11 @@ milestone are still ahead.
     two. ABC BMC3 checked those bounds through 12 frames on the committed netlist (`c60ce32c`),
     and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
     order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261226-022209-5e9f0fb.md).
-  - P-13 (netlist-to-RTL equivalence) is not started.
+  - P-13 (netlist-to-RTL equivalence): nothing proven. On the pre-layout netlist, `klt equiv` is
+    inconclusive for `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and
+    `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
+    `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run
+    (decision record 0014, `verification/records/netlist-equiv/`).
   - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
     three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
     (`verification/records/bus-fault-formal/`, #444).
@@ -123,9 +127,10 @@ The remaining items depend on results from those checks.
   and named exceptions (`verification/records/bus-fault-formal/`, #444). P-4 has a qualified RTL
   proof (#445). Its netlist proof remains open; the back-to-back START case (#462) is closed.
   P-1 still needs a bus-level proof.
-- **P-13, sequential equivalence of netlist to RTL.** Does `klt equiv` scale to the full design
-  with its key schedule? If not, the properties are re-run on each netlist rather than carried
-  (spec, P-13). After routing this includes the post-route netlist.
+- **P-13, sequential equivalence of netlist to RTL.** Open: the per-module runs are inconclusive
+  (netlist registers with no RTL counterpart, time limits, and a refused submodule cut at the
+  top). Until it closes, the properties are re-run on each netlist rather than carried (spec,
+  P-13; decision record 0014). After routing this includes the post-route netlist.
 - **Unbounded P-1.** Can the two-trace product close by induction without hand-written
   strengthening, or at a depth that covers one 478-cycle derivation on the mapped netlist? If not,
   P-1 stays at the depth reached (spec, Open questions 1 and 3).

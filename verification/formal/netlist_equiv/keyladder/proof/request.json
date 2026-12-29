@@ -1,0 +1,28 @@
+{
+  "gold": {
+    "sources": [
+      "../../../../../rtl/keyladder/keyladder.v",
+      "../../../../../rtl/hmac/hmac_sha256.v",
+      "../../../../../rtl/sha256/sha256_core.v"
+    ],
+    "top": "keyladder"
+  },
+  "gate": {
+    "sources": [
+      "../../../../rtl/crypto_rot_top/netlist/crypto_rot_top_synth.v"
+    ],
+    "top": "keyladder"
+  },
+  "pdk": {
+    "cell_library": "sky130_fd_sc_hd",
+    "corner": "tt_025C_1v80"
+  },
+  "engine": "yosys-sequential",
+  "timeout_s": 1500,
+  "induction_depth": 2,
+  "reset": {
+    "input": "rst_n",
+    "active_level": 0
+  },
+  "fsm_encoding": "../../keyladder.fsm"
+}
