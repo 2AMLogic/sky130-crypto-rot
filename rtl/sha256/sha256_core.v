@@ -199,8 +199,41 @@ module sha256_core (
     wire [31:0] bs0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
     wire [31:0] ch  = (e & f) ^ (~e & g);
     wire [31:0] maj = (a & b) ^ (a & c) ^ (b & c);
-    wire [31:0] t1  = h + bs1 + ch + kconst(t) + w0;
-    wire [31:0] t2  = bs0 + maj;
+    // 3:2 carry-save step: {carry, sum} with carry + sum == x + y + z mod 2^32.
+    function [63:0] csa;
+        input [31:0] x, y, z;
+        csa = {((x & y) | (x & z) | (y & z)) << 1, x ^ y ^ z};
+    endfunction
+
+    // Round adders. t1 = h + bs1 + ch + K + w0 feeds both a_new = t1 + t2 and
+    // e_new = d + t1. Chaining `+` puts several carry-propagate adders in
+    // series and misses 20 ns at ss_100C_1v60, so the operands are reduced by
+    // carry-save steps (no carry propagation) and each result has one
+    // carry-propagate adder, written as a parallel prefix.
+    // Kogge-Stone carry-propagate adder, mod 2^32.
+    function [31:0] ksadd;
+        input [31:0] x, y;
+        reg [31:0] gg, pp;
+        begin
+            gg = x & y;
+            pp = x ^ y;
+            gg = gg | (pp & (gg << 1));   pp = pp & {pp[30:0], 1'b1};
+            gg = gg | (pp & (gg << 2));   pp = pp & {pp[29:0], 2'h3};
+            gg = gg | (pp & (gg << 4));   pp = pp & {pp[27:0], 4'hf};
+            gg = gg | (pp & (gg << 8));   pp = pp & {pp[23:0], 8'hff};
+            gg = gg | (pp & (gg << 16));
+            ksadd = x ^ y ^ (gg << 1);
+        end
+    endfunction
+
+    wire [63:0] r0 = csa(h, bs1, ch);
+    wire [63:0] r1 = csa(r0[63:32], r0[31:0], kconst(t));
+    wire [63:0] r2 = csa(r1[63:32], r1[31:0], w0);          // t1 as two words
+    wire [63:0] ra = csa(r2[63:32], r2[31:0], bs0);
+    wire [63:0] rb = csa(ra[63:32], ra[31:0], maj);
+    wire [63:0] re = csa(r2[63:32], r2[31:0], d);
+    wire [31:0] a_new = ksadd(rb[63:32], rb[31:0]);
+    wire [31:0] e_new = ksadd(re[63:32], re[31:0]);
 
     wire [255:0] sum = {
         hh[255:224] + a, hh[223:192] + b, hh[191:160] + c, hh[159:128] + d,
@@ -246,7 +279,7 @@ module sha256_core (
 
                 S_ROUND: begin
                     w <= {w[479:0], w_new};
-                    {a, b, c, d, e, f, g, h} <= {t1 + t2, a, b, c, d + t1, e, f, g};
+                    {a, b, c, d, e, f, g, h} <= {a_new, a, b, c, e_new, e, f, g};
                     t <= t + 6'd1;
                     if (t == 6'd63)
                         state <= S_ADD;
