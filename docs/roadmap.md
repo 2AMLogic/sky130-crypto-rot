@@ -64,10 +64,11 @@ milestone are still ahead.
   (`aes-core-sim-synth`, `sha256-core-sim-synth` records, #179 closed).
 - **TRNG interface**: `drbg_top` passes against the sibling's RTL at the `reuse.lock.json` pin
   with no parameter overrides (`verification/records/trng-if-sim/`, #180 closed).
-- **First timing measurement**, pre-layout, `ss_100C_1v60`, 20 ns clock
-  (`verification/records/core-pre-layout-sta/`, #178 closed): `aes_core` worst setup slack
-  +7.287 ns; `sha256_core` -1.567 ns (6 violating endpoints, fmax 46.4 MHz). It is a measurement,
-  not a spec verdict; every timing row in the spec is still "target, unmeasured".
+- **Core timing**, pre-layout, `ss_100C_1v60`, 20 ns clock
+  (`verification/records/core-pre-layout-sta/`): `aes_core` worst setup slack +7.287 ns;
+  `sha256_core` +3.199 ns after the round-adder change of #486 (it was -1.567 ns). It is a
+  measurement, not a spec verdict; every timing row in the spec is still "target, unmeasured".
+  These are standalone cores: the top-level netlist misses 20 ns in the DRBG AES instance (#492).
 - **Place-and-route flow.** The November 21 run of the committed flow (`layout/place-and-route.json`,
   `flow/pnr/crypto_rot_top/`) used netlist `e16717679e42`. At CTS it recorded 134465 placed
   instances, a 1.8092 mm^2 core at 41.43 % utilization, and power delivery `complete` for that
@@ -161,7 +162,7 @@ not drive architecture before the target closes.
 ## Open direction questions
 
 1. The November 21 CTS run on the pre-upgrade netlist measured 1.8092 mm^2 core at 41.43 % utilization against a placeholder budget of 0.50 mm^2 (fallback 0.75 mm^2). Should the area row be re-set to the measured figure by a decision record before the route, or should the design be reduced toward the budget first?
-2. `sha256_core` misses the 50 MHz target before layout (worst setup slack -1.567 ns at `ss_100C_1v60`, fmax 46.4 MHz). Should timing work on that core start now, or wait for the post-route STA in #50 and take the 25 MHz fallback row if it does not close?
+2. The top-level netlist misses the 50 MHz target before layout in the DRBG AES instance (#492). Should that be fixed before the route (#47), or wait for the post-route STA in #50?
 3. With the 0.10.0 runner deployed, should the client upgrade and re-attestation land ahead of #47 or as part of it? If the fleet route must wait for that work, should #47 use the manual local route?
 4. P-1 at the bus is proven on RTL (#488). Should the netlist re-proof be filed now, or after the
    T1 layout chain?
