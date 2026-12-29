@@ -402,7 +402,7 @@
         "role": "testbench",
         "path": "verification/rtl/trng_if/test_trng_if.py",
         "passed": true,
-        "content_hash": "sha256:8a5abd5d62dfecf1a8feba60a5e8f478a337b0775f5a9555ab2a8d676d12a328"
+        "content_hash": "sha256:aaac2881efd9067ad4b908b11e5fdfce9ff255fad41ae2e283d0638368814298"
       },
       {
         "check": "present",

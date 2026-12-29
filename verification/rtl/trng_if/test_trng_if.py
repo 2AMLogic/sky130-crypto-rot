@@ -1,9 +1,9 @@
 """cocotb bench for rtl/trng_if/trng_if.v (wrapper tb_trng_if.v) against the
 port-protocol stub in trngmodel.py.
 
-Covers: reset/bring-up writes (CTRL = 0b011 once, bus_re never), seed
-collection of 16 and 8 words with exactly one pop per word, the t_fall gating
-rules (gated, one-period gated pulse, startup_done = 0: partial seed discarded
+Covers: sample-edge-aligned reset release, bring-up writes (CTRL = 0b011 once,
+bus_re never), seed collection of 16 and 8 words with exactly one pop per word,
+the t_fall gating rules (gated, one-period gated pulse, startup_done = 0: partial seed discarded
 and collection restarts from word 0; no word accepted when gated was high at
 the previous or current sample), alarm -> zeroize within the bound, the ALARM
 clear only after zeroize, recovery through SOFT_RST and re-enable, software
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge
+from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from benchlib import Checks, cycles  # noqa: E402
@@ -102,6 +102,40 @@ async def collection(env):
     await env.release()
     env.check(not stub.violations, f"protocol violations: {stub.violations[:3]}")
     return env
+
+
+@cocotb.test()
+@cocotb.parametrize(ratio=[RATIO, 1000], reset_after_rise=[False, True])
+async def test_reset_release(dut, ratio, reset_after_rise):
+    """Release on the first synchronized sample rise that sees core reset released."""
+    dut.rst_n.value = dut.trng_clk.value = 0
+    cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
+    await cycles(dut, 4)  # flush the sample-clock synchronizer with zeros
+
+    # Start the sample clock low on a core falling edge. Its first rise is
+    # captured at core rising edge ratio // 2, counting the next edge as 0.
+    cocotb.start_soon(Clock(dut.trng_clk, ratio * 20, unit="ns").start(start_high=False))
+    first_rise = ratio // 2
+    # Releasing reset one edge after capture leaves rs2 low when that tick
+    # is consumed. Only the following sample rise is then eligible.
+    reset_edge = first_rise + 1 if reset_after_rise else 0
+    eligible_rise = first_rise + ratio if reset_after_rise else first_rise
+    release_edge = eligible_rise + 2  # two core edges from capture to consumption
+
+    for edge in range(release_edge + 1):
+        if edge == reset_edge:
+            dut.rst_n.value = 1
+        await ReadOnly()
+        assert int(dut.trng_rst_n.value) == 0, (
+            f"trng_rst_n released before core edge {edge} (due {release_edge})"
+        )
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        expected = int(edge == release_edge)
+        assert int(dut.trng_rst_n.value) == expected, (
+            f"trng_rst_n expected {expected} on core edge {edge} (due {release_edge})"
+        )
+        await FallingEdge(dut.clk)
 
 
 @cocotb.test()
