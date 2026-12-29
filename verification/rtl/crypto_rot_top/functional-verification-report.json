@@ -13,85 +13,85 @@
       "name": "test_status_regs",
       "status": "passed",
       "sim_time_ns": 2970.0,
-      "real_time_s": 0.039
+      "real_time_s": 0.078
     },
     {
       "name": "test_irq_sticky",
       "status": "passed",
       "sim_time_ns": 9070.0,
-      "real_time_s": 0.072
+      "real_time_s": 0.084
     },
     {
       "name": "test_kats",
       "status": "passed",
       "sim_time_ns": 169270.0,
-      "real_time_s": 3.741
+      "real_time_s": 4.614
     },
     {
       "name": "test_aes_done",
       "status": "passed",
       "sim_time_ns": 11910.0,
-      "real_time_s": 0.314
+      "real_time_s": 0.256
     },
     {
       "name": "test_aes_din_gate",
       "status": "passed",
       "sim_time_ns": 107530.00000000003,
-      "real_time_s": 3.177
+      "real_time_s": 2.508
     },
     {
       "name": "test_aes_consecutive_start",
       "status": "passed",
       "sim_time_ns": 63450.0,
-      "real_time_s": 1.145
+      "real_time_s": 1.04
     },
     {
       "name": "test_hmac_consecutive_start",
       "status": "passed",
       "sim_time_ns": 118270.0,
-      "real_time_s": 2.274
+      "real_time_s": 2.247
     },
     {
       "name": "test_hmac_abort",
       "status": "passed",
       "sim_time_ns": 141830.0,
-      "real_time_s": 2.694
+      "real_time_s": 2.222
     },
     {
       "name": "test_escalation_window",
       "status": "passed",
       "sim_time_ns": 54750.0,
-      "real_time_s": 1.74
+      "real_time_s": 1.099
     },
     {
       "name": "test_drbg",
       "status": "passed",
       "sim_time_ns": 82590.0,
-      "real_time_s": 1.936
+      "real_time_s": 1.277
     },
     {
       "name": "test_zeroize",
       "status": "passed",
       "sim_time_ns": 184810.0,
-      "real_time_s": 4.482
+      "real_time_s": 3.196
     },
     {
       "name": "test_root_key_valid",
       "status": "passed",
       "sim_time_ns": 63930.0,
-      "real_time_s": 1.872
+      "real_time_s": 1.067
     },
     {
       "name": "test_escalation",
       "status": "passed",
       "sim_time_ns": 149710.00000000012,
-      "real_time_s": 3.587
+      "real_time_s": 2.806
     },
     {
       "name": "test_key_readback",
       "status": "passed",
       "sim_time_ns": 59290.0,
-      "real_time_s": 1.855
+      "real_time_s": 1.171
     }
   ],
   "coverage": null,
@@ -104,12 +104,12 @@
     "results_xml": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/results_icarus.xml",
       "scope": "repo",
-      "sha256": "sha256:9f9f1e6aa81c9d179fe1d34d0107883dec0848b9ada302c110be4f1a5bf89a78"
+      "sha256": "sha256:a71bf83baef58b379008dda4fa611479f8f1acbc2527b78d072de12d1f1aba71"
     },
     "test_log": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/test_icarus.log",
       "scope": "repo",
-      "sha256": "sha256:b6b4e1aa5cb32c0deabc792e96a16c1f2f08f8d9b04f7294015746622dcbb819"
+      "sha256": "sha256:cfa7eea3f9cae4bca2b3254a491fb7f607eaee56010678bba9657d8ba78febdc"
     },
     "build_log": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/build_icarus.log",
@@ -127,7 +127,7 @@
       {
         "path": "rtl/sha256/sha256_core.v",
         "scope": "repo",
-        "sha256": "33d341a467c548b6c52f757d1fd1503a6aa84b92f71ba7f5017dc905cb56f29c"
+        "sha256": "844459254fcdd3a7938ced7f5caab32933e3aab02964e5e64c7cbaab9b90db56"
       },
       {
         "path": "rtl/hmac/hmac_sha256.v",
@@ -137,7 +137,7 @@
       {
         "path": "rtl/keyladder/keyladder.v",
         "scope": "repo",
-        "sha256": "e5106983f0693c121f7d8fb0cdfd14d572e166e737bd8c03a0aa2f5783102b0c"
+        "sha256": "65bc85887ac3523425d8a342fa59f548f4a375404685f13e9dbb4a5633dd5d14"
       },
       {
         "path": "rtl/aes/aes_core.v",
@@ -180,7 +180,7 @@
     "deck": null,
     "input": {
       "role": "source",
-      "content_hash": "sha256:25ff9093fe2c5db9b45b818efe8652be6d46590abdbe76989a24979284e0b7d4"
+      "content_hash": "sha256:177300f37d01b0e9b3993c50ad85ccf659da03e5bdd7a637416ff526e91e381b"
     },
     "request_sha256": "f637c42b0462906ff819b54a56d3b55cbd5e3eca0e383f2ff988277e0861c731"
   }

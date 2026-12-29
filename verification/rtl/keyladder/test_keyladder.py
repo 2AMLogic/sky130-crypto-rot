@@ -205,7 +205,7 @@ async def start_root_derive(b, slot, mask, ctx):
 
 
 async def root_withdrawal(b):
-    """root_key_valid dropped during a root derivation (decision record 0014)."""
+    """root_key_valid dropped during a root derivation (decision record 0015)."""
     dut = b.d
     rng = b.rng
     await b.zeroize()

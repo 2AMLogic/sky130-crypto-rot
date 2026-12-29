@@ -1,4 +1,4 @@
-# 0014 - Root-key port timing and withdrawal during a derivation
+# 0015 - Root-key port timing and withdrawal during a derivation
 
 Status: Accepted. Date: 2026-12-29. Issue #478. Implements 0007, which stays
 in force; nothing in it is superseded.

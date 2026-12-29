@@ -51,7 +51,7 @@
 // 8 E_SELF, 9 E_LOCK_INVALID (lock of a slot that is not valid).
 // done_pulse is high for one cycle when an accepted derive/lock/load completes.
 //
-// Root-key withdrawal (decision records 0007 and 0014): in a root derivation,
+// Root-key withdrawal (decision records 0007 and 0015): in a root derivation,
 // root_key_valid low on any rising edge from the capture edge (the one after
 // acceptance) through the edge that would write the slot aborts it. That same
 // edge applies the HMAC `clear` (so root_key is not loaded, or k0, inner and

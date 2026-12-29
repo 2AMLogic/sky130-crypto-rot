@@ -1567,7 +1567,7 @@ async def test_zeroize(dut):
 
 @cocotb.test()
 async def test_root_key_valid(dut):
-    """STATUS[9], refusal and withdrawal of the root key (decision record 0014)."""
+    """STATUS[9], refusal and withdrawal of the root key (decision record 0015)."""
     t = Top(dut)
     await t.reset()
     await t.wait_ready()
