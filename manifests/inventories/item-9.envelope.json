@@ -304,7 +304,7 @@
         "role": "testbench",
         "path": "verification/rtl/keyladder/test_keyladder.py",
         "passed": true,
-        "content_hash": "sha256:b0b62b8ffcc5025ec765018bec7f652528ac350f6bafde770353340327a15525"
+        "content_hash": "sha256:d627cc46661ac1ae410a9ceec20c390590c821cbbd6f81592e76bf09d62bd637"
       },
       {
         "check": "present",
