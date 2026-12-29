@@ -12,7 +12,8 @@ decision record 0003: counter 00000001, label ROT-SLOT, 0x00, 35-byte context,
                and the key output is zero otherwise.
   lock         every refusal leaves all slot state bit-identical (the bench
                peeks at the slot flops s0..s3, v, m, l, d; simulation only).
-  load         write-only software load, same lock/mask rules.
+  load         write-only software load, same lock/mask rules; slot_valid is
+               clear while a load is pending or abandoned, set by word 8.
   zeroize      all slots zero, refusals re-armed, a derivation in flight
                leaves no partial key.
 
@@ -147,6 +148,19 @@ class Bench:
         await RisingEdge(d.clk)
         await FallingEdge(d.clk)
         return 0
+
+    async def load_word(self, key, i):
+        """Present word i for one clock; returns after it has been accepted."""
+        d = self.d
+        await FallingEdge(d.clk)
+        d.ld_valid.value = 1
+        d.ld_data.value = int.from_bytes(key[4 * i:4 * i + 4], "big")
+        await RisingEdge(d.clk)
+        await FallingEdge(d.clk)
+        d.ld_valid.value = 0
+
+    def valid_bit(self, slot):
+        return int(self.d.slot_valid.value) >> slot & 1
 
     async def release(self, engine, slot):
         """engine: 'hmac' | 'enc' | 'dec'. Returns (key int, deny bit)."""
@@ -330,6 +344,36 @@ async def test_keyladder(dut):
     check(await b.load(1, 0b0100, key, begin_only=True) == E_MASK_CHANGE, "load mask change allowed")
     await b.lock(1)
     check(await b.load(1, 0b1100, key, begin_only=True) == E_LOCKED_DST, "load into locked slot")
+
+    # ---- slot_valid during a software load ----
+    for slot in range(4):
+        for start in (0, 1):    # empty slot; same-mask reload of a valid, unlocked slot
+            where = f"slot {slot} {'reload' if start else 'empty'} load"
+
+            async def begin(phase):
+                await b.zeroize()
+                if start:
+                    check(await b.load(slot, 0b1100, rng.randbytes(32)) == 0, f"{where}: setup refused")
+                check(b.valid_bit(slot) == start, f"{where}: starting slot_valid is not {start} ({phase})")
+                check(await b.load(slot, 0b1100, key, begin_only=True) == 0, f"{where}: begin refused ({phase})")
+                check(b.valid_bit(slot) == 0, f"{where}: slot_valid set after begin ({phase})")
+
+            # completed load: clear through word 7, set by word 8
+            await begin("completed")
+            for i in range(8):
+                await b.load_word(key, i)
+                check(b.valid_bit(slot) == int(i == 7),
+                      f"{where}: slot_valid {b.valid_bit(slot)} after word {i + 1}")
+            # abandoned load: stays clear while idle, and after zeroize
+            words = (2 * slot + start) % 7 + 1    # across the cases, every cut from 1 to 7
+            await begin("abandoned")
+            for i in range(words):
+                await b.load_word(key, i)
+            for _ in range(8):
+                await FallingEdge(dut.clk)
+                check(b.valid_bit(slot) == 0, f"{where}: slot_valid set while abandoned after word {words}")
+            await b.zeroize()
+            check(b.valid_bit(slot) == 0, f"{where}: slot_valid set after zeroize of abandoned load")
 
     # ---- zeroize bench ----
     await b.zeroize()
