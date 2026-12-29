@@ -1,0 +1,16 @@
+{
+  "verilog": "../../rtl/crypto_rot_top/netlist/crypto_rot_top_synth.v",
+  "hdl_toplevel": "crypto_rot_top",
+  "pdk": {
+    "cell_library": "sky130_fd_sc_hd",
+    "corners": [
+      "tt_025C_1v80",
+      "ss_100C_1v60",
+      "ss_n40C_1v60",
+      "ff_n40C_1v95",
+      "ff_100C_1v95",
+      "tt_100C_1v80"
+    ]
+  },
+  "constraints": { "clock_port": "clk", "clock_period_ns": 20 }
+}
