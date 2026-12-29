@@ -42,7 +42,7 @@ milestone are still ahead.
     (`verification/records/drbg-trng-formal/`, #177 closed).
   - P-1 (#488): at the bus, proven on RTL by k-induction with abstract engines, with `dat_o`
     excepted only on the three result windows; each tied engine signal is checked on its RTL
-    module except the `trng_if` handshake (`verification/records/bus-isolation-formal/`). On the
+    module except the `trng_if` handshake ([record](../verification/records/bus-isolation-formal/records/20261229-210456-d98b8b3.md)). On the
     netlist it is bounded at the key-ladder boundary only (depth 10) and not proven at the bus.
     P-3 is not claimed as a separate proof.
   - P-10 (#443): unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
