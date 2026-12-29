@@ -1,0 +1,45 @@
+# netlist_equiv: P-13, RTL against the committed netlist
+
+`klt equiv`, engine `yosys-sequential`, RTL as gold and
+`verification/rtl/crypto_rot_top/netlist/crypto_rot_top_synth.v` (pre-layout,
+hierarchical) as gate. One proof per invocation:
+
+```sh
+PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_core
+PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_core --control
+```
+
+| Proof | Gold | Gate | What it covers or assumes |
+| --- | --- | --- | --- |
+| `sha256_core` | `rtl/sha256/sha256_core.v` | module `sha256_core` | the module |
+| `aes_core` | `rtl/aes/aes_core.v` | module `aes_core` | the module |
+| `keyladder` | `keyladder.v`, `hmac_sha256.v`, `sha256_core.v` | module `keyladder` with its submodules | nothing cut: includes `hmac_sha256` and `sha256_core` as instantiated |
+| `bus_logic` | `rtl/crypto_rot_top.v` | module `crypto_rot_top` | `u_aes`, `u_hmac`, `u_kdf`, `u_drbg` cut with `opaque_cut`: the same module is **assumed** on both sides |
+
+For `bus_logic` the gate file is the `crypto_rot_top` module alone, with the
+`drbg_top` instance's synthesis-generated module name respelled as
+`drbg_top` with the RTL's parameters; the four stubs are generated from the
+netlist's port declarations. Both derived files are written beside the request
+and their sha256 is in the result.
+The parameters are read from the RTL's `u_drbg` instance, and the driver
+stops unless yosys gives `drbg_top` with those parameters the same module name
+as the netlist's instance.
+
+The two `.fsm` files are the encoding `synth -encfile` chooses for
+`sha256_core.state` (binary to one-hot), with the signal spelled as the
+flattened design names it (`prf.core.state` under `keyladder`). They were
+taken from `synth -top crypto_rot_top -run begin:fine -encfile <file>` on the
+sources of the netlist's synthesis request.
+
+`--control` changes one gate of the judged module (the first NAND2 that drives
+a flip-flop D pin becomes a NOR2) and runs the same proof. It is only evidence
+for a module whose unchanged proof reports `equivalent`.
+
+Runs of the same proof are serialized by a lock on the request directory. The
+result's input hashes are the ones `klt` reports; a run without a report
+records the inputs captured before launch (`input_hash_source`). A cut `klt`
+refuses as unsupported is `inconclusive`; any other run without a report is
+`error` and exits 1. `verification/test_netlist_equiv_prove.py` covers these.
+
+Verdicts are recorded under `verification/records/netlist-equiv/`. Nothing
+here is a security or side-channel claim.

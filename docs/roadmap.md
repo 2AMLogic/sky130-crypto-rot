@@ -51,7 +51,11 @@ milestone are still ahead.
     two. ABC BMC3 checked those bounds through 12 frames on the committed netlist (`c60ce32c`),
     and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
     order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261226-022209-5e9f0fb.md).
-  - P-13 (netlist-to-RTL equivalence) is not started.
+  - P-13 (netlist-to-RTL equivalence): nothing proven. On the pre-layout netlist, `klt equiv` is
+    inconclusive for `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and
+    `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
+    `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run
+    (decision record 0014, `verification/records/netlist-equiv/`).
   - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
     three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
     (`verification/records/bus-fault-formal/`, #444).
@@ -126,13 +130,15 @@ The remaining items depend on results from those checks.
 - **Bus-level and remaining properties.** P-11 has a recorded RTL proof with abstract engines
   and named exceptions (`verification/records/bus-fault-formal/`, #444). P-4 has a qualified RTL
   proof (#445). Its netlist proof remains open; the back-to-back START case (#462) is closed.
-  P-1 has a bus-level RTL proof with abstract engines (#488); its netlist proof remains open.
-- **P-13, sequential equivalence of netlist to RTL.** Does `klt equiv` scale to the full design
-  with its key schedule? If not, the properties are re-run on each netlist rather than carried
-  (spec, P-13). After routing this includes the post-route netlist.
-- **P-1 on the netlist.** On RTL with abstract engines the two-trace product closes by induction
-  (#488). Can it on the mapped netlist, or reach a depth that covers one 478-cycle derivation? If
-  not, netlist P-1 stays at the depth reached (spec, Open questions 1 and 3).
+  The P-1 bus proof also allows `dat_o` to differ on idle cycles that select a result window
+  in the read mux. The reads-only requirement in #488 remains open.
+- **P-13, sequential equivalence of netlist to RTL.** Open: the per-module runs are inconclusive
+  (netlist registers with no RTL counterpart, time limits, and a refused submodule cut at the
+  top). Until it closes, the properties are re-run on each netlist rather than carried (spec,
+  P-13; decision record 0014). After routing this includes the post-route netlist.
+- **P-1 on the netlist.** With the idle-cycle exception, the two-trace proof closes by induction
+  on RTL with abstract engines. Can the mapped netlist proof close by induction or reach a depth
+  that covers one 478-cycle derivation (spec, Open questions 1 and 3)?
 - **`gated`-persists-then-`RESEED_REQUIRED`.** The spec names the transition but no persistence
   threshold, so none is implemented; the threshold needs a decision record before it can be built
   or tested (`trng-if-sim` record, "Not covered").
@@ -165,6 +171,6 @@ not drive architecture before the target closes.
 1. The November 21 CTS run on the pre-upgrade netlist measured 1.8092 mm^2 core at 41.43 % utilization against a placeholder budget of 0.50 mm^2 (fallback 0.75 mm^2). Should the area row be re-set to the measured figure by a decision record before the route, or should the design be reduced toward the budget first?
 2. The top-level netlist misses the 50 MHz target before layout in the DRBG AES instance (#492). Should that be fixed before the route (#47), or wait for the post-route STA in #50?
 3. With the 0.10.0 runner deployed, should the client upgrade and re-attestation land ahead of #47 or as part of it? If the fleet route must wait for that work, should #47 use the manual local route?
-4. P-1 at the bus is proven on RTL (#488). Should the netlist re-proof be filed now, or after the
-   T1 layout chain?
+4. The reads-only P-1 bus requirement remains open on RTL (#488). Should the netlist proof be
+   filed now, or after the T1 layout chain?
 5. While every unmet T1 item waits on #47, what should new proposals target: the property work in question 4, more consolidation of the evidence machinery, or nothing until the route lands?

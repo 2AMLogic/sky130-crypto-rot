@@ -1,0 +1,4 @@
+.fsm keyladder prf.core.state
+.map 00 --1
+.map 10 -1-
+.map 01 1--
