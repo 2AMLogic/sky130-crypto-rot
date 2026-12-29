@@ -55,6 +55,24 @@ def modules_crossed(path: dict) -> list[str]:
     return out
 
 
+#: D nets of the flops expected to be unconstrained with no input delay: first
+#: synchronizer stages of sibling pins, and the DRBG's capture of a bus field.
+EXPECTED_OPEN_D = re.compile(r"^(trng_alarm|trng_gated|trng_clk|gen_bits\[\d+\])$")
+
+
+def flop_nets(netlist: str, pin: str) -> tuple[str, str]:
+    """(D net, Q net) of the flop whose `.../D` endpoint is `pin`."""
+    name, inst = MODULES[module_of(pin)], pin.split("/")[-2]
+    blocks = [b for b in netlist.split("\nendmodule")
+              if re.search(r"^module (?:\S*\\)?%s *\(" % name, b, re.M)]
+    cell = re.search(r"^ *sky130_fd_sc_hd__\w+ %s \((.*?)\);" % re.escape(inst),
+                     blocks[0] if len(blocks) == 1 else "", re.M | re.S)
+    if not cell:
+        raise SystemExit(f"{pin}: cell not found in {NETLIST}")
+    nets = dict(re.findall(r"\.(\w+)\(([^()]*)\)", cell.group(1)))
+    return nets["D"].strip(), nets["Q"].strip()
+
+
 def unconstrained(text: str) -> list[str]:
     head = re.search(r"There (?:are|is) (\d+) unconstrained endpoints?\.", text)
     pins = [line.strip() for line in text.splitlines() if line.startswith("  ")]
@@ -149,6 +167,13 @@ def body(sta: dict, rows: list[dict], omitted: list[str], versions: dict) -> str
     ends = rows[0]["open"]
     outputs = [p for p in ends if "/" not in p]
     flops = [p for p in ends if "/" in p]
+    netlist = (rc.REPO / NETLIST).read_text()
+    nets = {p: flop_nets(netlist, p) for p in flops}
+    described = ", ".join(f"`{p}` (D `{d}`, Q `{q}`)" for p, (d, q) in nets.items())
+    unexpected = [f"`{p}`" for p, (d, _) in nets.items() if not EXPECTED_OPEN_D.match(d)]
+    unclocked = max(r["c"]["constraint_completeness"]["unclocked_registers"]["count"] for r in rows)
+    gaps = (f"**Unexpected coverage gaps**: {', '.join(unexpected) or 'no flop pin'} outside the expected set "
+            f"(sibling-pin synchronizer inputs, DRBG `gen_bits` capture); {unclocked} unclocked registers.")
     misses = [f"`{r['c']['corner']}` ({r['c']['worst_slack_ns']} ns, {r['c']['setup_violation_count']} endpoints)"
               for r in rows if r["c"]["setup_violation_count"]]
     wire = sorted({json.dumps(r["c"]["wire_load"], sort_keys=True) for r in rows})
@@ -163,7 +188,7 @@ def body(sta: dict, rows: list[dict], omitted: list[str], versions: dict) -> str
 - **TRNG clock interface**: `trng_clk` is not declared as a clock. The RTL samples it as data through flops clocked by `clk` (`trng_if`), so the only timed clock domain is `clk`; the input-to-first-synchronizer-flop arcs are unconstrained, as asynchronous inputs, and nothing here checks the crossing.
 - **Reset**: recovery/removal from the `rst_n` port is untimed (no input delay).
 - **Wire model**: ideal wires. No wire-load model was requested and the session reports `{wire[0] if len(wire) == 1 else wire}`: zero wire capacitance and delay. The clock is ideal (no tree, zero skew). Max slew and max capacitance use the liberty's own limits on pin loads alone, so routed numbers will differ.
-- **Unconstrained endpoints** (same {len(ends)} at every corner): {len(outputs)} output ports (no output delay) and {len(flops)} flop data pins fed by input ports alone (no input delay). Output ports: {', '.join(f'`{p}`' for p in outputs)}. Flop pins: {', '.join(f'`{p}`' for p in flops)}. The flop pins are: `_4705_`/`_4707_`, the first `trng_alarm`/`trng_gated` synchronizer stages in the top; `u_drbg/_64_`..`_74_`, the DRBG `gen_bits` capture from the bus; `u_drbg/u_if/_3898_`/`_3900_`, the first `trng_alarm`/`trng_clk` synchronizer stages. All follow from the omitted I/O delays; none is an unclocked register and no unexpected gap was found. Output ports not listed are tied constants. A constrained endpoint may also have an input-port leg, and that leg is not timed.
+- **Unconstrained endpoints** (same {len(ends)} at every corner): {len(outputs)} output ports (no output delay) and {len(flops)} flop data pins fed by input ports alone (no input delay). Output ports: {', '.join(f'`{p}`' for p in outputs)}. Flop pins, with the nets they connect in their module: {described}. These are the first `trng_alarm`/`trng_gated`/`trng_clk` synchronizer stages and the DRBG's `gen_bits` capture from the bus; all follow from the omitted I/O delays. {gaps} Output ports not listed are tied constants. A constrained endpoint may also have an input-port leg, and that leg is not timed.
 - **Omitted optional corners**: {'; '.join(omitted) or 'none'}.
 
 ## Summary
