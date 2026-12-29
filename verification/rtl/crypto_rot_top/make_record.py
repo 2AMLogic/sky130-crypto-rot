@@ -73,6 +73,7 @@ TEST_TO_ROWS = {
     "test_drbg": ("4.1", "4.2", "4.3", "4.6", "6.3"),
     "test_zeroize": ("4.5", "5.2", "5.4", "5.5", "6.3"),
     "test_escalation": ("5.3",),
+    "test_root_key_valid": ("3.1",),
     "test_key_readback": ("3.6", "6.4"),
 }
 ROW_NOTES = {
@@ -81,7 +82,7 @@ ROW_NOTES = {
     "2.3": "empty, partial-final-word and multi-word messages exercise the hardware padding path; the 55/56/63/64/119 boundary sweep is the sha256 core bench's row",
     "2.4": "RFC 4231 cases 1-3 only. Case 4 fits the 32-byte bus key slot and is untested here. Case 5 requires a truncated tag, and cases 6-7 use 131-byte keys that exceed the slot",
     "2.5": "the TB half only (bus keys enter through the write-only KEY_LOAD window); the never-on-the-bus half is FORMAL P-3/P-5",
-    "3.1": "the TB half only (root-key derivations match the model); FORMAL P-1 is the sibling's",
+    "3.1": "the TB half only (root-key derivations match the model; `root_key_valid` refusal and withdrawal, 0014); FORMAL P-1 is the sibling's",
     "3.6": "the TB half only (no read path found); FORMAL P-1/P-2 are the sibling's",
     "4.1": "golden-model cross-check with the derivation function; the published CAVP AES-128 use-df vectors are the drbg core bench's row",
 }

@@ -186,6 +186,137 @@ def ctx_for(rng):
     return rng.randbytes(32)
 
 
+def prf_secrets(dut):
+    """Every register of the KDF HMAC that holds root key or state derived from it."""
+    c = dut.prf.core
+    regs = [("k0", dut.prf.k0), ("inner", dut.prf.inner), ("core.w", c.w), ("core.hh", c.hh)]
+    regs += [(f"core.{r}", getattr(c, r)) for r in "abcdefgh"]
+    return {name: int(sig.value) for name, sig in regs}
+
+
+async def step(dut):
+    await RisingEdge(dut.clk)
+    await FallingEdge(dut.clk)
+
+
+async def start_root_derive(b, slot, mask, ctx):
+    """Returns at the falling edge after the acceptance edge N."""
+    check(await b.derive(slot, mask, ctx, wait=False) == 0, "withdrawal: root derive refused")
+
+
+async def root_withdrawal(b):
+    """root_key_valid dropped during a root derivation (decision record 0014)."""
+    dut = b.d
+    rng = b.rng
+    await b.zeroize()
+    dut.root_key_valid.value = 1
+    check(int.from_bytes(b.root, "big") != 0, "withdrawal: root key is zero")
+
+    # reference run: the offsets (edges after acceptance) at which the ladder,
+    # HMAC or core state changes, plus the neighbours of each
+    ctx = ctx_for(rng)
+    await start_root_derive(b, 1, 0b0100, ctx)
+    trace = []
+    while int(dut.state.value) in (1, 2, 3) and len(trace) < MAX_DERIVE:
+        trace.append((int(dut.state.value), int(dut.prf.state.value), int(dut.prf.core.state.value)))
+        await step(dut)
+    check(await b.wait_done(), "withdrawal: reference derivation never completed")
+    # trace[k] is the state before edge N+1+k; dropping valid there is sampled
+    # by that edge. k = 0 is the capture edge, the last k is the slot write.
+    cuts = {0, 1, len(trace) - 1}
+    for k in range(1, len(trace)):
+        if trace[k] != trace[k - 1]:
+            cuts |= {k - 1, k, min(k + 1, len(trace) - 1)}
+    check({t[1] for t in trace} >= {0, 4, 5, 6, 7, 8, 9}, "withdrawal: an HMAC phase was not traced")
+
+    for prior in (False, True):     # destination slot empty, then already valid
+        points = sorted(cuts) if not prior else [0, 1, len(trace) // 2, len(trace) - 1]
+        for k in points:
+            where = f"drop before edge N+{k + 1}, {'valid' if prior else 'empty'} destination"
+            await b.zeroize()
+            dut.root_key_valid.value = 1
+            await b.derive(0, 0b1100, ctx_for(rng))
+            if prior:
+                await b.derive(1, 0b0100, ctx_for(rng))
+            snap = b.snap()
+            await start_root_derive(b, 1, 0b0100, ctx)
+            for _ in range(k):
+                await step(dut)
+            if k == 0:
+                check(not any(prf_secrets(dut).values()), f"{where}: HMAC not clean before capture")
+            else:
+                # k0 and inner are zeroed once the MAC is done; core.hh then holds it
+                check(any(prf_secrets(dut).values()), f"{where}: nothing held (vacuous)")
+            dut.root_key_valid.value = 0
+            await step(dut)             # the first edge that samples valid low
+            left = [n for n, v in prf_secrets(dut).items() if v]
+            check(not left, f"{where}: still holds {left}")
+            check(int(dut.busy.value) == 0, f"{where}: busy after withdrawal")
+            check(int(dut.err_pulse.value) == 1 and int(dut.err_code.value) == E_ROOT_INVALID,
+                  f"{where}: E_ROOT_INVALID not reported")
+            check(int(dut.done_pulse.value) == 0, f"{where}: done_pulse on an aborted derivation")
+            check(int(dut.ctx_q.value) == 0, f"{where}: ctx kept")
+            check(b.snap() == snap, f"{where}: slot state changed")
+            # raising valid again does not resume it
+            dut.root_key_valid.value = 1
+            for _ in range(8 if k else len(trace) + 8):
+                await step(dut)
+                check(int(dut.busy.value) == 0 and int(dut.done_pulse.value) == 0,
+                      f"{where}: derivation resumed")
+                check(not any(prf_secrets(dut).values()), f"{where}: HMAC reloaded")
+            check(b.snap() == snap, f"{where}: slot state changed after valid returned")
+            c2 = ctx_for(rng)
+            check(await b.derive(1, 0b0100, c2) == 0, f"{where}: next derive refused")
+            got, _ = await b.release("hmac", 1)
+            check(got.to_bytes(32, "big") == model_derive(b.root, 1, 0xFF, 4, c2),
+                  f"{where}: next derive value")
+
+    # a command refused on the abort edge: the abort is what is reported
+    await b.zeroize()
+    await start_root_derive(b, 1, 0b0100, ctx)
+    await step(dut)
+    err = await b.pulse(cmd_lock=1, cmd_slot=0, root_key_valid=0)
+    check(err == E_ROOT_INVALID, f"abort with a command in the same cycle: err {err}")
+    dut.root_key_valid.value = 1
+
+    # withdrawal one edge after the slot write: the slot stands and completes
+    await b.zeroize()
+    await start_root_derive(b, 1, 0b0100, ctx)
+    for _ in range(len(trace)):
+        await step(dut)
+    dut.root_key_valid.value = 0
+    await step(dut)
+    check(int(dut.done_pulse.value) == 1 and int(dut.err_pulse.value) == 0,
+          "drop after the slot write: not completed")
+    check(not any(prf_secrets(dut).values()), "drop after the slot write: HMAC not cleared")
+    got, _ = await b.release("hmac", 1)
+    want = model_derive(b.root, 1, 0xFF, 4, ctx)
+    check(got.to_bytes(32, "big") == want, "drop after the slot write: slot value")
+
+    # valid low leaves written slots, slot-parent derivations and loads alone
+    dut.root_key_valid.value = 1
+    await b.zeroize()
+    cp, cc = ctx_for(rng), ctx_for(rng)
+    await b.derive(0, 0b1100, cp)            # also leaves par_root set
+    parent = model_derive(b.root, 0, 0xFF, 0b1100, cp)
+    snap = b.snap()
+    dut.root_key_valid.value = 0
+    await ClockCycles(dut.clk, 4)
+    await FallingEdge(dut.clk)
+    check(b.snap() == snap, "withdrawal altered a written slot")
+    key = rng.randbytes(32)
+    check(await b.load(2, 0b0100, key) == 0, "load with root invalid refused")
+    got, _ = await b.release("hmac", 2)
+    check(got.to_bytes(32, "big") == key, "load with root invalid: value")
+    dut.root_key_valid.value = 1
+    check(await b.derive(1, 0b0100, cc, parent=0, wait=False) == 0, "slot-parent derive refused")
+    dut.root_key_valid.value = 0
+    check(await b.wait_done(), "slot-parent derivation disturbed by root_key_valid low")
+    got, _ = await b.release("hmac", 1)
+    check(got.to_bytes(32, "big") == model_derive(parent, 1, 0, 4, cc), "slot-parent value")
+    dut.root_key_valid.value = 1
+
+
 @cocotb.test()
 async def test_keyladder(dut):
     cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
@@ -401,6 +532,8 @@ async def test_keyladder(dut):
         got, _ = await b.release("hmac", 1)
         check(got.to_bytes(32, "big") == model_derive(b.root, 1, 0xFF, 0b1100, ZERO),
               f"derive after abort at {cut}: value")
+
+    await root_withdrawal(b)
 
     dut._log.info(f"SUMMARY derivations={b.derived} failures={len(fails)}")
     for f in fails:

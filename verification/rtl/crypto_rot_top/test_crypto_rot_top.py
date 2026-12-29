@@ -1566,6 +1566,48 @@ async def test_zeroize(dut):
 
 
 @cocotb.test()
+async def test_root_key_valid(dut):
+    """STATUS[9], refusal and withdrawal of the root key (decision record 0014)."""
+    t = Top(dut)
+    await t.reset()
+    await t.wait_ready()
+    if not await t.seed_and_derive():
+        assert not t.fails, "first failing check: " + t.fails[0]
+        return
+    ctx = t.rng.randbytes(32)
+
+    st, _ = await t.bus.read(STATUS)
+    t.check(st >> 9 & 1 == 1, "STATUS[9] low with root_key_valid high")
+    slots = st >> 16
+    dut.root_key_valid.value = 0
+    st, _ = await t.bus.read(STATUS)
+    t.check(st >> 9 & 1 == 0, "STATUS[9] high with root_key_valid low")
+    err, _ = await t.kdf_derive(0, 0b0001, ctx)
+    t.check(err == "KDF err code 7", f"root DERIVE with valid low: {err}")
+    st, _ = await t.bus.read(STATUS)
+    t.check(st >> 16 == slots, f"refused root DERIVE changed slots ({st:#010x})")
+
+    # withdrawn while the ladder is busy
+    dut.root_key_valid.value = 1
+    await clear_faults(t)
+    err = await t.bus.write(KDF_CTRL, 0b0001 << 16 | 1 << 8 | 1)  # slot 0, root
+    t.check(not err, "derive write faulted")
+    st, _ = await t.bus.read(KDF_STATUS)
+    t.check(st & 1 == 1, "ladder not busy before withdrawal")
+    dut.root_key_valid.value = 0
+    await t.cycles(2)
+    st, _ = await t.bus.read(KDF_STATUS)
+    t.check(st & 0xF7 == (1 << 2 | 7 << 4), f"KDF_STATUS after withdrawal: {st:#x}")
+    irq, _ = await t.bus.read(IRQ_PEND)
+    t.check(irq & 3 == 2, f"IRQ_PEND after withdrawal: {irq:#x}")
+
+    dut.root_key_valid.value = 1
+    err, _ = await t.kdf_derive(0, 0b0001, ctx)
+    t.check(err is None, f"root DERIVE after withdrawal: {err}")
+    assert not t.fails, "first failing check: " + t.fails[0]
+
+
+@cocotb.test()
 async def test_escalation(dut):
     t = Top(dut)
     await t.reset()

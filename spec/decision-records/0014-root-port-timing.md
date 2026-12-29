@@ -1,0 +1,75 @@
+# 0014 - Root-key port timing and withdrawal during a derivation
+
+Status: Accepted. Date: 2026-12-29. Issue #478. Implements 0007, which stays
+in force; nothing in it is superseded.
+
+## Context
+
+0007 says the root key is read only while `root_key_valid` is high and that
+valid low zeroizes the held copy. It gives no port timing, and the key ladder
+checked valid only when it accepted the command: the key was sampled one
+clock later, and a later drop left the derivation running.
+
+## Port timing
+
+`root_key[255:0]` and `root_key_valid` are synchronous to `clk`. The block has
+no synchronizer on either pin: the integrator meets setup and hold on both at
+every rising edge. A `root_key_valid` pulse that no rising edge samples is not
+seen.
+
+All 256 bits of `root_key` must be stable whenever `root_key_valid` is high;
+change the key only while valid is low.
+
+For a root `DERIVE` (`KDF_CTRL` with `DERIVE` and `PARENT_ROOT`):
+
+| Rising edge | What happens | `root_key_valid` |
+|---|---|---|
+| N, acceptance (the `KDF_CTRL` write takes effect) | command checked | low gives `E_ROOT_INVALID`; no slot changes |
+| N+1, capture | `root_key` is loaded into the KDF HMAC (`u_kdf.prf.k0`); the only edge that samples the key | low aborts; the key is not loaded |
+| N+2 .. W | HMAC runs; W writes the destination slot | low aborts |
+| after W | HMAC scratch cleared, `done_pulse` | ignored |
+
+The integrator does not need to know W: hold valid high until
+`KDF_STATUS.BUSY` reads 0, or read `ERR` afterwards to learn that the
+derivation was aborted.
+
+`STATUS[9]` is the pin itself, combinationally, at the time of the read. It is
+not a record of whether an earlier derivation saw the key as valid.
+
+## Withdrawal
+
+There is no separate hold register. The held copy of 0007 is the KDF HMAC's
+`k0`, plus the state derived from it (`inner` and the SHA-256 core's `w`, `hh`
+and `a`..`h`).
+
+On the first rising edge in N+1 .. W that samples `root_key_valid` low:
+
+- `k0`, `inner` and the core registers are zero after that edge (bound: that
+  one edge). At N+1 the key is never loaded.
+- No slot is written. A destination slot that was empty stays empty; one that
+  was already valid keeps its previous value, mask and depth. (0007's "zeroized
+  with the slots" is the `zeroize` behaviour and is unchanged; withdrawing
+  valid is not a zeroize of the slots.)
+- The ladder returns to idle: `KDF_STATUS` shows `BUSY` 0, `ERR` 1, `DONE` 0,
+  `ERR_CODE` 7 (`E_ROOT_INVALID`), and the `ERROR` interrupt pending bit is set
+  as for any ladder refusal. A command written in the same clock is refused and
+  only this code is reported.
+- Raising valid again does not resume it. Issue a new `DERIVE`.
+
+Valid low does not affect written slots, derivations with a slot parent,
+software key loads or any other engine. `zeroize` keeps priority: when both
+apply on one edge everything is cleared and no error is reported.
+
+## Consequences
+
+`root_key_valid` now reaches the clear of the KDF HMAC combinationally, so it
+is a timed input to those flops. No timing analysis of that path is claimed
+here. A glitch that is sampled low costs the derivation in flight.
+
+## Evidence
+
+`verification/rtl/keyladder/test_keyladder.py` (`root_withdrawal`) reads the
+held registers directly; the `KL_NEG_ROOT_HOLD` negative control must fail it.
+`verification/rtl/crypto_rot_top/test_crypto_rot_top.py`
+(`test_root_key_valid`) checks the bus-visible outcome. Both are RTL
+simulation; neither is a formal proof or a gate-level check.

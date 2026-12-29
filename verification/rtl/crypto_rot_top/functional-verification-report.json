@@ -4,8 +4,8 @@
   "hdl_toplevel": "tb_top",
   "testbench": "test_crypto_rot_top",
   "status": "pass",
-  "test_count": 13,
-  "passed_count": 13,
+  "test_count": 14,
+  "passed_count": 14,
   "failed_count": 0,
   "skipped_count": 0,
   "tests": [
@@ -13,79 +13,85 @@
       "name": "test_status_regs",
       "status": "passed",
       "sim_time_ns": 2970.0,
-      "real_time_s": 0.024
+      "real_time_s": 0.039
     },
     {
       "name": "test_irq_sticky",
       "status": "passed",
       "sim_time_ns": 9070.0,
-      "real_time_s": 0.04
+      "real_time_s": 0.072
     },
     {
       "name": "test_kats",
       "status": "passed",
       "sim_time_ns": 169270.0,
-      "real_time_s": 2.309
+      "real_time_s": 3.741
     },
     {
       "name": "test_aes_done",
       "status": "passed",
       "sim_time_ns": 11910.0,
-      "real_time_s": 0.198
+      "real_time_s": 0.314
     },
     {
       "name": "test_aes_din_gate",
       "status": "passed",
       "sim_time_ns": 107530.00000000003,
-      "real_time_s": 1.497
+      "real_time_s": 3.177
     },
     {
       "name": "test_aes_consecutive_start",
       "status": "passed",
       "sim_time_ns": 63450.0,
-      "real_time_s": 0.619
+      "real_time_s": 1.145
     },
     {
       "name": "test_hmac_consecutive_start",
       "status": "passed",
       "sim_time_ns": 118270.0,
-      "real_time_s": 1.109
+      "real_time_s": 2.274
     },
     {
       "name": "test_hmac_abort",
       "status": "passed",
       "sim_time_ns": 141830.0,
-      "real_time_s": 1.256
+      "real_time_s": 2.694
     },
     {
       "name": "test_escalation_window",
       "status": "passed",
       "sim_time_ns": 54750.0,
-      "real_time_s": 0.613
+      "real_time_s": 1.74
     },
     {
       "name": "test_drbg",
       "status": "passed",
       "sim_time_ns": 82590.0,
-      "real_time_s": 0.889
+      "real_time_s": 1.936
     },
     {
       "name": "test_zeroize",
       "status": "passed",
       "sim_time_ns": 184810.0,
-      "real_time_s": 1.96
+      "real_time_s": 4.482
+    },
+    {
+      "name": "test_root_key_valid",
+      "status": "passed",
+      "sim_time_ns": 63930.0,
+      "real_time_s": 1.872
     },
     {
       "name": "test_escalation",
       "status": "passed",
-      "sim_time_ns": 149709.99999999988,
-      "real_time_s": 1.758
+      "sim_time_ns": 149710.00000000012,
+      "real_time_s": 3.587
     },
     {
       "name": "test_key_readback",
       "status": "passed",
       "sim_time_ns": 59290.0,
-      "real_time_s": 0.82
+      "real_time_s": 1.855
     }
   ],
   "coverage": null,
@@ -98,12 +104,12 @@
     "results_xml": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/results_icarus.xml",
       "scope": "repo",
-      "sha256": "sha256:63222a5f28073b2ed81b8af9214c06370a70cb49f0616bcd261dd06d32dcde97"
+      "sha256": "sha256:9f9f1e6aa81c9d179fe1d34d0107883dec0848b9ada302c110be4f1a5bf89a78"
     },
     "test_log": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/test_icarus.log",
       "scope": "repo",
-      "sha256": "sha256:d677e0ba777285ef0116dd204706426ec4d9facdcc27a9eaf732268241aea653"
+      "sha256": "sha256:b6b4e1aa5cb32c0deabc792e96a16c1f2f08f8d9b04f7294015746622dcbb819"
     },
     "build_log": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/build_icarus.log",
@@ -131,7 +137,7 @@
       {
         "path": "rtl/keyladder/keyladder.v",
         "scope": "repo",
-        "sha256": "955e7634d8e6fce5eaf7861fc18df6149972d8671cea808d1826fbce598120a7"
+        "sha256": "e5106983f0693c121f7d8fb0cdfd14d572e166e737bd8c03a0aa2f5783102b0c"
       },
       {
         "path": "rtl/aes/aes_core.v",
@@ -174,7 +180,7 @@
     "deck": null,
     "input": {
       "role": "source",
-      "content_hash": "sha256:f5ef0e0d96ec9018078dbe9339a7cee9d2d62749fa306ec65631a810b40a72b3"
+      "content_hash": "sha256:25ff9093fe2c5db9b45b818efe8652be6d46590abdbe76989a24979284e0b7d4"
     },
     "request_sha256": "f637c42b0462906ff819b54a56d3b55cbd5e3eca0e383f2ff988277e0861c731"
   }

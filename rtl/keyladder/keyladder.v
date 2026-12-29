@@ -46,9 +46,18 @@
 // Refusals: err_pulse high for one cycle with err_code; no slot, mask, lock or
 // depth changes. Codes: 1 E_LOCKED_DST, 2 E_PARENT_INVALID (parent not valid,
 // i.e. never derived or zeroized, or locked), 3 E_NO_KDF_PARENT, 4
-// E_MASK_CHANGE, 5 E_DEPTH, 6 E_BUSY, 7 E_ROOT_INVALID (root_key_valid low),
+// E_MASK_CHANGE, 5 E_DEPTH, 6 E_BUSY, 7 E_ROOT_INVALID (root_key_valid low:
+// at acceptance, or withdrawn during a root derivation),
 // 8 E_SELF, 9 E_LOCK_INVALID (lock of a slot that is not valid).
 // done_pulse is high for one cycle when an accepted derive/lock/load completes.
+//
+// Root-key withdrawal (decision records 0007 and 0014): in a root derivation,
+// root_key_valid low on any rising edge from the capture edge (the one after
+// acceptance) through the edge that would write the slot aborts it. That same
+// edge applies the HMAC `clear` (so root_key is not loaded, or k0, inner and
+// the core registers are zeroed), writes no slot, returns to idle and raises
+// err_pulse with E_ROOT_INVALID (no done_pulse). It is not resumed.
+// Slot-parent derivations, software loads and written slots are unaffected.
 //
 // zeroize (highest priority, synchronous): clears every slot value, valid,
 // mask, lock and depth, the captured derivation parameters (root-select,
@@ -214,7 +223,17 @@ module keyladder (
         else                   msg_byte = (cnt == 6'd50) ? 8'h01 : 8'h00;
     end
 
-    wire h_clear = zeroize || (state == S_CLR);
+    // Root-key withdrawal (header). S_CLR is excluded: the slot is already
+    // written and the HMAC is being cleared there anyway.
+`ifdef KL_NEG_ROOT_HOLD
+    // Negative control (d): withdrawal after acceptance is ignored.
+    wire root_abort = 1'b0;
+`else
+    wire root_abort = par_root && !root_key_valid &&
+                      (state == S_START || state == S_MSG || state == S_WAIT);
+`endif
+
+    wire h_clear = zeroize || (state == S_CLR) || root_abort;
 
     hmac_sha256 prf (
         .clk(clk), .rst_n(rst_n),
@@ -303,7 +322,15 @@ module keyladder (
                 err_code  <= chk;
             end
 
-            case (state)
+            // An abort replaces the sequencer step, so no slot is written even
+            // on the mac_valid edge, and its report replaces the E_BUSY of a
+            // command refused in the same cycle.
+            if (root_abort) begin
+                err_pulse <= 1'b1;
+                err_code  <= E_ROOT_INVALID;
+                ctx_q     <= 256'd0;
+                state     <= S_IDLE;
+            end else case (state)
                 S_IDLE: if (accepted) begin
                     if (cmd_lock) begin
                         case (cmd_slot)
