@@ -21,6 +21,9 @@ For `bus_logic` the gate file is the `crypto_rot_top` module alone, with the
 `drbg_top` with the RTL's parameters; the four stubs are generated from the
 netlist's port declarations. Both derived files are written beside the request
 and their sha256 is in the result.
+The parameters are read from the RTL's `u_drbg` instance, and the driver
+stops unless yosys gives `drbg_top` with those parameters the same module name
+as the netlist's instance.
 
 The two `.fsm` files are the encoding `synth -encfile` chooses for
 `sha256_core.state` (binary to one-hot), with the signal spelled as the
@@ -31,6 +34,12 @@ sources of the netlist's synthesis request.
 `--control` changes one gate of the judged module (the first NAND2 that drives
 a flip-flop D pin becomes a NOR2) and runs the same proof. It is only evidence
 for a module whose unchanged proof reports `equivalent`.
+
+Runs of the same proof are serialized by a lock on the request directory. The
+result's input hashes are the ones `klt` reports; a run without a report
+records the inputs captured before launch (`input_hash_source`). A cut `klt`
+refuses as unsupported is `inconclusive`; any other run without a report is
+`error` and exits 1. `verification/test_netlist_equiv_prove.py` covers these.
 
 Verdicts are recorded under `verification/records/netlist-equiv/`. Nothing
 here is a security or side-channel claim.
