@@ -47,15 +47,19 @@ yosys -q -p "read_verilog -formal -sv top_f.v keyladder_f.v aes_abstract.v hmac_
   || { cat state.yosys.log >&2; exit 1; }
 python3 "${HERE}/gen.py" --check-state design.json | tee state.txt
 
-# The task list is p1.sby's own [tasks] section. All tasks share one sby status
-# database, and two processes creating it at once can crash one of them, so the
-# first task runs alone and the rest two at a time.
+# Without -d, sby puts every task's status database in p1/status.sqlite.
+# Give each worker its own database in the work directory make_record.py reads.
 tasks="$(sby -f p1.sby --dumptasks)"
-run_tasks() {
-  xargs -P "$1" -I{} sh -c 'sby -f p1.sby {} > {}.out 2>&1; grep -E "DONE \(" {}.out | tail -1 || echo "{}: sby did not finish"'
-}
-head -n 1 <<<"${tasks}" | run_tasks 1
-tail -n +2 <<<"${tasks}" | run_tasks 2
+xargs -n 1 -P 2 bash -c '
+  task="$1"
+  rc=0
+  sby -f -d "p1_${task}" p1.sby "${task}" > "${task}.out" 2>&1 || rc=$?
+  # A completed counterexample also exits nonzero. Let make_record.py judge it.
+  if ! grep -F "DONE (" "${task}.out"; then
+    echo "${task}: sby did not finish (exit ${rc}), see ${PWD}/${task}.out" >&2
+    exit 1
+  fi
+' _ <<<"${tasks}" || exit 1
 
 # A misspelt name becomes a free implicit wire in Yosys, which would silently
 # weaken (or break) a property. Refuse any.

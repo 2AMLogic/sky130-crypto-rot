@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -35,6 +37,45 @@ def test_sby_task_list_is_the_expect_table(gen):
     tasks = [ln.split()[0] for ln in
              text.split("[tasks]\n")[1].split("\n[options]")[0].splitlines() if ln.strip()]
     assert sorted(tasks) == sorted(gen.EXPECT)
+
+
+def test_runner_isolates_tasks_and_reports_a_crash(tmp_path):
+    # Run the real script in a scratch tree, stubbing staging and the solvers.
+    runner = tmp_path / "verification/formal/bus_isolation/run.sh"
+    runner.parent.mkdir(parents=True)
+    shutil.copy2(HERE / "run.sh", runner)
+    tools = tmp_path / ".venv/bin"
+    tools.mkdir(parents=True)
+    for name in ("yosys", "yosys-smtbmc", "z3"):
+        (tools / name).symlink_to("/bin/true")
+    (tools / "python3").write_text("""#!/bin/sh
+if [ "$2" = --stage ]; then mkdir -p "$3"; fi
+""")
+    (tools / "sby").write_text("""#!/bin/sh
+if [ "$3" = --dumptasks ]; then
+    echo read_only
+    echo cover
+    exit 0
+fi
+if [ "$2" != -d ] || [ "$3" != "p1_$5" ]; then exit 1; fi
+if [ "$5" = cover ]; then
+    echo "disk I/O error" >&2
+    exit 1
+fi
+echo "DONE (FAIL, rc=2)"
+exit 2
+""")
+    for name in ("python3", "sby"):
+        (tools / name).chmod(0o755)
+
+    result = subprocess.run([runner], capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "DONE (FAIL, rc=2)" in result.stdout
+    assert "cover: sby did not finish (exit 1)" in result.stderr
+    assert "read_only: sby did not finish" not in result.stderr
+    log = tmp_path / "flow/build/formal/bus_isolation/cover.out"
+    assert str(log) in result.stderr
+    assert "disk I/O error" in log.read_text()
 
 
 def test_the_verdict_refuses_weaker_runs(gen):
