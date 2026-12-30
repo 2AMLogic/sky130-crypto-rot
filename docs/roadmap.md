@@ -51,11 +51,11 @@ milestone are still ahead.
     two. ABC BMC3 checked those bounds through 12 frames on the committed netlist (`c60ce32c`),
     and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
     order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261226-022209-5e9f0fb.md).
-  - P-13 (netlist-to-RTL equivalence): nothing proven. On the pre-layout netlist, `klt equiv` is
+  - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on the #492 netlist were
     inconclusive for `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and
     `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
-    `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run
-    (decision record 0014, `verification/records/netlist-equiv/`).
+    `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run (decision record 0014).
+    [Equivalence record](../verification/records/netlist-equiv/records/20261230-045305-b4643fa.md).
   - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
     three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
     (`verification/records/bus-fault-formal/`, #444).
