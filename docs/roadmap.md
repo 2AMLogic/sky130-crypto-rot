@@ -30,12 +30,11 @@ milestone are still ahead.
 - **T1 item 5.** PR #298 merged the functional-verification report for #296 (closed).
   CI checks the report's freshness. The run record maps the tests to spec rows and lists
   coverage gaps. Corner STA on the routed design remains open under #50.
-  [Run record and coverage table](../verification/records/crypto-rot-top-sim/records/20261228-044247-edabbb5.md).
-- **Top-level netlist.** PR #299 regenerated the committed netlist under klayout-tools 0.9.2
-  (SHA-256 prefix `57246b5b3675`). It has 114694 instances and a CI freshness check.
-  The November 17 run used the earlier netlist (`e16717679e42`) for its P-12 and P-2 structural
-  proofs, P-10 clear-term check and P-14 cone check.
-  [Formal record for #88](../verification/records/crypto-rot-top-netlist-formal/records/20261117-111612-2e684e7.md).
+  [Run record and coverage table](../verification/records/crypto-rot-top-sim/records/20261230-062429-89b3a08.md).
+- **Top-level netlist.** #492 regenerated the committed netlist with klayout-tools 0.10.9
+  (SHA-256 prefix `51ec42d28a68`, 89973 instances, including the #478 RTL). A second synthesis reproduced it byte
+  for byte. The P-12 and P-2 structural proofs, P-10 clear-term check and P-14 cone check
+  passed on this netlist. [Netlist proof record](../verification/records/crypto-rot-top-netlist-formal/records/20261230-072030-7c16144.md).
 - **Key isolation, per property** (bounds and abstractions are in the records):
   - P-5, P-6: proven on RTL and on the `keyladder` netlist (`verification/records/keyladder-formal/`).
   - P-7, P-8, P-9: proven on RTL and on the synthesized netlist at module level, AES abstracted
@@ -44,19 +43,20 @@ milestone are still ahead.
     excepted on reads of, and on idle cycles addressing, the three result windows. The narrower
     reads-only exception #488 asks for does not hold (the read mux follows `adr_i` when idle).
     Each tied engine signal is checked on its RTL module except the `trng_if` handshake
-    ([record](../verification/records/bus-isolation-formal/records/20261230-041041-4745a3e.md)).
+    ([record](../verification/records/bus-isolation-formal/records/20261230-044500-5765b85.md)).
     On the netlist it is bounded at the key-ladder boundary only (depth 10) and not proven at the bus.
     P-3 is not claimed as a separate proof.
-  - P-10 (#443): unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
-    escalation to `zr`. From `zr`, 5,423 bits clear within one edge and the other 1,920 within
-    two. ABC BMC3 checked those bounds through 12 frames on the committed netlist (`c60ce32c`),
-    and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
-    order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261226-022209-5e9f0fb.md).
-  - P-13 (netlist-to-RTL equivalence): nothing proven. On the pre-layout netlist, `klt equiv` is
-    inconclusive for `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and
+  - P-10 (#443). Unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
+    escalation to `zr`. On the committed netlist (`51ec42d28a68`), ABC BMC3 checked both clear
+    bounds through 12 frames. ABC PDR proved that 5,423 bits clear within one edge of `zr`
+    and 1,920 within two. The same-cycle negative control failed as expected in frame 4.
+    [P-10 netlist proof record](../verification/records/zeroize-formal/records/20261230-090754-102ec33.md).
+  - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on the netlist before
+    the #478 merge (`089296e5`) were inconclusive for `sha256_core`, `aes_core`,
+    `keyladder` (with `hmac_sha256` and
     `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
-    `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run
-    (decision record 0014, `verification/records/netlist-equiv/`).
+    `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run (decision record 0014).
+    [Equivalence record](../verification/records/netlist-equiv/records/20261230-045305-b4643fa.md).
   - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
     three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
     (`verification/records/bus-fault-formal/`, #444).
@@ -74,7 +74,10 @@ milestone are still ahead.
   (`verification/records/core-pre-layout-sta/`): `aes_core` worst setup slack +7.287 ns;
   `sha256_core` +3.199 ns after the round-adder change of #486 (it was -1.567 ns). It is a
   measurement, not a spec verdict; every timing row in the spec is still "target, unmeasured".
-  These are standalone cores: the top-level netlist misses 20 ns in the DRBG AES instance (#492).
+  With the DRBG prefix incrementer (#492), the whole block meets 20 ns at all six measured
+  pre-layout corners. Its setup margin is +2.850 ns at `ss_100C_1v60` and +1.174 ns at
+  `ss_n40C_1v60`. Both slow corners have slew and capacitance violations. Routed STA is #50.
+  [Whole-block timing record](../verification/records/crypto-rot-top-pre-layout-sta/records/20261230-061844-af050c1.md).
 - **Place-and-route flow.** The November 21 run of the committed flow (`layout/place-and-route.json`,
   `flow/pnr/crypto_rot_top/`) used netlist `e16717679e42`. At CTS it recorded 134465 placed
   instances, a 1.8092 mm^2 core at 41.43 % utilization, and power delivery `complete` for that
@@ -170,8 +173,7 @@ not drive architecture before the target closes.
 ## Open direction questions
 
 1. The November 21 CTS run on the pre-upgrade netlist measured 1.8092 mm^2 core at 41.43 % utilization against a placeholder budget of 0.50 mm^2 (fallback 0.75 mm^2). Should the area row be re-set to the measured figure by a decision record before the route, or should the design be reduced toward the budget first?
-2. The top-level netlist misses the 50 MHz target before layout in the DRBG AES instance (#492). Should that be fixed before the route (#47), or wait for the post-route STA in #50?
-3. With the 0.10.0 runner deployed, should the client upgrade and re-attestation land ahead of #47 or as part of it? If the fleet route must wait for that work, should #47 use the manual local route?
-4. The reads-only P-1 bus requirement remains open on RTL (#488). Should the netlist proof be
+2. With the 0.10.0 runner deployed, should the client upgrade and re-attestation land ahead of #47 or as part of it? If the fleet route must wait for that work, should #47 use the manual local route?
+3. The reads-only P-1 bus requirement remains open on RTL (#488). Should the netlist proof be
    filed now, or after the T1 layout chain?
-5. While every unmet T1 item waits on #47, what should new proposals target: the property work in question 4, more consolidation of the evidence machinery, or nothing until the route lands?
+4. While every unmet T1 item waits on #47, what should new proposals target: the property work in question 3, more consolidation of the evidence machinery, or nothing until the route lands?

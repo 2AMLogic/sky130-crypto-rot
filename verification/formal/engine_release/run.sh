@@ -48,11 +48,11 @@ yosys -q -p "read_verilog -formal -sv -DP4_NO_PROPS top_f.v keyladder_f.v aes_ab
   || { cat state.yosys.log >&2; exit 1; }
 python3 "${HERE}/gen.py" --check-state design.json | tee state.txt
 
-# the task list is p4.sby's own [tasks] section
+# Give each concurrent sby task its own work directory and status database.
 tasks="$(sby -f p4.sby --dumptasks)"
 long="cover_aes cover_hmac"
 printf '%s\n' ${long} $(printf '%s\n' ${tasks} | grep -vxE 'cover_aes|cover_hmac') \
-  | xargs -P 2 -I{} sh -c 'sby -f p4.sby {} > {}.out 2>&1; grep -E "DONE \(" {}.out | tail -1 || echo "{}: sby did not finish"'
+  | xargs -P 2 -I{} sh -c 'sby -f -d p4_{} p4.sby {} > {}.out 2>&1; grep -E "DONE \(" {}.out | tail -1 || echo "{}: sby did not finish"'
 
 # A misspelt or hierarchical name becomes a free implicit wire in Yosys, which
 # would silently weaken (or break) a property. Refuse any.
