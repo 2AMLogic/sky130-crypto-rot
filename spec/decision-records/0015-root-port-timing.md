@@ -65,7 +65,10 @@ On the first rising edge in N+1 .. W that samples `root_key_valid` low:
   and `FAULT_CLS` class 3 (`0x04`), with the usual escalation rules. The command
   never reaches the ladder, whose only report is `E_ROOT_INVALID`. The bus
   refusal is an error event of its own and sets the same `ERROR` pending bit on
-  the withdrawal edge itself, one edge before the ladder's pulse.
+  the withdrawal edge itself, one edge before the ladder's pulse. At the standalone
+  ladder interface, a command asserted directly on that edge is also refused. Its
+  usual `E_BUSY` code is suppressed because the single error port reports
+  the interrupted derivation's `E_ROOT_INVALID`.
 - `DONE`, `ERR` and `ERR_CODE` belong to the latest accepted `KDF_CTRL` write. A
   write on the first idle cycle is accepted and does not inherit this error.
 - Raising valid again does not resume it. Issue a new `DERIVE`.
@@ -76,14 +79,18 @@ apply on one edge everything is cleared and no error is reported.
 
 ## Consequences
 
-`root_key_valid` now reaches the clear of the KDF HMAC combinationally, so it
-is a timed input to those flops. No timing analysis of that path is claimed
-here. A glitch that is sampled low costs the derivation in flight.
+`root_key_valid` now reaches the KDF HMAC clear, the SHA-256 core scrub/reset
+and the ladder sequencer through combinational logic. The pre-layout delay
+from this pin to those registers has yet to be measured against the 20 ns
+(50 MHz) target. A glitch that is sampled low costs the derivation in flight.
 
 ## Evidence
 
 `verification/rtl/keyladder/test_keyladder.py` (`root_withdrawal`) reads the
 held registers directly; the `KL_NEG_ROOT_HOLD` negative control must fail it.
 `verification/rtl/crypto_rot_top/test_crypto_rot_top.py`
-(`test_root_key_valid`) checks the bus-visible outcome. Both are RTL
-simulation; neither is a formal proof or a gate-level check.
+(`test_root_key_valid`) checks the bus-visible outcome. The formal check in
+`verification/formal/root_withdrawal/prove.py` starts in each active root
+derivation state and checks the withdrawal edge on RTL and on the ladder in the
+committed top-level netlist. It checks the cleared registers, preserved slot
+state and ladder response, with `KL_NEG_ROOT_HOLD` as the clearing control.
