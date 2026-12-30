@@ -149,7 +149,21 @@ module ctr_drbg #(
 
     wire [127:0] iv_blk   = {31'd0, iter_q, 96'd0};
     wire [127:0] df_data  = (blk_q == 4'd0) ? iv_blk : sblock(blk_q, l_bytes, seed);
-    wire [127:0] v_inc    = v_q + 128'd1;
+
+    // V + 1 modulo 2^128: bit i toggles when all lower bits are ones.
+    // Double the prefix width at each level to avoid a long serial carry
+    // from V through the AES block input mux. Pad with the identity for AND.
+    wire [127:0] prefix [0:7];
+    assign prefix[0] = v_q;
+    genvar level;
+    generate
+        for (level = 0; level < 7; level = level + 1) begin : gen_prefix
+            localparam DIST = 1 << level;
+            assign prefix[level+1] = prefix[level] &
+                {prefix[level][127-DIST:0], {DIST{1'b1}}};
+        end
+    endgenerate
+    wire [127:0] v_inc = v_q ^ {prefix[7][126:0], 1'b1};
 
     // -- AES master port ----------------------------------------------------
     wire issuing = (state_q == S_DF_ISSUE) || (state_q == S_OUT_ISSUE) ||
