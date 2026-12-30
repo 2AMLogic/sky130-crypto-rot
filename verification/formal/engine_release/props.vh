@@ -6,8 +6,9 @@
 //      (aes_shell.v) and hmac_sha256 is its real sequencer over a free hash
 //      core (hmac_rtl.v, sha256_abstract.v); drbg_top is free.
 //      Statements 1, 3 (the flags) and 4.
-//   A  every engine output is free every cycle (engines_abstract.v), so a
-//      proof holds for every engine behaviour. Statements 2 (miter.v) and 3.
+//   A  every engine output is free every cycle (aes_abstract.v, hmac_abstract.v,
+//      drbg_abstract.v), so a proof holds for every engine behaviour.
+//      Statements 2 (miter.v) and 3.
 //
 // The reference monitor is not the RTL's rel_deny / aes_start / hmac_start.
 // Which addresses are the result windows and the CTRL registers comes from

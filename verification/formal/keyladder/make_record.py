@@ -41,6 +41,7 @@ INPUTS = (
     "rtl/sha256/sha256_core.v",
     "rtl/hmac/hmac_sha256.v",
     "rtl/keyladder/keyladder.v",
+    "verification/formal/engine_release/hmac_abstract.v",
     "spec/key-isolation-properties.md",
 )
 
@@ -160,6 +161,21 @@ def main() -> int:
     wasm = versions["yosys_wasm"]
     meta_extra = {"tool_versions": versions}
 
+    def p1_state(r):
+        depth = r["depth"]
+        if r["status"] == "PASS":
+            last_frame = depth - 1
+            detail = f"BMC depth {depth} completed"
+        else:
+            # The last frame in the timeout log was started and may be incomplete.
+            last_frame = (r["steps_checked"] or 0) - 1
+            detail = f"BMC depth {depth} timed out"
+        # Frame 0 applies reset. The equality assertion starts at frame 1.
+        if last_frame < 1:
+            return f"no post-reset frames completed ({detail})"
+        frames = "frame 1" if last_frame == 1 else f"frames 1–{last_frame}"
+        return f"non-key outputs equal in {frames} ({detail})"
+
     def row(sby, task, what, mode):
         r = runs[(sby, task)]
         depth = r["depth"]
@@ -171,9 +187,7 @@ def main() -> int:
         elif r["status"] == "FAIL":
             res = f"FAIL, counterexample at step {r['cex_step']}" if r["cex_step"] is not None else "FAIL, counterexample"
         else:
-            reached = (r["steps_checked"] - 1) if r["steps_checked"] else None
-            res = (f"{r['status']}: no assertion violation in steps 0..{reached}; the check of step "
-                   f"{r['steps_checked']} did not finish") if reached is not None else r["status"]
+            res = f"{r['status']} -- {p1_state(r)}"
         t = f"{r['elapsed_s']} s" if r["elapsed_s"] is not None else "n/a"
         return f"| {what} | {mode} | {depth} | {res} | {t} |"
 
@@ -214,13 +228,6 @@ def main() -> int:
 
     p5_depth = shared_depth(("p5", "rtl"), ("p5", "net"))
     p6_net_depth = runs[("p6", "net")]["depth"]
-
-    def p1_state(r):
-        depth = r["depth"]
-        if r["status"] == "PASS":
-            return f"no non-key-output difference in steps 0..{depth} (BMC depth {depth} completed)"
-        return (f"time limit reached: no difference in steps 0..{r['steps_checked'] - 1}; "
-                f"the configured depth {depth} was NOT reached") if r["steps_checked"] else r["status"]
 
     body = f"""- **Claim**: bounded formal results for `rtl/keyladder/keyladder.v` (issue #56), and nothing beyond the depths and abstractions stated here. Rows are labelled with the `spec/key-isolation-properties.md` property they address. No security, certification or side-channel claim is made.
 - **Design provenance**: P-5/P-6: RTL, and the `keyladder` module of the `klt synthesize` sky130_fd_sc_hd netlist (liberty corner `tt_025C_1v80`, pre-P&R) read through the PDK liberty functional models (`read_liberty -ignore_miss_func`); the netlist cells are modelled by Yosys from the liberty `function`/`ff` groups, no hand-written cell models. P-2 and P-1: RTL, and the full synthesized netlist.

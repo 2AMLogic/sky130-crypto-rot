@@ -161,7 +161,8 @@ def stage(out: Path) -> None:
         (out / f"top_{name}.v").write_text(top_copy(once(top, old, new)))
     for f in ("props.vh", "miter.v", "engines_abstract.v", "p11.sby"):
         shutil.copy(HERE / f, out / f)
-    shutil.copy(HERE.parent / "keyladder/hmac_abstract.v", out / "hmac_abstract.v")
+    for f in ("aes_abstract.v", "hmac_abstract.v"):
+        shutil.copy(HERE.parent / "engine_release" / f, out)
 
 
 def check_state(design: Path) -> None:

@@ -60,8 +60,8 @@ def main() -> int:
         if Path(path).resolve() != (st / f"net_{name}.v").resolve():
             shutil.copyfile(path, st / f"net_{name}.v")
 
-    for f in ("hmac_abstract.v", "p1_product.v"):
-        shutil.copyfile(HERE / f, st / f)
+    shutil.copy(HERE.parent / "engine_release/hmac_abstract.v", st)
+    shutil.copy(HERE / "p1_product.v", st)
     for f in ("rtl/hmac/hmac_sha256.v", "rtl/sha256/sha256_core.v", "rtl/keyladder/keyladder.v"):
         shutil.copyfile(REPO / f, st / Path(f).name)
     return 0
