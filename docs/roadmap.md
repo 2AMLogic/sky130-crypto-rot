@@ -46,14 +46,14 @@ milestone are still ahead.
     ([record](../verification/records/bus-isolation-formal/records/20261230-044500-5765b85.md)).
     On the netlist it is bounded at the key-ladder boundary only (depth 10) and not proven at the bus.
     P-3 is not claimed as a separate proof.
-  - P-10 (#443): unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
-    escalation to `zr`. From `zr`, 5,423 bits clear within one edge and the other 1,920 within
-    two. ABC BMC3 checked those bounds through 12 frames on the #492 netlist before the #478 merge (`089296e5`),
-    and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
-    order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261230-045531-dccbd90.md).
-    No P-10 netlist record exists yet for the current netlist (`51ec42d28a68`).
-  - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on that same pre-merge netlist were
-    inconclusive for `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and
+  - P-10 (#443). Unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
+    escalation to `zr`. On the committed netlist (`51ec42d28a68`), ABC BMC3 checked both clear
+    bounds through 12 frames. ABC PDR proved that 5,423 bits clear within one edge of `zr`
+    and 1,920 within two. The same-cycle negative control failed as expected in frame 4.
+    [P-10 netlist proof record](../verification/records/zeroize-formal/records/20261230-090754-102ec33.md).
+  - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on the netlist before
+    the #478 merge (`089296e5`) were inconclusive for `sha256_core`, `aes_core`,
+    `keyladder` (with `hmac_sha256` and
     `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
     `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run (decision record 0014).
     [Equivalence record](../verification/records/netlist-equiv/records/20261230-045305-b4643fa.md).
