@@ -65,7 +65,7 @@ neg_p4_aes_din: read_verilog -formal -sv -DP11_NO_INV -DP11_ESC -DP11_ESC_TRIGGE
 neg_p5_window: read_verilog -formal -sv -DP11_NO_INV -DP11_5 top_window.v
 neg_p1_clear_exempt: read_verilog -formal -sv -DP11_NO_INV -DP11_1 top_clearx.v
 neg_p1_clear_wide: read_verilog -formal -sv -DP11_NO_INV -DP11_1 top_clearwide.v
-read_verilog -formal -sv keyladder_f.v hmac_abstract.v engines_abstract.v
+read_verilog -formal -sv keyladder_f.v aes_abstract.v hmac_abstract.v engines_abstract.v
 ~two: prep -flatten -top crypto_rot_top
 two: prep -flatten -top p11_miter
 # statement 2: both copies see the same abstract engine outputs
@@ -103,6 +103,7 @@ top_window.v
 top_clearx.v
 top_clearwide.v
 keyladder_f.v
+aes_abstract.v
 hmac_abstract.v
 engines_abstract.v
 miter.v

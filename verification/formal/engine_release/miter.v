@@ -1,6 +1,6 @@
 // miter.v -- statement 2 of P-4 (issue #445). Two copies of the block from the
-// same reset see the same bus, root key and TRNG pins. The engines are free
-// (engines_abstract.v); p4.sby ties every control output and the key ladder's
+// same reset see the same bus, root key and TRNG pins. The engine outputs are
+// free in source set A. p4.sby ties every control output and the key ladder's
 // PRF across the copies, so the copies agree on every engine handshake and on
 // every slot value. Only the three result carriers differ: the AES
 // `block_out`, the HMAC `mac` and the DRBG `blk_data`, free and independent in

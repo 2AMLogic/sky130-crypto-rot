@@ -41,7 +41,7 @@ python3 "${HERE}/gen.py" --stage "${STAGE}"
 cd "${STAGE}"
 
 echo "== state list: every flip-flop of the block is observed by statement 2 =="
-yosys -q -p "read_verilog -formal -sv -DP11_NO_PROPS top_clean.v keyladder_f.v hmac_abstract.v engines_abstract.v; \
+yosys -q -p "read_verilog -formal -sv -DP11_NO_PROPS top_clean.v keyladder_f.v aes_abstract.v hmac_abstract.v engines_abstract.v; \
   prep -flatten -top crypto_rot_top; write_json design.json" > state.yosys.log 2>&1 \
   || { cat state.yosys.log >&2; exit 1; }
 python3 "${HERE}/gen.py" --check-state design.json | tee state.txt

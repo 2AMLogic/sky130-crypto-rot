@@ -1,26 +1,5 @@
-// engines_abstract.v -- formal-only stand-ins for rtl/aes/aes_core.v and
-// rtl/drbg/drbg_top.v (issue #444). Every output is an unconstrained per-cycle
-// value (anyseq): any busy/done/err/data behaviour of the real blocks is a
-// behaviour of these. hmac_sha256 uses ../keyladder/hmac_abstract.v.
-module aes_core (
-    input  wire         clk,
-    input  wire         zeroize,
-    input  wire         start,
-    input  wire         decrypt,
-    input  wire [127:0] block_in,
-    input  wire [127:0] key_in,
-    output wire         busy,
-    output wire         done,
-    output wire [127:0] block_out
-);
-    (* anyseq, keep *) wire         a_busy;
-    (* anyseq, keep *) wire         a_done;
-    (* anyseq, keep *) wire [127:0] a_block_out;
-    assign busy = a_busy;
-    assign done = a_done;
-    assign block_out = a_block_out;
-endmodule
-
+// Formal-only stand-in for rtl/drbg/drbg_top.v (issue #444). Engine outputs
+// are unconstrained each cycle. f_in observes command inputs for statement 2.
 module drbg_top #(
     parameter INST_WORDS = 16, parameter RESEED_WORDS = 8,
     parameter RESEED_INTERVAL = 65536

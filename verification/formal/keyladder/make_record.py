@@ -41,6 +41,7 @@ INPUTS = (
     "rtl/sha256/sha256_core.v",
     "rtl/hmac/hmac_sha256.v",
     "rtl/keyladder/keyladder.v",
+    "verification/formal/engine_release/hmac_abstract.v",
     "spec/key-isolation-properties.md",
 )
 
