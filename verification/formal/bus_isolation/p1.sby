@@ -1,0 +1,76 @@
+# p1.sby -- P-1 at the bus of rtl/crypto_rot_top.v (issue #488). Sources are
+# staged by gen.py.
+#   p1          the two-copy check, BMC + k-induction (miter.v)
+#   cover       non-vacuity of the two-copy setup
+#   tie_*       each tied signal on the real module (tie.v)
+#   neg_*       a planted defect that must make the matching property fail
+# No stand-in value is wired across the copies: the handshake ties are
+# assumptions of miter.v and tie.v, made from step 4 on, where tie.v proves them.
+[tasks]
+p1 miter prove
+cover miter cov
+cover_root miter wit
+tie_aes prove
+tie_sha prove
+tie_hmac hm prove
+tie_drbg prove
+read_only miter ctl
+neg_leak_status miter ctl
+neg_leak_irq miter ctl
+neg_drbg_pin miter ctl
+neg_tie_hmac hm long
+
+[options]
+prove: mode prove
+prove: depth 6
+cov: mode cover
+cov: depth 30
+wit: mode cover
+wit: depth 90
+ctl: mode bmc
+ctl: depth 30
+long: mode bmc
+long: depth 90
+
+[engines]
+smtbmc z3
+
+[script]
+p1: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+cover: read_verilog -formal -sv -DP1_COVER aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+cover_root: read_verilog -formal -sv -DP1_COVER -DP1_WITNESS aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+read_only: read_verilog -formal -sv -DP1_STRICT aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
+neg_leak_status: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakstatus.v keyladder_f.v miter.v
+neg_leak_irq: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakirq.v keyladder_f.v miter.v
+neg_drbg_pin: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_drbgpin.v keyladder_f.v miter.v
+miter: prep -flatten -top p1_miter
+
+tie_aes: read_verilog -formal -sv -DTIE_AES aes_tie.v tie.v
+tie_aes: prep -flatten -top tie_miter
+tie_sha: read_verilog -formal -sv -DTIE_SHA sha_tie.v tie.v
+tie_sha: prep -flatten -top tie_miter
+tie_hmac: read_verilog -formal -sv -DTIE_HMAC hmac_tie.v sha256_abstract.v tie.v
+neg_tie_hmac: read_verilog -formal -sv -DTIE_HMAC hmac_keytime.v sha256_abstract.v tie.v
+hm: prep -flatten -top tie_miter
+tie_drbg: read_verilog -formal -sv -DTIE_DRBG drbg_tie.v ctr_tie.v trng_if_shell.v aes_abstract.v tie.v
+tie_drbg: prep -flatten -top tie_miter
+
+[files]
+top_f.v
+top_leakstatus.v
+top_leakirq.v
+top_drbgpin.v
+keyladder_f.v
+aes_abstract.v
+hmac_abstract.v
+drbg_abstract.v
+sha256_abstract.v
+trng_if_shell.v
+aes_tie.v
+sha_tie.v
+hmac_tie.v
+hmac_keytime.v
+drbg_tie.v
+ctr_tie.v
+miter.v
+tie.v
