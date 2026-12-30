@@ -48,9 +48,9 @@ milestone are still ahead.
     P-3 is not claimed as a separate proof.
   - P-10 (#443): unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
     escalation to `zr`. From `zr`, 5,423 bits clear within one edge and the other 1,920 within
-    two. ABC BMC3 checked those bounds through 12 frames on the committed netlist (`c60ce32c`),
+    two. ABC BMC3 checked those bounds through 12 frames on the committed netlist (`089296e5`),
     and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
-    order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261226-022209-5e9f0fb.md).
+    order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261230-045531-dccbd90.md).
   - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on the #492 netlist were
     inconclusive for `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and
     `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
