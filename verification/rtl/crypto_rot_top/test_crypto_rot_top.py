@@ -1598,6 +1598,27 @@ async def withdraw_on_write(t, retry):
     return werr, second
 
 
+async def withdraw_alone(t):
+    """Drop root_key_valid with no write and read IRQ_PEND on three consecutive
+    edges: the abort edge and the two after it. Each value is the register as it
+    stood going into that edge."""
+    d = t.d
+    await FallingEdge(d.clk)
+    d.root_key_valid.value = 0
+    d.cyc_i.value = 1
+    d.stb_i.value = 1
+    d.we_i.value = 0
+    d.adr_i.value = IRQ_PEND
+    seen = []
+    for _ in range(3):
+        await RisingEdge(d.clk)
+        seen.append(bit(d.dat_o))
+    await FallingEdge(d.clk)
+    d.cyc_i.value = 0
+    d.stb_i.value = 0
+    return seen
+
+
 @cocotb.test()
 async def test_root_key_valid(dut):
     """STATUS[9], refusal and withdrawal of the root key (decision record 0015)."""
@@ -1620,7 +1641,19 @@ async def test_root_key_valid(dut):
     st, _ = await t.bus.read(STATUS)
     t.check(st >> 16 == slots, f"refused root DERIVE changed slots ({st:#010x})")
 
-    # withdrawn while the ladder is busy
+    # withdrawal alone, pending bits clear: ERROR sets one edge after the abort.
+    # The concurrent-write case below cannot show this, because the refused
+    # write sets the same sticky bit by itself.
+    dut.root_key_valid.value = 1
+    await clear_faults(t)
+    err = await t.bus.write(KDF_CTRL, ROOT_DERIVE)
+    t.check(not err, "derive write faulted")
+    st, _ = await t.bus.read(KDF_STATUS)
+    t.check(st & 1 == 1, "ladder not busy before lone withdrawal")
+    seen = await withdraw_alone(t)
+    t.check(seen == [0, 0, 2], f"IRQ_PEND around a lone withdrawal: {seen}")
+
+    # withdrawn while the ladder is busy, with a write on the same edge
     dut.root_key_valid.value = 1
     await clear_faults(t)
     err = await t.bus.write(KDF_CTRL, 0b0001 << 16 | 1 << 8 | 1)  # slot 0, root
@@ -1653,6 +1686,15 @@ async def test_root_key_valid(dut):
 
     err, _ = await t.kdf_derive(0, 0b0001, ctx)
     t.check(err is None, f"root DERIVE after withdrawal: {err}")
+
+    # a locked destination is refused before the root key is checked
+    t.check(await t.kdf_lock(0) == 0, "lock write faulted")
+    dut.root_key_valid.value = 0
+    err = await t.bus.write(KDF_CTRL, ROOT_DERIVE)
+    t.check(not err, "locked-slot derive write faulted")
+    st, _ = await t.bus.read(KDF_STATUS)
+    t.check(st & 0xF7 == (1 << 2 | 1 << 4),
+            f"KDF_STATUS, locked slot with valid low: {st:#x}")
     assert not t.fails, "first failing check: " + t.fails[0]
 
 

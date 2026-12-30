@@ -24,10 +24,15 @@ For a root `DERIVE` (`KDF_CTRL` with `DERIVE` and `PARENT_ROOT`):
 
 | Rising edge | What happens | `root_key_valid` |
 |---|---|---|
-| N, acceptance (the `KDF_CTRL` write takes effect) | command checked | low gives `E_ROOT_INVALID`; no slot changes |
+| N, acceptance (the `KDF_CTRL` write takes effect) | command checked | low refuses the command and changes no slot; the code is `E_ROOT_INVALID` if the command reaches that check (below) |
 | N+1, capture | `root_key` is loaded into the KDF HMAC (`u_kdf.prf.k0`); the only edge that samples the key | low aborts; the key is not loaded |
 | N+2 .. W | HMAC runs; W writes the destination slot | low aborts |
 | after W | HMAC scratch cleared, `done_pulse` | ignored |
+
+At N the ladder reports one code, and two refusals are checked before the root
+key: `E_BUSY`, then `E_LOCKED_DST`. So a root `DERIVE` into a locked slot
+reports `E_LOCKED_DST` whether `root_key_valid` is high or low. The valid check
+comes before `E_MASK_CHANGE`.
 
 The integrator does not need to know W: hold valid high until
 `KDF_STATUS.BUSY` reads 0, or read `ERR` afterwards to learn that the
@@ -52,12 +57,15 @@ On the first rising edge in N+1 .. W that samples `root_key_valid` low:
   valid is not a zeroize of the slots.)
 - The ladder returns to idle: `KDF_STATUS` shows `BUSY` 0, `ERR` 1, `DONE` 0,
   `ERR_CODE` 7 (`E_ROOT_INVALID`). This reads so from the first cycle that
-  shows `BUSY` 0. The `ERROR` interrupt pending bit is set one edge later, as
-  for any ladder refusal.
+  shows `BUSY` 0. The ladder's error pulse sets the `ERROR` interrupt pending
+  bit one edge later, as for any ladder refusal. With no other error event,
+  that is when the bit sets.
 - A `KDF_CTRL` write on the sampled withdrawal edge still finds the ladder
   busy, so the bus refuses it like any busy write (0009): `err_o` 1, `ack_o` 0
   and `FAULT_CLS` class 3 (`0x04`), with the usual escalation rules. The command
-  never reaches the ladder, whose only report is `E_ROOT_INVALID`.
+  never reaches the ladder, whose only report is `E_ROOT_INVALID`. The bus
+  refusal is an error event of its own and sets the same `ERROR` pending bit on
+  the withdrawal edge itself, one edge before the ladder's pulse.
 - `DONE`, `ERR` and `ERR_CODE` belong to the latest accepted `KDF_CTRL` write. A
   write on the first idle cycle is accepted and does not inherit this error.
 - Raising valid again does not resume it. Issue a new `DERIVE`.
