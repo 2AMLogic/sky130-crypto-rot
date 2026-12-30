@@ -528,6 +528,39 @@ def sby_steps_checked(log_text: str) -> int | None:
     return max(steps) if steps else None
 
 
+def sby_result(d: Path, task: str, *, cover_site: str = r"\w+: (\w+)",
+               trace_globs: tuple[str, ...] = ("trace*.vcd",)) -> tuple[dict, str | None]:
+    """Read a task row and its log. A missing status leaves only config evidence.
+
+    cover_site matches the text after "at " and captures the cover name. Each
+    name maps to its last reported step, so len(row["reached"]) counts distinct covers.
+    The log is returned for generators that extract additional evidence.
+    """
+    row = {"task": task, "status": "MISSING", "depth": sby_depth(d), "mode": sby_mode(d),
+           "failed": [], "trace": False, "reached": {}}
+    status = d / "status"
+    if not status.exists():
+        return row, None
+
+    row["status"] = status.read_text().split()[0]
+    log = (d / "logfile.txt").read_text()
+    row["failed"] = sorted(set(re.findall(r"Assert failed in \w+: (\w+)", log)))
+    covers = re.findall(r"Reached cover statement in step (\d+) at " + cover_site, log)
+    row["reached"] = {name: int(step) for step, name in covers}
+    engine = d / "engine_0"
+    row["trace"] = any(any(engine.glob(pattern)) for pattern in trace_globs)
+    return row, log
+
+
+def sby_expected_fail(row: dict, other: list[str], expected: str) -> str | None:
+    """Check a must-fail control against the caller's disallowed names and wording."""
+    if not row["trace"] or not row["failed"]:
+        return "no counterexample trace"
+    if other:
+        return f"failed on {other}, not {expected}"
+    return None
+
+
 def previous_record(experiment: str) -> str | None:
     """Id of the newest record git already tracks for `experiment`, else None.
 

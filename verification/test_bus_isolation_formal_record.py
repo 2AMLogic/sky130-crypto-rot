@@ -95,7 +95,9 @@ def test_every_cover_statement_belongs_to_a_cover_task(gen):
 def test_a_planted_leak_must_fail_on_the_bus_assertion(gen):
     assert gen.judge(_row("neg_leak_status", "FAIL", "bmc", ["p1_dat"], True), 0) is None
     assert "expected FAIL" in gen.judge(_row("neg_leak_status", "PASS", "bmc"), 0)
-    assert "p1_state" in gen.judge(_row("neg_leak_status", "FAIL", "bmc", ["p1_state"], True), 0)
+    for name in ("p1_state", "p1_dat_extra"):
+        wrong = _row("neg_leak_status", "FAIL", "bmc", [name], True)
+        assert gen.judge(wrong, 0) == f"failed on {[name]}, not only on p1_dat"
     assert "no counterexample" in gen.judge(_row("neg_leak_status", "FAIL", "bmc"), 0)
 
 

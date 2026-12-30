@@ -38,10 +38,14 @@ def _row(task, status, mode, depth, failed, trace, reached=0):
             "failed": failed, "trace": trace, "reached": reached}
 
 
-def test_generator_uses_the_shared_readers(gen):
+def test_generator_uses_the_shared_readers(gen, tmp_path, monkeypatch):
     shared = sys.modules["record_lib"]
-    assert gen.sby_depth is shared.sby_depth
-    assert gen.sby_mode is shared.sby_mode
+    assert gen.sby_result is shared.sby_result
+    # The shared result reader still gets both options from the canonical readers.
+    monkeypatch.setattr(shared, "sby_depth", lambda d: 17)
+    monkeypatch.setattr(shared, "sby_mode", lambda d: "cover")
+    row = gen.collect(tmp_path, "cover_win")
+    assert (row["depth"], row["mode"]) == (17, "cover")
 
 
 def test_sby_task_list_is_the_expect_table(gen):

@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "flow/common"))
 
 import record_lib  # noqa: E402
-from record_lib import pin, run, sby_depth, sby_mode  # noqa: E402
+from record_lib import pin, run, sby_expected_fail, sby_result  # noqa: E402
 
 EXPERIMENT = "engine-release-formal"
 # The inputs OUTSIDE this directory (record_lib adds the files beside this one).
@@ -92,18 +92,10 @@ def covers_in(define: str) -> int:
 
 def collect(stage: Path, task: str) -> dict:
     d = stage / f"p4_{task}"
-    r = {"task": task, "status": "MISSING", "depth": sby_depth(d), "mode": sby_mode(d),
-         "failed": [], "cex_step": None, "trace": False, "reached": 0}
-    if not (d / "status").exists():
-        return r
-    r["status"] = (d / "status").read_text().split()[0]
-    log = (d / "logfile.txt").read_text()
-    r["failed"] = sorted(set(re.findall(r"Assert failed in \w+: (\w+)", log)))
-    failure = re.search(r"failed assertion .* step (\d+)", log)
-    if failure:
-        r["cex_step"] = int(failure.group(1))
-    r["reached"] = len(set(re.findall(r"Reached cover statement in step \d+ at \w+: (\w+)", log)))
-    r["trace"] = any((d / "engine_0").glob("trace*.vcd"))
+    r, log = sby_result(d, task)
+    r["reached"] = len(r["reached"])
+    failure = re.search(r"failed assertion .* step (\d+)", log or "")
+    r["cex_step"] = int(failure.group(1)) if failure else None
     return r
 
 
@@ -120,16 +112,13 @@ def judge(r: dict, want_covers: int) -> str | None:
         if r["mode"] != "cover" or r["reached"] != want_covers:
             return f"ran {r['mode']}, reached {r['reached']} of {want_covers} cover statements"
     if want == "FAIL":
-        if not r["trace"] or not r["failed"]:
-            return "no counterexample trace"
         if isinstance(allowed, tuple):
             other = [a for a in r["failed"] if a not in allowed]
             expected = " or ".join(allowed)
         else:
             other = [a for a in r["failed"] if not a.startswith(allowed)]
             expected = f"{allowed}*"
-        if other:
-            return f"failed on {other}, not on {expected}"
+        return sby_expected_fail(r, other, f"on {expected}")
     return None
 
 

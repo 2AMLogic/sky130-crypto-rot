@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "flow/common"))
 
 import record_lib  # noqa: E402
-from record_lib import pin, run, sby_depth, sby_mode  # noqa: E402
+from record_lib import pin, run, sby_expected_fail, sby_result  # noqa: E402
 
 EXPERIMENT = "bus-isolation-formal"
 P4 = "verification/formal/engine_release"
@@ -89,19 +89,9 @@ def ties() -> list[str]:
 
 def collect(stage: Path, task: str) -> dict:
     d = stage / f"p1_{task}"
-    r = {"task": task, "status": "MISSING", "depth": sby_depth(d), "mode": sby_mode(d),
-         "failed": [], "cex_step": None, "trace": False, "reached": {}}
-    if not (d / "status").exists():
-        return r
-    r["status"] = (d / "status").read_text().split()[0]
-    log = (d / "logfile.txt").read_text()
-    r["failed"] = sorted(set(re.findall(r"Assert failed in \w+: (\w+)", log)))
-    failure = re.search(r"failed assertion .* step (\d+)", log)
-    if failure:
-        r["cex_step"] = int(failure.group(1))
-    r["reached"] = {name: int(step) for step, name in
-                    re.findall(r"Reached cover statement in step (\d+) at \w+: (\w+)", log)}
-    r["trace"] = any((d / "engine_0").glob("trace*.vcd"))
+    r, log = sby_result(d, task)
+    failure = re.search(r"failed assertion .* step (\d+)", log or "")
+    r["cex_step"] = int(failure.group(1)) if failure else None
     return r
 
 
@@ -115,11 +105,8 @@ def judge(r: dict, want_covers: int) -> str | None:
     if mode == "cover" and len(r["reached"]) != want_covers:
         return f"reached {len(r['reached'])} of {want_covers} cover statements"
     if want == "FAIL":
-        if not r["trace"] or not r["failed"]:
-            return "no counterexample trace"
         other = [a for a in r["failed"] if a not in allowed]
-        if other:
-            return f"failed on {other}, not only on {' or '.join(allowed)}"
+        return sby_expected_fail(r, other, f"only on {' or '.join(allowed)}")
     return None
 
 

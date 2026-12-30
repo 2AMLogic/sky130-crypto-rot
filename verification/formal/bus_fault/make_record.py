@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "flow/common"))
 
 import record_lib  # noqa: E402
-from record_lib import pin, run, sby_depth, sby_mode  # noqa: E402
+from record_lib import pin, run, sby_expected_fail, sby_result  # noqa: E402
 
 EXPERIMENT = "bus-fault-formal"
 # The inputs OUTSIDE this directory (record_lib adds the files beside this one).
@@ -69,15 +69,8 @@ EXPECT = {
 
 def collect(stage: Path, task: str) -> dict:
     d = stage / f"p11_{task}"
-    r = {"task": task, "status": "MISSING", "depth": sby_depth(d), "mode": sby_mode(d),
-         "failed": [], "trace": False, "reached": 0}
-    if not (d / "status").exists():
-        return r
-    r["status"] = (d / "status").read_text().split()[0]
-    log = (d / "logfile.txt").read_text()
-    r["failed"] = sorted(set(re.findall(r"Assert failed in \w+: (\w+)", log)))
-    r["reached"] = len(set(re.findall(r"Reached cover statement in step \d+ at \w+: (\w+)", log)))
-    r["trace"] = any((d / "engine_0").glob("trace*.vcd"))
+    r, _ = sby_result(d, task)
+    r["reached"] = len(r["reached"])
     return r
 
 
@@ -93,11 +86,8 @@ def judge(r: dict, covers: int) -> str | None:
     if r["task"] == "cover" and r["reached"] != covers:
         return f"reached {r['reached']} of {covers} cover statements"
     if want == "FAIL":
-        if not r["trace"] or not r["failed"]:
-            return "no counterexample trace"
         other = [a for a in r["failed"] if not a.startswith(prefix)]
-        if other:
-            return f"failed on {other}, not on {prefix}*"
+        return sby_expected_fail(r, other, f"on {prefix}*")
     return None
 
 

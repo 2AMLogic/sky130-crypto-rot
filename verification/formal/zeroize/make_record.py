@@ -39,7 +39,7 @@ sys.path.insert(0, str(HERE_DIR.parent))
 sys.path.insert(0, str(HERE_DIR))
 
 import record_lib  # noqa: E402
-from record_lib import pin, run, sby_depth, sby_mode, sby_steps_checked  # noqa: E402
+from record_lib import pin, run, sby_expected_fail, sby_result, sby_steps_checked  # noqa: E402
 import key_regs  # noqa: E402
 import gen  # noqa: E402
 
@@ -90,17 +90,13 @@ NET_EXPECT = {
 
 
 def collect(d: Path, task: str) -> dict:
-    r = {"task": task, "status": "MISSING", "depth": sby_depth(d), "mode": sby_mode(d),
-         "failed": [], "trace": False, "reached": 0, "steps": None, "induction": False,
-         "only_target": False, "secs": None}
-    if not (d / "status").exists():
-        return r
-    r["status"] = (d / "status").read_text().split()[0]
-    log = (d / "logfile.txt").read_text()
-    r["failed"] = sorted(set(re.findall(r"Assert failed in \w+: (\w+)", log)))
-    r["reached"] = len(set(re.findall(r"Reached cover statement in step \d+ at \S+: (p10_cov_\w+)", log)))
     # smtbmc writes a VCD trace; the abc engines (aigsmt none) an AIGER witness
-    r["trace"] = any((d / "engine_0").glob("trace*.vcd")) or any((d / "engine_0").glob("trace*.aiw"))
+    r, log = sby_result(d, task, cover_site=r"\S+: (p10_cov_\w+)",
+                        trace_globs=("trace*.vcd", "trace*.aiw"))
+    r["reached"] = len(r["reached"])
+    r.update(steps=None, induction=False, only_target=False, secs=None)
+    if log is None:
+        return r
     r["steps"] = sby_steps_checked(log)
     eng = d / "engine_0" / "logfile.txt"
     if r["steps"] is None and eng.exists():
@@ -139,11 +135,8 @@ def judge(r: dict, covers: int) -> str | None:
         if r["reached"] != want:
             return f"reached {r['reached']} of {want} cover statements"
     if want == "FAIL":
-        if not r["trace"] or not r["failed"]:
-            return "no counterexample trace"
         other = [a for a in r["failed"] if not a.startswith(prefix)]
-        if other:
-            return f"failed on {other}, not on {prefix}*"
+        return sby_expected_fail(r, other, f"on {prefix}*")
     return None
 
 
