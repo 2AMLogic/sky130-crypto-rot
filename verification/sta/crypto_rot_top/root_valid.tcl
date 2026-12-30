@@ -21,7 +21,7 @@ set out $::env(OPENROAD_RV_OUT)
 # Every timing endpoint the netlist connects to the port, by module instance.
 set ladder {}; set hmac {}; set core {}; set other {}
 set names [open $out/fanout.txt w]
-foreach pin [all_fanout -from $port -flat -endpoints_only] {
+foreach pin [get_fanout -from $port -flat -endpoints_only] {
     set name [get_full_name $pin]
     puts $names $name
     if {[string first / $name] < 0} continue
