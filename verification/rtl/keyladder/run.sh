@@ -9,9 +9,10 @@
 #                                                       # verification/records/keyladder-sim-synth/records/
 #   ./verification/rtl/keyladder/run.sh --sim-only           # simulation only: stop before synthesis
 #                                                       # (what scripts/ci-verify.sh runs)
-#   ./verification/rtl/keyladder/run.sh --negative-control   # three controls (mask check, lock check,
-#                                                       # one slot omitted from zeroize): each MUST fail
-#                                                       # (exit 0 only if the bench catches all three)
+#   ./verification/rtl/keyladder/run.sh --negative-control   # four controls (mask check, lock check,
+#                                                       # one slot omitted from zeroize, root withdrawal
+#                                                       # ignored): each MUST fail
+#                                                       # (exit 0 only if the bench catches all four)
 #
 # Exit 0 only if the simulation passed and the synthesis is ok with no latches.
 # Synthesis is a single corner (tt_025C_1v80), pre-P&R, cell area only; no STA,
@@ -30,7 +31,8 @@ core_flow_setup
 if [ "${NEG}" = 1 ]; then
   echo "== negative controls: each must make the bench fail =="
   # <control>:<define> pairs, not "KL_NEG_${c^^}": bash 3.2 (macOS) has no ^^.
-  for pair in "mask:KL_NEG_MASK" "lock:KL_NEG_LOCK" "zeroize:KL_NEG_ZEROIZE"; do
+  for pair in "mask:KL_NEG_MASK" "lock:KL_NEG_LOCK" "zeroize:KL_NEG_ZEROIZE" \
+      "root-hold:KL_NEG_ROOT_HOLD"; do
     c="${pair%%:*}"
     core_flow_negctl_one sim-request.json "${pair#*:}" "negctl-${c}.json" "negative control ${c} :" \
       'first failing check: [^&]*' "negative control '${c}'"

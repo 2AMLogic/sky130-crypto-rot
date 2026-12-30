@@ -4,8 +4,8 @@
   "hdl_toplevel": "tb_top",
   "testbench": "test_crypto_rot_top",
   "status": "pass",
-  "test_count": 13,
-  "passed_count": 13,
+  "test_count": 14,
+  "passed_count": 14,
   "failed_count": 0,
   "skipped_count": 0,
   "tests": [
@@ -13,79 +13,85 @@
       "name": "test_status_regs",
       "status": "passed",
       "sim_time_ns": 2970.0,
-      "real_time_s": 0.019
+      "real_time_s": 0.017
     },
     {
       "name": "test_irq_sticky",
       "status": "passed",
       "sim_time_ns": 9070.0,
-      "real_time_s": 0.035
+      "real_time_s": 0.025
     },
     {
       "name": "test_kats",
       "status": "passed",
       "sim_time_ns": 169270.0,
-      "real_time_s": 2.727
+      "real_time_s": 2.204
     },
     {
       "name": "test_aes_done",
       "status": "passed",
       "sim_time_ns": 11910.0,
-      "real_time_s": 0.121
+      "real_time_s": 0.117
     },
     {
       "name": "test_aes_din_gate",
       "status": "passed",
       "sim_time_ns": 107530.00000000003,
-      "real_time_s": 1.387
+      "real_time_s": 1.248
     },
     {
       "name": "test_aes_consecutive_start",
       "status": "passed",
       "sim_time_ns": 63450.0,
-      "real_time_s": 0.624
+      "real_time_s": 0.543
     },
     {
       "name": "test_hmac_consecutive_start",
       "status": "passed",
       "sim_time_ns": 118270.0,
-      "real_time_s": 1.211
+      "real_time_s": 1.156
     },
     {
       "name": "test_hmac_abort",
       "status": "passed",
       "sim_time_ns": 141830.0,
-      "real_time_s": 1.245
+      "real_time_s": 1.31
     },
     {
       "name": "test_escalation_window",
       "status": "passed",
       "sim_time_ns": 54750.0,
-      "real_time_s": 0.631
+      "real_time_s": 0.66
     },
     {
       "name": "test_drbg",
       "status": "passed",
       "sim_time_ns": 82590.0,
-      "real_time_s": 0.768
+      "real_time_s": 0.858
     },
     {
       "name": "test_zeroize",
       "status": "passed",
       "sim_time_ns": 184810.0,
-      "real_time_s": 2.238
+      "real_time_s": 2.192
+    },
+    {
+      "name": "test_root_key_valid",
+      "status": "passed",
+      "sim_time_ns": 74210.0,
+      "real_time_s": 0.886
     },
     {
       "name": "test_escalation",
       "status": "passed",
-      "sim_time_ns": 149709.99999999988,
-      "real_time_s": 1.896
+      "sim_time_ns": 149710.00000000012,
+      "real_time_s": 1.847
     },
     {
       "name": "test_key_readback",
       "status": "passed",
       "sim_time_ns": 59290.0,
-      "real_time_s": 0.695
+      "real_time_s": 0.672
     }
   ],
   "coverage": null,
@@ -98,12 +104,12 @@
     "results_xml": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/results_icarus.xml",
       "scope": "repo",
-      "sha256": "sha256:64e47bf9f6d4bea84618662e34a5613cb1a646223d7e0ef4713547cd887e9037"
+      "sha256": "sha256:03f52bfb92157564bc42f8a542b34f3f7e8c287e61118d47a87cb7713ce5a263"
     },
     "test_log": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/test_icarus.log",
       "scope": "repo",
-      "sha256": "sha256:7c860cc4dd9973759cfa7012d05d583d97f80ec5c8f6185f1623f93237fea246"
+      "sha256": "sha256:6ac77a54d6d736c0c70248fc82a1fcc6391df1c6fcbe34db5828fe29fcf810ce"
     },
     "build_log": {
       "path": "verification/rtl/crypto_rot_top/.klt/functional-verification/build_icarus.log",
@@ -131,7 +137,7 @@
       {
         "path": "rtl/keyladder/keyladder.v",
         "scope": "repo",
-        "sha256": "955e7634d8e6fce5eaf7861fc18df6149972d8671cea808d1826fbce598120a7"
+        "sha256": "65bc85887ac3523425d8a342fa59f548f4a375404685f13e9dbb4a5633dd5d14"
       },
       {
         "path": "rtl/aes/aes_core.v",
@@ -156,7 +162,7 @@
       {
         "path": "rtl/crypto_rot_top.v",
         "scope": "repo",
-        "sha256": "5ea36668d902362ec3aa00503503fc989fd5a0ee6d8801baf5dbc1e708b45b0d"
+        "sha256": "67399047f71efa2bb7009d3ffc5c5fa606a4563ce8f120d1687895e1e840957b"
       },
       {
         "path": "verification/rtl/crypto_rot_top/tb_top.v",
@@ -174,7 +180,7 @@
     "deck": null,
     "input": {
       "role": "source",
-      "content_hash": "sha256:9c00fd4f7c39601d7ab7854640a2603ecdb2f695a1bfa902cd489ba398148ea2"
+      "content_hash": "sha256:736fb93d78f7cb1ce884350f4125b5d4e21f56ab3a166984a2e7465d53175bbd"
     },
     "request_sha256": "f637c42b0462906ff819b54a56d3b55cbd5e3eca0e383f2ff988277e0861c731"
   }

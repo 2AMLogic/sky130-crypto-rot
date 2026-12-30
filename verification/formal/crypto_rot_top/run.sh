@@ -154,17 +154,17 @@ echo "== splice controls (each must make its structural check fail) =="
 # pattern cannot silently outflank the check; neither is chosen to match the
 # matcher -- both must be census-identified above
 python3 "${HERE}/cone_p12.py" "${STAGE}/flat.json" --liberty "${LIB}" \
-  --splice-scope sky130_fd_sc_hd__sdfxtp_1 --expect fail --out "${STAGE}/result_ctrl_scan.json" \
-  && echo "  ok: scan-flop cell scope control fails the cell check"
+  --splice-scope sky130_fd_sc_hd__sdfxtp_1 --expect fail --out "${STAGE}/result_ctrl_scan.json"
+echo "  ok: scan-flop cell scope control fails the cell check"
 python3 "${HERE}/cone_p12.py" "${STAGE}/flat.json" --liberty "${LIB}" \
-  --splice-scope sky130_fd_sc_hd__sedfxtp_1 --expect fail --out "${STAGE}/result_ctrl_scan2.json" \
-  && echo "  ok: scan-enable-flop cell scope control fails the cell check"
+  --splice-scope sky130_fd_sc_hd__sedfxtp_1 --expect fail --out "${STAGE}/result_ctrl_scan2.json"
+echo "  ok: scan-enable-flop cell scope control fails the cell check"
 python3 "${HERE}/cone_p12.py" "${STAGE}/flat.json" --liberty "${LIB}" \
-  --splice-scope sky130_fd_sc_hd__probe_p_8 --expect fail --out "${STAGE}/result_ctrl_scope.json" \
-  && echo "  ok: probe-cell scope control fails the cell check"
+  --splice-scope sky130_fd_sc_hd__probe_p_8 --expect fail --out "${STAGE}/result_ctrl_scope.json"
+echo "  ok: probe-cell scope control fails the cell check"
 python3 "${HERE}/cone_p12.py" "${STAGE}/flat.json" --rtl "${REPO_ROOT}/rtl/crypto_rot_top.v" \
-  --liberty "${LIB}" --splice-port scan_out --expect fail --out "${STAGE}/result_ctrl_port.json" \
-  && echo "  ok: extra-port control fails the port check"
+  --liberty "${LIB}" --splice-port scan_out --expect fail --out "${STAGE}/result_ctrl_port.json"
+echo "  ok: extra-port control fails the port check"
 
 echo "== freshness: the committed netlist is what the flow produces =="
 if "${NETDIR}/check-fresh.sh" | tee "${STAGE}/freshness.txt"; then
@@ -196,16 +196,19 @@ echo "== freshness negative control: the mutant netlist must NOT byte-match the 
 if cmp -s "${NETDIR}/crypto_rot_top_synth.v" "${STAGE}/net_neg_p12.v"; then
   echo "error: the mutant netlist is byte-identical to the committed netlist; the freshness comparison would not catch this edit" >&2
   exit 1
+else
+  rc=$?
+  [ "${rc}" -eq 1 ] || { echo "error: cmp failed (exit ${rc})" >&2; exit "${rc}"; }
 fi
 echo "  ok: differs (the RTL edit is visible to the freshness check)"
 
 echo "== P-12 structural checks on the mutant netlist (must fail) =="
 flat "${STAGE}/net_neg_p12.v" "${STAGE}/flat_neg.json"
 python3 "${HERE}/cone_p12.py" "${STAGE}/flat_neg.json" --rtl "${REPO_ROOT}/rtl/crypto_rot_top.v" \
-  --liberty "${LIB}" --expect fail --out "${STAGE}/result_neg.json" \
-  && echo "  ok: the mutant fails the P-12 cone check"
+  --liberty "${LIB}" --expect fail --out "${STAGE}/result_neg.json"
+echo "  ok: the mutant fails the P-12 cone check"
 
-echo "crypto-rot-top netlist formal: all checks met their expectation"
 if [ "${RECORD}" = 1 ]; then
   python3 "${HERE}/make_record.py" --stage "${STAGE}" --pdk-root "${PDK_ROOT}"
 fi
+echo "crypto-rot-top netlist formal: all checks met their expectation"
