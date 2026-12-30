@@ -4,7 +4,8 @@
 #   cover       non-vacuity of the two-copy setup
 #   tie_*       each tied signal on the real module (tie.v)
 #   neg_*       a planted defect that must make the matching property fail
-# Every signal tied across the two copies is one `connect` line below.
+# No stand-in value is wired across the copies: the handshake ties are
+# assumptions of miter.v and tie.v, made from step 4 on, where tie.v proves them.
 [tasks]
 p1 miter prove
 cover miter cov
@@ -16,6 +17,7 @@ tie_drbg prove
 read_only miter ctl
 neg_leak_status miter ctl
 neg_leak_irq miter ctl
+neg_drbg_pin miter ctl
 neg_tie_hmac hm long
 
 [options]
@@ -40,24 +42,8 @@ cover_root: read_verilog -formal -sv -DP1_COVER -DP1_WITNESS aes_abstract.v hmac
 read_only: read_verilog -formal -sv -DP1_STRICT aes_abstract.v hmac_abstract.v drbg_abstract.v top_f.v keyladder_f.v miter.v
 neg_leak_status: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakstatus.v keyladder_f.v miter.v
 neg_leak_irq: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_leakirq.v keyladder_f.v miter.v
+neg_drbg_pin: read_verilog -formal -sv aes_abstract.v hmac_abstract.v drbg_abstract.v top_drbgpin.v keyladder_f.v miter.v
 miter: prep -flatten -top p1_miter
-miter: cd p1_miter
-# every stand-in value of copy B is removed, the tied ones are re-driven from
-# copy A, and the rest become free again, independently of copy A
-miter: delete t:$anyseq c:*u_b* %i
-miter: connect -set u_b.u_aes.a_busy u_a.u_aes.a_busy
-miter: connect -set u_b.u_aes.a_done u_a.u_aes.a_done
-miter: connect -set u_b.u_hmac.a_in_ready u_a.u_hmac.a_in_ready
-miter: connect -set u_b.u_hmac.a_mac_valid u_a.u_hmac.a_mac_valid
-miter: connect -set u_b.u_hmac.a_busy u_a.u_hmac.a_busy
-miter: connect -set u_b.u_kdf.prf.a_in_ready u_a.u_kdf.prf.a_in_ready
-miter: connect -set u_b.u_kdf.prf.a_mac_valid u_a.u_kdf.prf.a_mac_valid
-miter: connect -set u_b.u_drbg.a_busy u_a.u_drbg.a_busy
-miter: connect -set u_b.u_drbg.a_done u_a.u_drbg.a_done
-miter: connect -set u_b.u_drbg.a_seeded u_a.u_drbg.a_seeded
-miter: connect -set u_b.u_drbg.a_reseed_required u_a.u_drbg.a_reseed_required
-miter: connect -set u_b.u_drbg.a_alarm_zeroized u_a.u_drbg.a_alarm_zeroized
-miter: setundef -undriven -anyseq
 
 tie_aes: read_verilog -formal -sv -DTIE_AES aes_tie.v tie.v
 tie_aes: prep -flatten -top tie_miter
@@ -66,25 +52,14 @@ tie_sha: prep -flatten -top tie_miter
 tie_hmac: read_verilog -formal -sv -DTIE_HMAC hmac_tie.v sha256_abstract.v tie.v
 neg_tie_hmac: read_verilog -formal -sv -DTIE_HMAC hmac_keytime.v sha256_abstract.v tie.v
 hm: prep -flatten -top tie_miter
-hm: cd tie_miter
-hm: delete t:$anyseq c:*u_b* %i
-hm: connect -set u_b.core.a_in_ready u_a.core.a_in_ready
-hm: connect -set u_b.core.a_digest_valid u_a.core.a_digest_valid
-hm: setundef -undriven -anyseq
 tie_drbg: read_verilog -formal -sv -DTIE_DRBG drbg_tie.v ctr_tie.v trng_if_shell.v aes_abstract.v tie.v
 tie_drbg: prep -flatten -top tie_miter
-tie_drbg: cd tie_miter
-tie_drbg: delete t:$anyseq c:*u_b* %i
-tie_drbg: connect -set u_b.u_if.a_ready u_a.u_if.a_ready
-tie_drbg: connect -set u_b.u_if.a_alarm_zeroized u_a.u_if.a_alarm_zeroized
-tie_drbg: connect -set u_b.u_aes.a_busy u_a.u_aes.a_busy
-tie_drbg: connect -set u_b.u_aes.a_done u_a.u_aes.a_done
-tie_drbg: setundef -undriven -anyseq
 
 [files]
 top_f.v
 top_leakstatus.v
 top_leakirq.v
+top_drbgpin.v
 keyladder_f.v
 aes_abstract.v
 hmac_abstract.v

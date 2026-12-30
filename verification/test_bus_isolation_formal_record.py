@@ -62,14 +62,15 @@ def test_only_key_load_data_may_differ(gen):
     miter = (HERE / "miter.v").read_text()
     assert "(adr_i == 16'h004c) & a_ack" in miter
     assert "assume (f_key_word || dat_i_a == dat_i_b)" in miter
-    # the only other assumption outside the directed witness is the reset
-    assert miter.split("`ifndef P1_WITNESS")[0].count("assume (") == 3
+    # the only other assumptions outside the directed witness are the reset and
+    # the handshake ties
+    assert miter.split("`ifndef P1_WITNESS")[0].count("assume (") == 4
 
 
 def test_drbg_err_is_equal_only_with_done(gen):
     miter = (HERE / "miter.v").read_text()
     assert "assume (!a_drbg[2] || a_drbg[1:0] == b_drbg[1:0])" in miter
-    assert "u_drbg.a_err" not in gen.ties()
+    assert "u_drbg.err" not in gen.ties()
 
 
 def test_the_read_only_requirement_stays_executable(gen):
@@ -98,3 +99,31 @@ def test_latest_record_reports_every_task_and_no_netlist_claim(gen):
     assert "not a netlist proof" in latest
     for name in gen.ties():
         assert f"`{name}`" in latest
+
+
+def _stage_gen():
+    spec = importlib.util.spec_from_file_location("bus_isolation_gen", HERE / "gen.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_engine_controls_are_read_from_the_instance_connections(tmp_path):
+    g = _stage_gen()
+    g.stage(tmp_path)
+    pin = "drbg_ctrl_wr & (drbg_cmd == 2'd3) & ~drbg_reject"
+    assert f"wire [0:0] f_u_drbg_req_gen = {pin};" in (tmp_path / "top_f.v").read_text()
+    # a rewired pin changes what is compared, with no second copy to edit
+    assert (f"wire [0:0] f_u_drbg_req_gen = {pin} | f_slots[0];"
+            in (tmp_path / "top_drbgpin.v").read_text())
+    top = (REPO / "rtl/crypto_rot_top.v").read_text()
+    with pytest.raises(SystemExit, match="unclassified"):
+        g.top_copy(top.replace(".gen_bits(drbg_genb),", ""))
+
+
+def test_ties_are_assumed_only_over_the_proven_interval():
+    miter, tie = (HERE / "miter.v").read_text(), (HERE / "tie.v").read_text()
+    assert "connect -set" not in (HERE / "p1.sby").read_text()
+    assert "always @* if (f_on) assume (a_hs == b_hs);" in miter
+    assert tie.count("always @* if (f_on) assume (hs_a == hs_b);") == 2
+    assert "p1_reset: assert (&a_rst && &b_rst);" in miter

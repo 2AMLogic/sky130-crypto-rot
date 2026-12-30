@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -40,53 +41,163 @@ SLOTS = ["s3", "s2", "s1", "s0"]
 TOP_KEEP = [r for r in p4.KEEP if r != "f_kl"] + ["f_kl"]
 KL_KEEP = [r for r in p4.KL_STATE if r not in SLOTS]
 KEEP_W = 1024
-# the control inputs the engine stand-ins receive. The tie checks assume they
-# are equal in the two copies; miter.v asserts it (p1_eng). gen_bits counts
-# only with req_gen: otherwise it is raw dat_i.
-TOP_ENG = ("zr, aes_start, aes_dec, aes_din_q, hmac_start, hmac_clear, hmac_in_valid, "
-           "hmac_in_data, hmac_in_last, hmac_in_empty, u_drbg_req, "
-           "(u_drbg_req[0] ? drbg_genb : 11'd0), kl_zr, f_kl_eng")
-ENG_W = 256
-# ladder -> PRF: start, clear, in_valid, in_data, in_last
-KL_ENG = "h_start, h_clear, (state == S_MSG), msg_byte, (cnt == 6'd51)"
+
+# Every pin of every engine instance, classified. A pin that is in no class, or
+# a classified pin that is not connected, refuses the stage.
+#   ctl    control input: observed as the instance receives it (its own
+#          connection expression, at the pin's width) and compared by miter.v
+#          or tie.v, whose tie checks assume it equal
+#   tied   handshake output: assumed equal across the copies from step 4 on
+#   data   key or data: free to differ
+#   fixed  must be connected exactly so (shared pins and constants)
+#   reset  the ctl pin, and its active level, that must hold through steps 0-3
+AES = {"ctl": {"zeroize": 1, "start": 1, "decrypt": 1, "block_in": 128},
+       "tied": ("busy", "done"), "data": ("key_in", "block_out"), "fixed": {"clk": "clk"},
+       "reset": ("zeroize", 1)}
+HMAC = {"ctl": {"rst_n": 1, "clear": 1, "start": 1, "in_valid": 1, "in_data": 8, "in_last": 1,
+                "in_empty": 1},
+        "tied": ("in_ready", "mac_valid", "busy"), "data": ("key", "mac"),
+        "fixed": {"clk": "clk", "key_long": "1'b0", "key_len": "6'd32", "lk_valid": "1'b0",
+                  "lk_ready": "", "lk_data": "8'd0", "lk_last": "1'b0", "lk_empty": "1'b0"},
+        "reset": ("rst_n", 0)}
+# the ladder reads no `busy` answer that needs a tie
+PRF = dict(HMAC, tied=("in_ready", "mac_valid"), data=("key", "mac", "busy"))
+TRNG_PINS = ("trng_clk", "trng_out_data", "trng_out_valid", "trng_gated", "trng_startup_done",
+             "trng_alarm", "trng_rst_n", "trng_out_ready", "trng_bus_addr", "trng_bus_we",
+             "trng_bus_re", "trng_bus_wdata")
+DRBG = {"ctl": {"rst_n": 1, "sw_zeroize": 1, "req_inst": 1, "req_reseed": 1, "req_gen": 1,
+                "gen_bits": 11},
+        "tied": ("busy", "done", "seeded", "reseed_required", "alarm_zeroized"),
+        "data": ("err", "blk_valid", "blk_last", "blk_data"),
+        "fixed": {p: p for p in ("clk",) + TRNG_PINS}, "reset": ("rst_n", 0)}
+SHA = {"ctl": {"rst_n": 1, "scrub": 1, "in_valid": 1, "in_last": 1, "in_empty": 1},
+       "tied": ("in_ready", "digest_valid"), "data": ("in_data", "digest"),
+       "fixed": {"clk": "clk"}, "reset": ("rst_n", 0)}
+TRNG_IF = {"ctl": {"seed_req": 1, "seed_release": 1},
+           "tied": ("seed_ready", "alarm_zeroized"), "data": ("seed", "zeroize"),
+           "fixed": {**{p: p for p in ("clk", "rst_n", "sw_zeroize") + TRNG_PINS},
+                     # no reset: tie.v compares it only while drbg_top is busy
+                     "seed_reseed": "reseed_q"},
+           "reset": None}
+
+# the engines of the two-copy top: instance name -> classes
+TOP_INSTANCES = (("aes_core", "u_aes", AES), ("hmac_sha256", "u_hmac", HMAC),
+                 ("drbg_top", "u_drbg", DRBG))
+TIED = ([f"{inst}.{p}" for _, inst, c in TOP_INSTANCES for p in c["tied"]]
+        + [f"u_kdf.prf.{p}" for p in PRF["tied"]])
+
+
+def width(classes: dict) -> int:
+    return sum(classes["ctl"].values())
+
+
+ENG_W = sum(width(c) for _, _, c in TOP_INSTANCES) + width(PRF)
+
+
+def closing(text: str, start: int) -> int:
+    """The index of the `)` that closes the `(` just before `start`."""
+    depth = 1
+    for i in range(start, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        if not depth:
+            return i
+    sys.exit("unbalanced instance: the RTL changed")
+
+
+def pins(src: str, module: str, inst: str) -> dict:
+    """pin -> connection expression of the one `module ... inst (...)` in `src`."""
+    found = list(re.finditer(rf"^\s*{module}\s+(?:#\(.*\)\s*)?{inst}\s*\(", src, re.M))
+    if len(found) != 1:
+        sys.exit(f"expected one {module} {inst}, found {len(found)}: the RTL changed")
+    body = src[found[0].end():closing(src, found[0].end())]
+    out, at = {}, 0
+    while m := re.compile(r"[\s,]*\.(\w+)\s*\(").match(body, at):
+        end = closing(body, m.end())
+        out[m[1]] = body[m.end():end].strip()
+        at = end + 1
+    if body[at:].strip():
+        sys.exit(f"{inst}: unread port list text {body[at:].strip()!r}: the RTL changed")
+    return out
+
+
+def taps(src: str, module: str, inst: str, classes: dict, tag: str) -> tuple:
+    """(wire declarations, ctl wires {pin: name}, tied nets, reset-held bit)."""
+    got = pins(src, module, inst)
+    want = set(classes["ctl"]) | set(classes["tied"]) | set(classes["data"]) | set(classes["fixed"])
+    if set(got) != want:
+        sys.exit(f"{inst}: unclassified or unconnected pins {sorted(set(got) ^ want)}")
+    for pin, expr in classes["fixed"].items():
+        if got[pin] != expr:
+            sys.exit(f"{inst}.{pin} must be {expr!r}, is {got[pin]!r}: the RTL changed")
+    wires = {p: f"f_{tag}_{p}" for p in classes["ctl"]}
+    decls = "".join(f"    wire [{w - 1}:0] {wires[p]} = {got[p]};\n" for p, w in classes["ctl"].items())
+    reset = None
+    if classes["reset"]:
+        pin, level = classes["reset"]
+        reset = wires[pin] if level else f"~{wires[pin]}"
+    return decls, wires, [got[p] for p in classes["tied"]], reset
+
+
+def concat(items) -> str:
+    return "{" + ", ".join(items) + "}"
 
 
 def keyladder_copy(src: str) -> str:
+    decls, wires, tied, reset = taps(src, "hmac_sha256", "prf", PRF, "prf")
     src = replace(src, "    output reg          rel_deny\n);",
                   "    output reg          rel_deny,\n"
                   "    output wire [511:0] f_kl,\n"
                   "    output wire [1023:0] f_slots,\n"
-                  "    output wire [11:0]  f_kl_eng,\n"
+                  f"    output wire [{width(PRF) - 1}:0]  f_kl_eng,\n"
+                  f"    output wire [{len(tied) - 1}:0]   f_kl_hs,\n"
+                  "    output wire         f_kl_rst,\n"
                   "    output wire [10:0]  f_kl_seq\n);")
     return replace(src, "\nendmodule",
-                   f"\n    assign f_kl = {{{', '.join(KL_KEEP)}}};\n"
-                   f"    assign f_slots = {{{', '.join(SLOTS)}}};\n"
-                   f"    assign f_kl_eng = {{{KL_ENG}}};\n"
+                   f"\n    assign f_kl = {concat(KL_KEEP)};\n"
+                   f"    assign f_slots = {concat(SLOTS)};\n"
+                   f"{decls}"
+                   f"    assign f_kl_eng = {concat(wires.values())};\n"
+                   f"    assign f_kl_hs = {concat(tied)};\n"
+                   f"    assign f_kl_rst = {reset};\n"
                    "    // slot valids, the eighth-word commit of a load, sequencer\n"
                    "    assign f_kl_seq = {slot_valid, ld_word && cnt == 6'd7 && rst_n && !zeroize,\n"
                    "                       state, par_root, dst};\nendmodule")
 
 
 def top_copy(src: str) -> str:
+    decls, ctl, hs, rst = "", [], [], []
+    for module, inst, classes in TOP_INSTANCES:
+        d, wires, tied, reset = taps(src, module, inst, classes, inst)
+        decls += d
+        # gen_bits counts only with req_gen: otherwise it is raw dat_i
+        if inst == "u_drbg":
+            wires["gen_bits"] = f"({wires['req_gen']} ? {wires['gen_bits']} : 11'd0)"
+        ctl += wires.values()
+        hs += tied
+        rst.append(reset)
+    hs_w = len(TIED)
     src = replace(src, "    output wire [31:0]  trng_bus_wdata\n);",
                   "    output wire [31:0]  trng_bus_wdata,\n"
                   f"    output wire [{KEEP_W - 1}:0] f_keep,\n"
                   f"    output wire [{ENG_W - 1}:0] f_eng,\n"
+                  f"    output wire [{hs_w - 1}:0]  f_hs,\n"
+                  f"    output wire [{len(rst)}:0]   f_rst,\n"
                   "    output wire [1023:0] f_slots,\n"
                   "    output wire [383:0] f_keys,\n"
                   "    output wire [14:0]  f_ev,\n"
                   "    output wire [2:0]   f_drbg\n);\n"
-                  "    wire [511:0] f_kl;\n    wire [11:0]  f_kl_eng;\n    wire [10:0]  f_kl_seq;\n"
-                  "    wire [2:0]   u_drbg_req;")
+                  f"    wire [511:0] f_kl;\n    wire [{width(PRF) - 1}:0]  f_kl_eng;\n"
+                  f"    wire [{len(PRF['tied']) - 1}:0]   f_kl_hs;\n    wire         f_kl_rst;\n"
+                  "    wire [10:0]  f_kl_seq;")
     src = replace(src, ".rel_deny(rel_deny));",
                   ".rel_deny(rel_deny),\n        .f_kl(f_kl), .f_slots(f_slots), "
-                  ".f_kl_eng(f_kl_eng), .f_kl_seq(f_kl_seq));")
+                  ".f_kl_eng(f_kl_eng), .f_kl_hs(f_kl_hs),\n        "
+                  ".f_kl_rst(f_kl_rst), .f_kl_seq(f_kl_seq));")
     tail = f"""
-    assign u_drbg_req = {{drbg_ctrl_wr & (drbg_cmd == 2'd1) & ~drbg_reject,
-                         drbg_ctrl_wr & (drbg_cmd == 2'd2) & ~drbg_reject,
-                         drbg_ctrl_wr & (drbg_cmd == 2'd3) & ~drbg_reject}};
-    assign f_keep = {{{', '.join(TOP_KEEP)}}};
-    assign f_eng  = {{{TOP_ENG}}};
+{decls}    assign f_keep = {concat(TOP_KEEP)};
+    assign f_eng  = {concat(ctl + ["f_kl_eng"])};
+    assign f_hs   = {concat(hs + ["f_kl_hs"])};
+    assign f_rst  = {concat(rst + ["f_kl_rst"])};
     assign f_keys = {{aes_key, hmac_key}};
     // for the DRBG err assumption of miter.v
     assign f_drbg = {{drbg_done, drbg_err}};
@@ -114,25 +225,39 @@ def sha_tie(src: str) -> str:
 
 
 def hmac_tie(src: str) -> str:
+    decls, wires, tied, reset = taps(src, "sha256_core", "core", SHA, "core")
     src = replace(src, "output wire         busy\n);",
                   "output wire         busy,\n    output wire [31:0]  f_ctl,\n"
-                  "    output wire [15:0]  f_core\n);")
+                  f"    output wire [{width(SHA) - 1}:0]   f_core,\n"
+                  f"    output wire [{len(tied) - 1}:0]   f_hs,\n    output wire         f_rst\n);")
     return replace(src, "\nendmodule",
-                   "\n    assign f_ctl = {state, mac_v, cnt, lkcnt};\n"
-                   "    assign f_core = {core_rst_n, core_scrub, c_valid, c_last, c_empty};\nendmodule")
+                   f"\n{decls}"
+                   "    assign f_ctl = {state, mac_v, cnt, lkcnt};\n"
+                   f"    assign f_core = {concat(wires.values())};\n"
+                   f"    assign f_hs = {concat(tied)};\n"
+                   f"    assign f_rst = {reset};\nendmodule")
 
 
 def drbg_tie(src: str) -> str:
+    if_decls, seed, if_tied, _ = taps(src, "trng_if", "u_if", TRNG_IF, "if")
+    aes_decls, aes, aes_tied, reset = taps(src, "aes_core", "u_aes", AES, "aes")
+    tied = if_tied + aes_tied
     src = replace(src, "    output wire [31:0]  trng_bus_wdata\n);",
                   "    output wire [31:0]  trng_bus_wdata,\n"
-                  "    output wire [127:0] f_ctl\n);\n    wire [63:0] f_cctl;")
+                  f"    output wire [{len(tied) - 1}:0]   f_hs,\n    output wire         f_rst,\n"
+                  "    output wire [255:0] f_ctl\n);\n    wire [63:0] f_cctl;")
     src = replace(src, ".aes_out(aes_out));", ".aes_out(aes_out), .f_ctl(f_cctl));")
     # drbg_top has no reset on gen_q, reseed_q, gbits_q and err_q. Each is
     # observed only where it is used, so power-up values are not compared.
+    # aes_core's block_in is data (tie_aes leaves it free), so it is left out.
     return replace(src, "\nendmodule",
-                   "\n    wire f_busy = (t_q != T_IDLE);\n"
-                   "    assign f_ctl = {t_q, done_q, seed_req_q, release_q,\n"
-                   "                    cmd_inst_q, cmd_reseed_q, cmd_gen_q, zeroize, aes_start,\n"
+                   f"\n{if_decls}{aes_decls}"
+                   f"    assign f_hs = {concat(tied)};\n"
+                   f"    assign f_rst = {reset};\n"
+                   "    wire f_busy = (t_q != T_IDLE);\n"
+                   f"    assign f_ctl = {{t_q, done_q, {seed['seed_req']}, {seed['seed_release']},\n"
+                   "                    cmd_inst_q, cmd_reseed_q, cmd_gen_q,\n"
+                   f"                    {aes['zeroize']}, {aes['start']}, {aes['decrypt']},\n"
                    "                    f_busy && gen_q, f_busy && !gen_q && reseed_q,\n"
                    "                    (f_busy && gen_q) ? gbits_q : 11'd0,\n"
                    "                    (done_q || t_q == T_REL) ? err_q : 2'd0, f_cctl};\nendmodule")
@@ -154,6 +279,10 @@ TOP_MUTANTS = {
     # a slot bit reaches the interrupt pin
     "top_leakirq.v": ("assign irq_o = irq_mask_q & (irq_done_q | irq_err_q | irq_alarm_q);",
                       "assign irq_o = irq_mask_q & (irq_done_q | irq_err_q | irq_alarm_q | f_slots[0]);"),
+    # a slot bit reaches a control pin of an abstract engine, which ignores it:
+    # only the comparison of the pin itself can see this
+    "top_drbgpin.v": (".req_gen(drbg_ctrl_wr & (drbg_cmd == 2'd3) & ~drbg_reject),",
+                      ".req_gen(drbg_ctrl_wr & (drbg_cmd == 2'd3) & ~drbg_reject | f_slots[0]),"),
 }
 HMAC_MUTANTS = {
     # the sequencer's timing depends on a key bit: the tie on in_ready is false

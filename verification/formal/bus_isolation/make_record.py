@@ -14,6 +14,7 @@ verification/records/bus-isolation-formal/records/. Standard library only.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -63,6 +64,8 @@ EXPECT = {
                                               "**reads** only): does not hold"),
     "neg_leak_status": ("FAIL", "bmc", ("p1_dat",), "planted leak: a slot bit ORed into `STATUS.FAULT`"),
     "neg_leak_irq": ("FAIL", "bmc", ("p1_irq",), "planted leak: a slot bit ORed into `irq_o`"),
+    "neg_drbg_pin": ("FAIL", "bmc", ("p1_eng",), "planted leak: a slot bit ORed into the DRBG `req_gen` "
+                                                 "pin, which the stand-in ignores"),
     "neg_tie_hmac": ("FAIL", "bmc", ("tie_hmac_in_ready", "tie_hmac_core_in", "tie_inv"),
                      "planted defect: the HMAC ipad length depends on a key bit"),
 }
@@ -77,9 +80,11 @@ def covers(task: str) -> int:
 
 
 def ties() -> list[str]:
-    """The `connect` lines of p1.sby's two-copy script: the signals tied there."""
-    return re.findall(r"^miter: connect -set u_b\.(\S+) u_a\.\S+$",
-                      (HERE_DIR / "p1.sby").read_text(), re.M)
+    """The engine outputs miter.v assumes equal (gen.py's instance table)."""
+    spec = importlib.util.spec_from_file_location("bus_isolation_gen", HERE_DIR / "gen.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.TIED
 
 
 def collect(stage: Path, task: str) -> dict:
@@ -187,7 +192,7 @@ def main() -> int:
 
 ## Startup: what is observed
 
-`miter.v` assumes `rst_n` low in the first four cycles (steps 0-3) from an arbitrary initial state. All six assertions are enabled from the fifth cycle (step 4) and stay enabled, later resets included. Nothing is claimed about the outputs in steps 0-3.
+`miter.v` assumes `rst_n` low in the first four cycles (steps 0-3) from an arbitrary initial state. The bus, state and engine-input assertions (`p1_dat`, `p1_ack`, `p1_err`, `p1_irq`, `p1_state`, `p1_eng`) are enabled from the fifth cycle (step 4) and stay enabled, later resets included. Nothing is claimed about the outputs in steps 0-3. The handshake ties are assumed from step 4 only, the interval the tie checks prove them over; before it the stand-in outputs are independent in the two copies. `p1_reset` asserts in steps 0-3 that every engine is held in reset or zeroize.
 
 ## Task results
 
@@ -219,18 +224,18 @@ Case 2 is wider than #488 allows. Task `read_only` removes it and fails on `p1_d
 
 ## Ties across the copies, and what supports each
 
-The engines are the P-4 stand-ins (`../engine_release/*_abstract.v`): every output is unconstrained in every cycle. These {len(ties())} outputs, and no others, are tied from copy A to copy B: {tied}.
+The engines are the P-4 stand-ins (`../engine_release/*_abstract.v`): every output is unconstrained in every cycle. These {len(ties())} outputs, and no others, are assumed equal across the two copies, from step 4 on: {tied}.
 
 | Tied | Support |
 |---|---|
 | `u_aes` `busy`, `done` | `tie_aes`, on `aes_core` with its real control and its four round-function results free (the P-4 shell) |
 | `u_hmac` `in_ready`, `mac_valid`, `busy`; `u_kdf.prf` `in_ready`, `mac_valid` | `tie_hmac`, on the real `hmac_sha256` sequencer with `key_long` = 0 and `key_len` = 32 as at both instances; its hash core's `in_ready` and `digest_valid` are tied, and `tie_sha` checks those on the real `sha256_core` |
 | `u_drbg` `busy`, `done`, `seeded`, `reseed_required`, `alarm_zeroized` | `tie_drbg`, on the real `drbg_top` and `ctr_drbg` |
-| `u_drbg` `err`, only while `done` is high (an assumption in `miter.v`, not a `connect`) | `tie_drbg` (`tie_drbg_err`, the same condition). `err` has no reset, so it is left free per copy while `done` is low |
+| `u_drbg` `err`, only while `done` is high (a separate assumption in `miter.v`) | `tie_drbg` (`tie_drbg_err`, the same condition). `err` has no reset, so it is left free per copy while `done` is low |
 | inside `tie_drbg`: `trng_if` `seed_ready`, `alarm_zeroized` | **Not proven.** Written justification: `trng_if` has no key input. Its inputs are the TRNG pins (shared) and `rst_n`, `sw_zeroize`, `seed_req`, `seed_release` and `seed_reseed`, which carry no key value; `seed_reseed` is compared only while `drbg_top` is busy. The seed itself is left free per copy |
 | inside `tie_drbg`: the DRBG's `aes_core` `busy`, `done` | `tie_aes` |
 
-Each tie check assumes equal control inputs; `miter.v` asserts them (`p1_eng`: the AES, HMAC, PRF and DRBG start, clear, zeroize, valid and message inputs), so the two arguments compose by induction over cycles. That composition is an argument made here, not a machine-checked step. Timing independent of key is therefore shown for these RTL engines at cycle level, apart from the `trng_if` row. It says nothing about electrical timing or power.
+Each tie check assumes its engine is in reset or zeroize in steps 0-3 and has equal control inputs from step 4 on (independent before). The top proof asserts both (`p1_reset`; `p1_eng`: the AES, HMAC, PRF and DRBG start, clear, zeroize, valid and message inputs), and `tie.v` does the same for the hash core inside `hmac_sha256` and the AES core inside `drbg_top`. Each compared input is read from the instance's own connection expression (`gen.py`, which refuses a pin it has not classified); `neg_drbg_pin` is the control for that. So the arguments compose by induction over cycles. That composition is an argument made here, not a machine-checked step. Timing independent of key is therefore shown for these RTL engines at cycle level, apart from the `trng_if` row. It says nothing about electrical timing or power.
 
 ## Depth
 

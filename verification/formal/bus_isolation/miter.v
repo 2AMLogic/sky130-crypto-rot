@@ -2,9 +2,10 @@
 // same reset get the same control inputs and bus accesses. Free and independent
 // per copy: root_key, the data words of accepted KEY_LOAD writes, and (engines
 // are the P-4 stand-ins) the ladder's PRF result, which fills derived slots,
-// and the three engine result ports. p1.sby ties the engine handshakes listed
-// there across the copies; tie.v checks each tie on the real module, and
-// p1_eng below discharges what those checks assume.
+// and the three engine result ports. The engine handshakes (f_hs) are
+// assumed equal across the copies from step 4 on; tie.v checks each on the real
+// module from step 4 on, and p1_reset (steps 0-3) and p1_eng (from step 4)
+// below discharge what those checks assume.
 module p1_miter (
     input wire clk, input wire rst_n,
     input wire cyc_i, input wire stb_i, input wire we_i,
@@ -19,12 +20,14 @@ module p1_miter (
 );
     wire a_ack, a_err, a_irq, b_ack, b_err, b_irq;
     wire [1023:0] a_keep, b_keep, a_slots, b_slots;
-    wire [255:0]  a_eng, b_eng;
+    wire [174:0]  a_eng, b_eng;
+    wire [11:0]   a_hs, b_hs;
+    wire [3:0]    a_rst, b_rst;
     wire [383:0]  a_keys, b_keys;
     wire [14:0]   a_ev, b_ev;
     wire [2:0]    a_drbg, b_drbg;   // {done, err} of u_drbg
 
-`define COPY(U, DI, RK, DO, ACK, ERR, IRQ, KEEP, ENG, SLOTS, KEYS, EV, DRBG) \
+`define COPY(U, DI, RK, DO, ACK, ERR, IRQ, KEEP, ENG, HS, RST, SLOTS, KEYS, EV, DRBG) \
     crypto_rot_top U ( \
         .clk(clk), .rst_n(rst_n), .cyc_i(cyc_i), .stb_i(stb_i), .we_i(we_i), \
         .adr_i(adr_i), .dat_i(DI), .dat_o(DO), .ack_o(ACK), .err_o(ERR), .irq_o(IRQ), \
@@ -32,16 +35,20 @@ module p1_miter (
         .trng_out_data(trng_out_data), .trng_out_valid(trng_out_valid), \
         .trng_gated(trng_gated), .trng_startup_done(trng_startup_done), .trng_alarm(trng_alarm), \
         .trng_rst_n(), .trng_out_ready(), .trng_bus_addr(), .trng_bus_we(), .trng_bus_re(), \
-        .trng_bus_wdata(), .f_keep(KEEP), .f_eng(ENG), .f_slots(SLOTS), .f_keys(KEYS), .f_ev(EV), .f_drbg(DRBG));
+        .trng_bus_wdata(), .f_keep(KEEP), .f_eng(ENG), .f_hs(HS), .f_rst(RST), .f_slots(SLOTS), .f_keys(KEYS), .f_ev(EV), .f_drbg(DRBG));
 
-    `COPY(u_a, dat_i_a, root_key_a, a_dat, a_ack, a_err, a_irq, a_keep, a_eng, a_slots, a_keys, a_ev, a_drbg)
-    `COPY(u_b, dat_i_b, root_key_b, b_dat, b_ack, b_err, b_irq, b_keep, b_eng, b_slots, b_keys, b_ev, b_drbg)
+    `COPY(u_a, dat_i_a, root_key_a, a_dat, a_ack, a_err, a_irq, a_keep, a_eng, a_hs, a_rst, a_slots, a_keys, a_ev, a_drbg)
+    `COPY(u_b, dat_i_b, root_key_b, b_dat, b_ack, b_err, b_irq, b_keep, b_eng, b_hs, b_rst, b_slots, b_keys, b_ev, b_drbg)
 
     reg [2:0] f_cyc;
     initial f_cyc = 3'd0;
     always @(posedge clk) if (f_cyc != 3'd4) f_cyc <= f_cyc + 3'd1;
     always @* if (f_cyc != 3'd4) assume (!rst_n);
     wire f_on = (f_cyc == 3'd4);
+
+    // the handshake ties, over the interval tie.v proves them: the stand-ins'
+    // outputs are independent in steps 0-3
+    always @* if (f_on) assume (a_hs == b_hs);
 
     // drbg_top's err has no reset: it is equal only while done is high, which
     // is what tie_drbg_err checks. done itself is tied (p1.sby).
@@ -77,6 +84,9 @@ module p1_miter (
         p1_state: assert (a_keep == b_keep);
         p1_eng:   assert (a_eng == b_eng);
     end
+    // what the tie checks assume of this boundary: every engine in reset or
+    // zeroize in steps 0-3, equal control inputs from step 4 (p1_eng above)
+    always @* if (!f_on) p1_reset: assert (&a_rst && &b_rst);
 `else
     // Non-vacuity. f_ev = {slot valids, load commit, ladder state, par_root, dst, kl_zr, aes_start,
     // hmac_start, accepted KDF_CTRL write}
