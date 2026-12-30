@@ -50,7 +50,8 @@ def limiting(report: str) -> dict:
     slack = re.findall(r"^\s*(-?[\d.]+)\s+slack \((?:MET|VIOLATED)\)", report, re.M)
     if len(end) != 1 or len(slack) != 1:
         raise SystemExit(f"expected one constrained path:\n{report[:2000]}")
-    pins = re.findall(r"[\^v] (\S+/\S+) \(", report)
+    # The data path ends at "data arrival time"; the capture clock pin follows.
+    pins = re.findall(r"[\^v] (\S+/\S+) \(", report.split("data arrival time")[0])
     return {"slack": float(slack[0]), "endpoint": pins[-1], "report": report}
 
 
@@ -184,7 +185,7 @@ def body(data: dict, versions: dict) -> str:
 - **Commands**: the analysis ran on the Spot batch fleet, from a `git archive` of that revision's netlist, `flow/common/record_lib.py` and `verification/sta/crypto_rot_top/`: `repo-script-submit.py --script verification/sta/crypto_rot_top/root_valid.sh --needs pdk:sky130A --needs tool:openroad --output out --wait-for-capacity 600`. Locally the same analysis is `python3 verification/sta/crypto_rot_top/root_valid.py run out/summary.json`; this record is `... root_valid.py record out/summary.json`. One `openroad` session per corner and drive runs `root_valid.tcl`.
 - **Constraints and arrival assumptions**: `create_clock -period 20` on `clk`, rising edge at 0, ideal (no skew, uncertainty, latency, jitter or derate). `set_input_delay -clock clk 0` on `root_key_valid` only, used as a probe: minimum = maximum = 0 ns. No integrator budget exists (decision 0015 asks only that setup and hold be met), so the limits are derived: latest arrival = setup slack, earliest = minus hold slack. A negative time is before the edge. Two input conditions: an ideal driver with zero input slew, and `set_driving_cell -lib_cell {DRIVES[1]} -pin X`, where the port's slew and load-dependent delay come from that cell charging the port's pin capacitance, and arrival is counted at the driver before that added delay. No false paths, multicycle paths or output delays. `rst_n` and other inputs carry no delay; only paths from this port are reported.
 - **Coverage**: `get_fanout` from the port gives {len(pins)} instance endpoints and {len(ports)} output ports. Timed: {'; '.join(counts)}. Endpoints in the fanout with no setup or hold path: {gap_text or 'none, at any corner or drive'}. Output ports reached and untimed because no output delay is set (expected, `STATUS[9]` reads the pin combinationally): {', '.join(f'`{p}`' for p in ports) or 'none'}. The withdrawal reaches the SHA-256 core through `clear` into its synchronous reset and scrub, so all of these are data-pin setup/hold checks; no recovery/removal arc is involved in the timed set.
-- **Modeling limits**: ideal wires (zero wire capacitance and delay), ideal clock, no placement, buffering, sizing repair or CTS. The netlist has no buffer tree planned for this port's loads, so routed and repaired timing will differ in either direction. Liberty values are extrapolated where a slew or load leaves the characterized table. `root_key[255:0]` is not measured.
+- **Modeling limits**: ideal wires (zero wire capacitance and delay), ideal clock, no placement, buffering, sizing repair or CTS. The netlist is the synthesis output as is, so routed and repaired timing will differ in either direction. Liberty values are extrapolated where a slew or load leaves the characterized table. `root_key[255:0]` is not measured.
 - **Omitted optional corners**: {omitted}.
 
 ## Arrival window
@@ -229,6 +230,8 @@ def record(summary: Path) -> None:
         raise SystemExit(f"summary lacks a required or available corner: {omitted}")
     inputs = [NETLIST, ENVELOPE]
     rev = rc.require_clean_inputs(inputs, generator=__file__)
+    if data["source_commit"] not in ("", rev):
+        raise SystemExit(f"summary is from {data['source_commit']}, HEAD is {rev}")
     versions = {"openroad": data["openroad"], "python": sys.version.split()[0],
                 "open_pdks": rc.pin("CIEL_SKY130_VERSION")}
     rc.write_record(EXPERIMENT, rev, inputs, {
