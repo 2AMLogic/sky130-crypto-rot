@@ -50,7 +50,7 @@ milestone are still ahead.
     escalation to `zr`. On the committed netlist (`51ec42d28a68`), ABC BMC3 checked both clear
     bounds through 12 frames. ABC PDR proved that 5,423 bits clear within one edge of `zr`
     and 1,920 within two. The same-cycle negative control failed as expected in frame 4.
-    [P-10 netlist proof record](../verification/records/zeroize-formal/records/20261230-090754-102ec33.md).
+    [P-10 RTL and netlist proof record](../verification/records/zeroize-formal/records/20261230-155627-c96008c.md).
   - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on the netlist before
     the #478 merge (`089296e5`) were inconclusive for `sha256_core`, `aes_core`,
     `keyladder` (with `hmac_sha256` and
