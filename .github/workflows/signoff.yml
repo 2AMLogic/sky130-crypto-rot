@@ -39,7 +39,8 @@ jobs:
 
       - name: Install pinned klt
         run: |
-          pip install klayout-tools==0.10.9
+          pin="$(python3 -c 'from verification.check_pins import record_lib; print(record_lib.pin("KLT_VERSION"))')"
+          python3 -m pip install "klayout-tools==$pin"
           klt --version
 
       - name: Re-check the item 1, item 9 and item 10 attestation envelopes
