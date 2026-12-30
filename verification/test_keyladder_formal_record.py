@@ -269,6 +269,32 @@ def test_z3_pin_digest_goes_through_record_lib_and_records_one_prefix(
     assert "sha256:sha256:" not in written["body"]
 
 
+@pytest.mark.parametrize(("task", "depth", "status", "last_started", "summary"), [
+    ("rtl", 24, "PASS", 23, "non-key outputs equal in frames 1–23 (BMC depth 24 completed)"),
+    ("net", 10, "PASS", 9, "non-key outputs equal in frames 1–9 (BMC depth 10 completed)"),
+    ("rtl", 1, "PASS", 0, "no post-reset frames completed (BMC depth 1 completed)"),
+    ("rtl", 24, "TIMEOUT", 7, "non-key outputs equal in frames 1–6 (BMC depth 24 timed out)"),
+    ("rtl", 24, "TIMEOUT", 2, "non-key outputs equal in frame 1 (BMC depth 24 timed out)"),
+    ("rtl", 24, "TIMEOUT", None, "no post-reset frames completed (BMC depth 24 timed out)"),
+])
+def test_p1_record_reports_completed_post_reset_frames(
+        gen, tmp_path, monkeypatch, task, depth, status, last_started, summary):
+    expected_hex = hashlib.sha256(b"z3bin" * 20000).hexdigest()
+    _, _, written = _setup_record_run(gen, tmp_path, monkeypatch, expected_hex)
+    run_dir = tmp_path / "stage" / f"p1_{task}"
+    (run_dir / "config.sby").write_text(f"[options]\nmode bmc\ndepth {depth}\n")
+    (run_dir / "status").write_text(f"{status}\n")
+    (run_dir / "logfile.txt").write_text(
+        "" if last_started is None else f"## Checking assertions in step {last_started}..\n")
+
+    assert gen.main() == 0
+    label = "RTL" if task == "rtl" else "Netlist"
+    assert f"- **{label}**: {summary}." in written["body"]
+    table_design = "RTL (real HMAC/SHA-256)" if task == "rtl" else "netlist"
+    result = f"TIMEOUT -- {summary}" if status == "TIMEOUT" else "PASS"
+    assert f"| P-1 module boundary on {table_design} | bmc | {depth} | {result} |" in written["body"]
+
+
 def test_z3_pin_mismatch_refuses_to_record(gen, tmp_path, monkeypatch):
     z3, hashed, written = _setup_record_run(gen, tmp_path, monkeypatch, "0" * 64)
 
