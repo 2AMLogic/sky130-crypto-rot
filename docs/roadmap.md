@@ -30,9 +30,9 @@ milestone are still ahead.
 - **T1 item 5.** PR #298 merged the functional-verification report for #296 (closed).
   CI checks the report's freshness. The run record maps the tests to spec rows and lists
   coverage gaps. Corner STA on the routed design remains open under #50.
-  [Run record and coverage table](../verification/records/crypto-rot-top-sim/records/20261230-042737-b4643fa.md).
+  [Run record and coverage table](../verification/records/crypto-rot-top-sim/records/20261230-062429-89b3a08.md).
 - **Top-level netlist.** #492 regenerated the committed netlist with klayout-tools 0.10.9
-  (SHA-256 prefix `089296e5a7a5`, 90062 instances). A second synthesis reproduced it byte
+  (SHA-256 prefix `51ec42d28a68`, 89973 instances, including the #478 RTL). A second synthesis reproduced it byte
   for byte. The P-12 and P-2 structural proofs, P-10 clear-term check and P-14 cone check
   passed on this netlist. [Netlist proof record](../verification/records/crypto-rot-top-netlist-formal/records/20261230-043301-f8af6a9.md).
 - **Key isolation, per property** (bounds and abstractions are in the records):
@@ -48,10 +48,10 @@ milestone are still ahead.
     P-3 is not claimed as a separate proof.
   - P-10 (#443): unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
     escalation to `zr`. From `zr`, 5,423 bits clear within one edge and the other 1,920 within
-    two. ABC BMC3 checked those bounds through 12 frames on the committed netlist (`089296e5`),
+    two. ABC BMC3 checked those bounds through 12 frames on the #492 netlist before the #478 merge (`089296e5`),
     and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
     order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261230-045531-dccbd90.md).
-  - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on the #492 netlist were
+  - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on that same pre-merge netlist were
     inconclusive for `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and
     `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
     `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run (decision record 0014).
@@ -76,7 +76,7 @@ milestone are still ahead.
   With the DRBG prefix incrementer (#492), the whole block meets 20 ns at all six measured
   pre-layout corners. Its setup margin is +2.850 ns at `ss_100C_1v60` and +1.174 ns at
   `ss_n40C_1v60`. Both slow corners have slew and capacitance violations. Routed STA is #50.
-  [Whole-block timing record](../verification/records/crypto-rot-top-pre-layout-sta/records/20261230-043014-b4643fa.md).
+  [Whole-block timing record](../verification/records/crypto-rot-top-pre-layout-sta/records/20261230-061844-af050c1.md).
 - **Place-and-route flow.** The November 21 run of the committed flow (`layout/place-and-route.json`,
   `flow/pnr/crypto_rot_top/`) used netlist `e16717679e42`. At CTS it recorded 134465 placed
   instances, a 1.8092 mm^2 core at 41.43 % utilization, and power delivery `complete` for that
