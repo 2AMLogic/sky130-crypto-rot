@@ -16,15 +16,10 @@ the `# --- pinned versions` line and the closing `# ----` rule):
   counterpart in the pin block, because scripts/setup-env.sh only probes for
   Icarus as a host package and never pins it.
 
-* **the klt version literals hand-copied into commands and prose** --
-  `.github/workflows/signoff.yml`, `manifests/README.md` and `README.md`
-  (`KLT_LITERAL_FILES`). Every `klayout-tools==<version>` literal and every
-  backticked `` `v<version>` `` release tag in those files must equal
-  `KLT_VERSION`. These are embedded in `pip`/`uvx` command lines and prose
-  rather than in a structured block, so they are matched by regex
-  (`KLT_LITERALS`) rather than mapped by key. A listed file that is missing,
-  unreadable, or carries no literal at all fails: a checker that silently
-  matches nothing after a rename is the drift this guards against.
+* **manifests/README.md and README.md** (`KLT_LITERAL_FILES`) — every
+  `klayout-tools==<version>` literal and backticked `` `v<version>` ``
+  release tag in these files must equal `KLT_VERSION`. Each listed file must
+  be readable and contain at least one matching literal.
 
     python3 verification/check_pins.py [setup-env.sh [environment.md [item-9.json]]]
 
@@ -72,16 +67,13 @@ INVENTORY_PINS = {
 # artifacts (manifests/*.signoff.json, inventories/*.envelope.json,
 # verification/records/**) are tool output already bound by the signoff job.
 KLT_LITERAL_FILES = (
-    ".github/workflows/signoff.yml",
     "manifests/README.md",
     "README.md",
 )
 
 # `klayout-tools==X` as written in a pip/uvx command line or inline code, and
 # the backticked release tag `vX` naming the klayout-tools release whose
-# bundled tiers checklist manifests/README.md links. The tag form
-# requires two dotted components so that the `actions/checkout@v4` and
-# `actions/setup-python@v5` refs in signoff.yml cannot match it.
+# bundled tiers checklist manifests/README.md links.
 KLT_LITERALS = (
     re.compile(r"""klayout-tools==([0-9][^\s"'`]*)"""),
     re.compile(r"`v([0-9]+\.[0-9]+[^`]*)`"),

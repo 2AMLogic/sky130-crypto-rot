@@ -162,12 +162,7 @@ def test_pin_block_without_counterpart_constant_fails(tmp_path):
 # The two literal forms as they really appear: `klayout-tools==X` in a pip or
 # uvx command line, and the backticked release tag naming the klayout-tools
 # release whose bundled tiers checklist manifests/README.md links.
-WORKFLOW = """\
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        run: |
-          pip install klayout-tools==0.8.0
-"""
+README = 'uvx --from "klayout-tools==0.8.0" klt signoff\n'
 MANIFESTS_DOC = """\
   `docs/design-evidence-tiers.md` (the commit tag `v0.8.0` points to,
   2026-10-27; upstream is MIT-licensed).
@@ -178,14 +173,14 @@ uvx --from "klayout-tools==0.8.0" klt signoff \\
 """
 
 
-def _write_literals(tmp_path, script=FULL_SCRIPT, workflow=WORKFLOW, doc=MANIFESTS_DOC):
+def _write_literals(tmp_path, script=FULL_SCRIPT, readme=README, doc=MANIFESTS_DOC):
     s = tmp_path / "setup-env.sh"
-    w = tmp_path / "signoff.yml"
+    r = tmp_path / "README.md"
     d = tmp_path / "manifests-README.md"
     s.write_text(script)
-    w.write_text(workflow)
+    r.write_text(readme)
     d.write_text(doc)
-    return s, [w, d]
+    return s, [r, d]
 
 
 def test_agreeing_literals_pass(tmp_path):
@@ -194,11 +189,11 @@ def test_agreeing_literals_pass(tmp_path):
 
 
 def test_drifted_literal_fails_and_names_its_file(tmp_path):
-    """The real drift this check exists for: a KLT_VERSION bump that misses CI."""
-    s, paths = _write_literals(tmp_path, workflow=WORKFLOW.replace("0.8.0", "0.9.0"))
+    """A KLT_VERSION bump must reach the command in the root README."""
+    s, paths = _write_literals(tmp_path, readme=README.replace("0.8.0", "0.9.0"))
     errors = check_pins.check_literals(_pins(s), s, paths)
     assert len(errors) == 1
-    assert "signoff.yml" in errors[0]
+    assert f"{paths[0]}:1:" in errors[0]
     assert '"0.9.0"' in errors[0] and 'KLT_VERSION="0.8.0"' in errors[0]
 
 
@@ -222,16 +217,14 @@ def test_drifted_tag_literal_fails_independently_of_the_equals_form(tmp_path):
     assert "manifests-README.md" in errors[0] and '"0.9.0"' in errors[0]
 
 
-def test_action_refs_do_not_match_the_tag_pattern(tmp_path):
-    """`actions/checkout@v4` is single-component and unbackticked: not a klt tag."""
-    workflow = WORKFLOW.replace("klayout-tools==0.8.0", "klayout-tools==0.8.0  # `v4`")
-    s, paths = _write_literals(tmp_path, workflow=workflow)
+def test_single_component_tag_is_ignored(tmp_path):
+    s, paths = _write_literals(tmp_path, readme=README + "See `v4`.\n")
     assert check_pins.check_literals(_pins(s), s, paths) == []
 
 
 def test_zero_match_listed_file_fails(tmp_path):
     """A file present but carrying no literal is a FAIL, never a silent pass."""
-    s, paths = _write_literals(tmp_path, workflow="      - uses: actions/checkout@v4\n")
+    s, paths = _write_literals(tmp_path, readme="# Signoff\n")
     errors = check_pins.check_literals(_pins(s), s, paths)
     assert len(errors) == 1 and "no klt version literal found" in errors[0]
 

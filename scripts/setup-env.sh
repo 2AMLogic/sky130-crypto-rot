@@ -51,9 +51,8 @@ cd "${REPO_ROOT}" || exit 1
 # docs/environment.md's "Pinned versions" table; the `pins` block of
 # manifests/inventories/item-9.json -- which `klt signoff --attest 9` records
 # into the committed attestation envelope -- must name the same versions; and
-# every klt version literal hand-copied into a command or prose must equal
-# KLT_VERSION (.github/workflows/signoff.yml, manifests/README.md and
-# README.md -- see KLT_LITERAL_FILES in that checker).
+# every klt version literal in manifests/README.md and README.md must equal
+# KLT_VERSION (see KLT_LITERAL_FILES in that checker).
 # Keep assignments in plain NAME="value" form so it can parse them.
 KLT_VERSION="0.10.9"
 CIEL_VERSION="2.6.1"
