@@ -1137,3 +1137,57 @@ def test_sby_steps_checked(log, expected):
     were folded in here by the operator ruling of 2026-11-23 (issue #307), and
     that file's identity assertions still guard the generators' wiring."""
     assert record_lib.sby_steps_checked(log) == expected
+
+
+@pytest.mark.parametrize("flow,task_dir,reached,trace", [
+    ("bus_fault", "p11_cover", 2, False),
+    ("engine_release", "p4_cover_win", 2, False),
+    ("bus_isolation", "p1_cover", {"p10_cov_a": 8, "cov_other": 5}, False),
+    ("zeroize", ".", 3, True),
+])
+def test_sby_cover_and_trace_formats(tmp_path, flow, task_dir, reached, trace):
+    gen = _load(f"verification/formal/{flow}/make_record.py")
+    task = "cover_win" if flow == "engine_release" else "cover"
+    d = tmp_path / task_dir
+    (d / "engine_0").mkdir(parents=True)
+    (d / "config.sby").write_text("[options]\nmode cover\ndepth 12\n")
+    (d / "engine_0/trace0.aiw").touch()
+    (d / "logfile.txt").write_text(
+        "Reached cover statement in step 3 at top: p10_cov_a\n"
+        "Reached cover statement in step 5 at top: cov_other\n"
+        "Reached cover statement in step 8 at top: p10_cov_a\n"
+        "Reached cover statement in step 9 at top.sub: p10_cov_b\n"
+        "Reached cover statement in step 10 at top.sub: p10_cov_c\n")
+
+    missing = gen.collect(tmp_path, task)
+    assert (missing["status"], missing["depth"], missing["mode"]) == ("MISSING", 12, "cover")
+    assert not missing["trace"] and not missing["reached"]
+
+    (d / "status").write_text("PASS 0 1\n")
+    row = gen.collect(tmp_path, task)
+    assert row["status"] == "PASS"
+    assert row["reached"] == reached
+    assert row["trace"] is trace
+
+
+def test_bus_fault_negative_control(tmp_path):
+    gen = _load("verification/formal/bus_fault/make_record.py")
+    task = "neg_p2_cmdpath"
+    d = tmp_path / f"p11_{task}"
+    (d / "engine_0").mkdir(parents=True)
+    (d / "config.sby").write_text("[options]\nmode bmc\ndepth 12\n")
+    (d / "status").write_text("FAIL 0 1\n")
+    log = d / "logfile.txt"
+    expected = "Assert failed in top: p11_2_state\n"
+    log.write_text(expected + "Assert failed in top: other\n" + expected)
+    assert gen.judge(gen.collect(tmp_path, task), 0) == "no counterexample trace"
+
+    (d / "engine_0/trace.vcd").touch()
+    row = gen.collect(tmp_path, task)
+    assert row["failed"] == ["other", "p11_2_state"]
+    assert gen.judge(row, 0) == "failed on ['other'], not on p11_2_*"
+
+    log.write_text("")
+    assert gen.judge(gen.collect(tmp_path, task), 0) == "no counterexample trace"
+    log.write_text(expected)
+    assert gen.judge(gen.collect(tmp_path, task), 0) is None
