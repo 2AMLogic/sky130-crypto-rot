@@ -34,7 +34,7 @@ milestone are still ahead.
 - **Top-level netlist.** #492 regenerated the committed netlist with klayout-tools 0.10.9
   (SHA-256 prefix `51ec42d28a68`, 89973 instances, including the #478 RTL). A second synthesis reproduced it byte
   for byte. The P-12 and P-2 structural proofs, P-10 clear-term check and P-14 cone check
-  passed on this netlist. [Netlist proof record](../verification/records/crypto-rot-top-netlist-formal/records/20261230-043301-f8af6a9.md).
+  passed on this netlist. [Netlist proof record](../verification/records/crypto-rot-top-netlist-formal/records/20261230-072030-7c16144.md).
 - **Key isolation, per property** (bounds and abstractions are in the records):
   - P-5, P-6: proven on RTL and on the `keyladder` netlist (`verification/records/keyladder-formal/`).
   - P-7, P-8, P-9: proven on RTL and on the synthesized netlist at module level, AES abstracted
@@ -51,6 +51,7 @@ milestone are still ahead.
     two. ABC BMC3 checked those bounds through 12 frames on the #492 netlist before the #478 merge (`089296e5`),
     and ABC PDR proved both unbounded. The earlier frame-4 failure came from the observation
     order in the harness (#458). [P-10 proof record](../verification/records/zeroize-formal/records/20261230-045531-dccbd90.md).
+    No P-10 netlist record exists yet for the current netlist (`51ec42d28a68`).
   - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on that same pre-merge netlist were
     inconclusive for `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and
     `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
