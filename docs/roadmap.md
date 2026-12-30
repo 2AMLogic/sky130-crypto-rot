@@ -42,9 +42,10 @@ milestone are still ahead.
     (`verification/records/drbg-trng-formal/`, #177 closed).
   - P-1 (#488, open): at the bus, proven on RTL by k-induction with abstract engines, with `dat_o`
     excepted on reads of, and on idle cycles addressing, the three result windows. The narrower
-    reads-only exception #488 asks for does not hold (the read mux follows `adr_i` when idle). Each tied engine signal is checked on its RTL
-    module except the `trng_if` handshake ([record](../verification/records/bus-isolation-formal/records/20261229-223716-e907e90.md)). On the
-    netlist it is bounded at the key-ladder boundary only (depth 10) and not proven at the bus.
+    reads-only exception #488 asks for does not hold (the read mux follows `adr_i` when idle).
+    Each tied engine signal is checked on its RTL module except the `trng_if` handshake
+    ([record](../verification/records/bus-isolation-formal/records/20261230-041041-4745a3e.md)).
+    On the netlist it is bounded at the key-ladder boundary only (depth 10) and not proven at the bus.
     P-3 is not claimed as a separate proof.
   - P-10 (#443): unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
     escalation to `zr`. From `zr`, 5,423 bits clear within one edge and the other 1,920 within
