@@ -1565,6 +1565,39 @@ async def test_zeroize(dut):
     assert not t.fails, "first failing check: " + t.fails[0]
 
 
+ROOT_DERIVE = 0b0001 << 16 | 1 << 8 | 1    # slot 0 from the root
+
+
+async def withdraw_on_write(t, retry):
+    """Drop root_key_valid so that one rising edge (the abort edge) samples it
+    low together with a KDF_CTRL write, then use the very next cycle: repeat
+    the write with valid restored (retry) or read KDF_STATUS. Returns (first
+    write's err, the retry's err or the status word)."""
+    d = t.d
+    await FallingEdge(d.clk)
+    d.root_key_valid.value = 0
+    d.cyc_i.value = 1
+    d.stb_i.value = 1
+    d.we_i.value = 1
+    d.adr_i.value = KDF_CTRL
+    d.dat_i.value = ROOT_DERIVE
+    await RisingEdge(d.clk)
+    werr = bit(d.err_o)
+    await FallingEdge(d.clk)
+    if retry:
+        d.root_key_valid.value = 1
+    else:
+        d.we_i.value = 0
+        d.adr_i.value = KDF_STATUS
+    await RisingEdge(d.clk)
+    second = bit(d.err_o) if retry else bit(d.dat_o)
+    await FallingEdge(d.clk)
+    d.cyc_i.value = 0
+    d.stb_i.value = 0
+    d.we_i.value = 0
+    return werr, second
+
+
 @cocotb.test()
 async def test_root_key_valid(dut):
     """STATUS[9], refusal and withdrawal of the root key (decision record 0015)."""
@@ -1594,14 +1627,30 @@ async def test_root_key_valid(dut):
     t.check(not err, "derive write faulted")
     st, _ = await t.bus.read(KDF_STATUS)
     t.check(st & 1 == 1, "ladder not busy before withdrawal")
-    dut.root_key_valid.value = 0
-    await t.cycles(2)
-    st, _ = await t.bus.read(KDF_STATUS)
+    # first idle cycle, and a write on the sampled withdrawal edge itself
+    werr, st = await withdraw_on_write(t, retry=False)
+    t.check(werr == 1, "KDF_CTRL on the withdrawal edge not refused")
     t.check(st & 0xF7 == (1 << 2 | 7 << 4), f"KDF_STATUS after withdrawal: {st:#x}")
+    cls, _ = await t.bus.read(FAULT_CLS)
+    t.check(cls == 0x4, f"FAULT_CLS after concurrent write: {cls:#x}")
     irq, _ = await t.bus.read(IRQ_PEND)
     t.check(irq & 3 == 2, f"IRQ_PEND after withdrawal: {irq:#x}")
 
+    # retry on the first available edge: it must not inherit the abort's error
+    await clear_faults(t)
     dut.root_key_valid.value = 1
+    err = await t.bus.write(KDF_CTRL, ROOT_DERIVE)
+    t.check(not err, "second derive write faulted")
+    st, _ = await t.bus.read(KDF_STATUS)
+    t.check(st & 1 == 1, "ladder not busy before second withdrawal")
+    _, retry_err = await withdraw_on_write(t, retry=True)
+    t.check(not retry_err, "earliest retry faulted")
+    st, _ = await t.bus.read(KDF_STATUS)
+    t.check(st & 0xF7 == 1, f"KDF_STATUS of earliest retry: {st:#x}")
+    st = await t.poll(KDF_STATUS, (1 << 1) | (1 << 2), 20_000)
+    t.check(st is not None and st & 0xF7 == 1 << 1,
+            f"earliest retry completion: {st}")
+
     err, _ = await t.kdf_derive(0, 0b0001, ctx)
     t.check(err is None, f"root DERIVE after withdrawal: {err}")
     assert not t.fails, "first failing check: " + t.fails[0]

@@ -505,21 +505,30 @@ module crypto_rot_top (
             load_seq_q <= 1'b0;
             kdf_done_s <= 1'b0; kdf_err_s <= 1'b0; kdf_errc_s <= 4'd0;
         end else begin
+            // A pulse seen on a KDF_CTRL write edge belongs to the command
+            // before it (a command's own outcome comes a cycle later at the
+            // earliest), so the new command's clear wins.
             if (kdf_ctrl_wr) begin
                 load_seq_q <= ld_begin;
                 kdf_done_s <= 1'b0;
                 kdf_err_s  <= 1'b0;
                 kdf_errc_s <= 4'd0;
-            end else if (load_seq_q && !kdf_busy) begin
-                load_seq_q <= 1'b0;
-            end
-            if (kdf_done_pulse) kdf_done_s <= 1'b1;
-            if (kdf_err_pulse) begin
-                kdf_err_s  <= 1'b1;
-                kdf_errc_s <= kdf_err_code;
+            end else begin
+                if (load_seq_q && !kdf_busy) load_seq_q <= 1'b0;
+                if (kdf_done_pulse) kdf_done_s <= 1'b1;
+                if (kdf_err_pulse) begin
+                    kdf_err_s  <= 1'b1;
+                    kdf_errc_s <= kdf_err_code;
+                end
             end
         end
     end
+
+    // KDF_STATUS takes the ladder's pulse directly as well, so the outcome is
+    // readable in the first cycle that shows BUSY 0, not one cycle later.
+    wire       kdf_done_rd = kdf_done_s | kdf_done_pulse;
+    wire       kdf_err_rd  = kdf_err_s | kdf_err_pulse;
+    wire [3:0] kdf_errc_rd = kdf_err_pulse ? kdf_err_code : kdf_errc_s;
 
     keyladder u_kdf (
         .clk(clk), .rst_n(rst_n), .zeroize(kl_zr),
@@ -688,7 +697,7 @@ module crypto_rot_top (
             7'h2E: rdata = mac[63:32];
             7'h2F: rdata = mac[31:0];
             7'h40: rdata = 32'd0;                    // WO
-            7'h41: rdata = {24'd0, kdf_errc_s, 1'b0, kdf_err_s, kdf_done_s, kdf_busy};
+            7'h41: rdata = {24'd0, kdf_errc_rd, 1'b0, kdf_err_rd, kdf_done_rd, kdf_busy};
             7'h44, 7'h45, 7'h46, 7'h47,
             7'h48, 7'h49, 7'h4A, 7'h4B: rdata = 32'd0;   // WO
             7'h4C: rdata = 32'd0;                    // WO: reads are class 4

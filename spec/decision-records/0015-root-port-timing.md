@@ -51,9 +51,15 @@ On the first rising edge in N+1 .. W that samples `root_key_valid` low:
   with the slots" is the `zeroize` behaviour and is unchanged; withdrawing
   valid is not a zeroize of the slots.)
 - The ladder returns to idle: `KDF_STATUS` shows `BUSY` 0, `ERR` 1, `DONE` 0,
-  `ERR_CODE` 7 (`E_ROOT_INVALID`), and the `ERROR` interrupt pending bit is set
-  as for any ladder refusal. A command written in the same clock is refused and
-  only this code is reported.
+  `ERR_CODE` 7 (`E_ROOT_INVALID`). This reads so from the first cycle that
+  shows `BUSY` 0. The `ERROR` interrupt pending bit is set one edge later, as
+  for any ladder refusal.
+- A `KDF_CTRL` write on the sampled withdrawal edge still finds the ladder
+  busy, so the bus refuses it like any busy write (0009): `err_o` 1, `ack_o` 0
+  and `FAULT_CLS` class 3 (`0x04`), with the usual escalation rules. The command
+  never reaches the ladder, whose only report is `E_ROOT_INVALID`.
+- `DONE`, `ERR` and `ERR_CODE` belong to the latest accepted `KDF_CTRL` write. A
+  write on the first idle cycle is accepted and does not inherit this error.
 - Raising valid again does not resume it. Issue a new `DERIVE`.
 
 Valid low does not affect written slots, derivations with a slot parent,
