@@ -4,7 +4,7 @@ This snapshot records GitHub labels at the time shown below. The Guide regenerat
 the region between the markers. For project milestones, see the [roadmap](docs/roadmap.md).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-29T15:07:30Z (snapshot; compare against live labels)_
+_Generated: 2026-12-30T21:57:11Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -21,13 +21,13 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-- **#486**: Bring the SHA-256 core to 50 MHz at the slow corner before routing
+_None._
 
 ## Ready
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-- **#478**: root_key port: no timing contract, and root_key_valid low does not zeroize the held copy described in 0007
+_None._
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -39,13 +39,13 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#499**: Keep one copy each of the AES and HMAC formal stand-ins across keyladder, bus_fault and engine_release
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-_None._
+- **#508**: Share the AES and HMAC models across formal harnesses
 
 ## Approved (Awaiting Merge)
 
@@ -59,7 +59,6 @@ Issues carrying `loom:curated`.
 
 - **#3**: Track the gap to T1 (klayout-tools design-evidence-tiers.md) *(curated)*
 - **#47**: T1 item 2 (layout): routed crypto_rot_top GDS from a committed klt place-and-route flow *(curated)* *(held)*
-- **#478**: root_key port: no timing contract, and root_key_valid low does not zeroize the held copy described in 0007 *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -75,13 +74,13 @@ _None._
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 1 |
-| Important | 1 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
-| In Progress (`loom:building`) | 0 |
+| Important | 0 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 7 |
-| PRs awaiting review | 0 |
+| PRs awaiting review | 1 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 3 |
+| Curated | 2 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->

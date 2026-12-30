@@ -2,6 +2,26 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-30
+
+- **PR #102**: refactor: run hmac, keyladder, drbg and trng_if scripts on core_flow.sh
+- **PR #101**: refactor: converge hmac, keyladder rtl and formal record makers on record_lib
+- **PR #96**: fix: connect hmac_sha256 clear to sha256_core scrub and test core zeroization
+- **PR #95**: refactor: converge record makers on flow/common/record_lib.py
+- **PR #93**: fix: re-attest item 9 envelope to match benches on main
+- **PR #66**: refactor(verification): share record and driver scaffolding across core flows
+- **PR #65**: feat(rtl): add scrub input to sha256_core clearing w, hh and a-h
+- **PR #40**: chore: retire the adder smoke flow in favour of the SHA-256 core flow
+- **Issue #100** (closed): Converge hmac, keyladder, drbg, trng_if run.sh on flow/common/core_flow.sh
+- **Issue #98** (closed): bug: record_common.py reads removed KLT_REV pin, --record fails for drbg, trng_if, formal
+- **Issue #97** (closed): Converge remaining record makers (hmac, rtl/keyladder, formal/keyladder) on record_lib
+- **Issue #91** (closed): Converge flow/common/record_lib.py and verification/rtl/record_common.py into one record helper
+- **Issue #63** (closed): hmac_sha256: drive sha256_core scrub from clear/zeroize
+- **Issue #92** (closed): item-9 attestation envelope hashes for sha256 run.sh/test_sha256_core.py differ from the tree on main
+- **Issue #64** (closed): Dedupe record-generation scaffolding shared by the aes and sha256 verification flows
+- **Issue #61** (closed): sha256_core reset leaves w/hh/a-h intact; hmac_sha256 clear does not scrub key-derived hash state
+- **Issue #36** (closed): Retire the adder smoke flow: superseded by the SHA-256 core flow
+
 ### 2026-10-29
 
 - **PR #69**: feat(rtl): CTR_DRBG core and TRNG interface with benches and P-7/P-8/P-9 formal

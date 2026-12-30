@@ -9,8 +9,32 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #507**: Share SymbiYosys result parsing and negative-control checks
+- **PR #506**: Read the setup pin when installing klayout-tools in signoff
+- **PR #505**: Refresh the P-10 zeroize proof on the merged RTL and netlist
+- **PR #502**: Close the DRBG increment path at 50 MHz before layout
+- **PR #504**: Time root_key_valid into the key ladder, KDF HMAC and SHA-256 core at 50 MHz
+- **PR #498**: fix(keyladder): abort a root derivation when root_key_valid is withdrawn
+- **PR #496**: verification: prove at the bus that read data never depends on key values
+- **Issue #493** (closed): Share the sby result parsing and negative-control check across the three formal record generators
+- **Issue #503** (closed): Read the setup pin when installing klayout-tools in signoff
+- **Issue #500** (closed): Refresh the P-10 zeroize proof after root-key withdrawal changes the top-level netlist
+- **Issue #492** (closed): Top-level netlist misses 20 ns at ss_100C_1v60 on the DRBG increment path into u_aes
+- **Issue #501** (closed): Time root_key_valid to the KDF HMAC clear and SHA-256 scrub at 50 MHz
+- **Issue #478** (closed): root_key port: no timing contract, and root_key_valid low does not zeroize the held copy described in 0007
+- **Issue #488** (closed): Prove at the bus that read data never depends on key values
+
 ### 2026-12-29
 
+- **PR #497**: P-13: per-module netlist equivalence runs, all inconclusive (#487)
+- **PR #495**: Report pre-layout timing of the full top level at every spec corner
+- **PR #494**: Bring the SHA-256 core to 50 MHz at the slow corner (pre-layout)
+- **PR #491**: chore(loom): resync installed Loom to v0.20.203
+- **Issue #487** (closed): Prove the synthesized cores match their RTL, one module at a time
+- **Issue #489** (closed): Report pre-layout timing of the full top level at every spec corner
+- **Issue #486** (closed): Bring the SHA-256 core to 50 MHz at the slow corner before routing
 - **PR #484**: test(keyladder): check slot_valid during pending and abandoned software loads
 - **PR #485**: Check TRNG reset release on the first eligible sample tick
 - **PR #481**: chore(loom): resync installed Loom to v0.20.200
@@ -400,24 +424,4 @@ triage role. Entries are grouped by date, newest first.
 - **PR #106**: docs: independent drbg, trng_if and formal re-run records with CI demo evidence
 - **PR #99**: test: independent re-run records and CI verify job for benches, negative controls and formal
 - **Issue #85** (closed): Independently re-run the verification flows behind #65, #66 and #69, and add them to CI
-
-### 2026-10-30
-
-- **PR #102**: refactor: run hmac, keyladder, drbg and trng_if scripts on core_flow.sh
-- **PR #101**: refactor: converge hmac, keyladder rtl and formal record makers on record_lib
-- **PR #96**: fix: connect hmac_sha256 clear to sha256_core scrub and test core zeroization
-- **PR #95**: refactor: converge record makers on flow/common/record_lib.py
-- **PR #93**: fix: re-attest item 9 envelope to match benches on main
-- **PR #66**: refactor(verification): share record and driver scaffolding across core flows
-- **PR #65**: feat(rtl): add scrub input to sha256_core clearing w, hh and a-h
-- **PR #40**: chore: retire the adder smoke flow in favour of the SHA-256 core flow
-- **Issue #100** (closed): Converge hmac, keyladder, drbg, trng_if run.sh on flow/common/core_flow.sh
-- **Issue #98** (closed): bug: record_common.py reads removed KLT_REV pin, --record fails for drbg, trng_if, formal
-- **Issue #97** (closed): Converge remaining record makers (hmac, rtl/keyladder, formal/keyladder) on record_lib
-- **Issue #91** (closed): Converge flow/common/record_lib.py and verification/rtl/record_common.py into one record helper
-- **Issue #63** (closed): hmac_sha256: drive sha256_core scrub from clear/zeroize
-- **Issue #92** (closed): item-9 attestation envelope hashes for sha256 run.sh/test_sha256_core.py differ from the tree on main
-- **Issue #64** (closed): Dedupe record-generation scaffolding shared by the aes and sha256 verification flows
-- **Issue #61** (closed): sha256_core reset leaves w/hh/a-h intact; hmac_sha256 clear does not scrub key-derived hash state
-- **Issue #36** (closed): Retire the adder smoke flow: superseded by the SHA-256 core flow
 
