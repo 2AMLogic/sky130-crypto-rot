@@ -176,12 +176,19 @@ def body(sta: dict, rows: list[dict], omitted: list[str], versions: dict) -> str
             f"(sibling-pin synchronizer inputs, DRBG `gen_bits` capture); {unclocked} unclocked registers.")
     misses = [f"`{r['c']['corner']}` ({r['c']['worst_slack_ns']} ns, {r['c']['setup_violation_count']} endpoints)"
               for r in rows if r["c"]["setup_violation_count"]]
+    if misses:
+        result = f"setup misses 20 ns at {', '.join(misses)}."
+    else:
+        worst = min((r["c"] for r in rows), key=lambda c: c["worst_slack_ns"])
+        result = (f"all measured corners meet 20 ns with zero setup violations. "
+                  f"The smallest setup margin is {worst['worst_slack_ns']:+.5f} ns "
+                  f"at `{worst['corner']}`.")
     wire = sorted({json.dumps(r["c"]["wire_load"], sort_keys=True) for r in rows})
     libs = "\n".join(f"  - `{r['c']['corner']}`: `{r['deck']['name']}` {r['deck']['content_hash']}" for r in rows)
     paths = "\n\n".join(f"### Ten worst setup paths, `{r['c']['corner']}`\n\n{path_table(r['paths'])}" for r in rows)
     legend = ", ".join(f"`{k}` = `{v}`" for k, v in MODULES.items())
     return f"""- **Claim**: a measurement, not a pass/fail: setup/hold slack, violation and coverage counts of the committed `crypto_rot_top` netlist at every corner below with a 20 ns ideal clock on `clk`. **Pre-layout estimates without extracted parasitics.** It meets no `spec/target-spec.md` section 7 row and no T1 item 5 verdict (those need post-route STA, #50).
-- **Result**: setup misses 20 ns at {', '.join(misses) or 'no corner'}.
+- **Result**: {result}
 - **Netlist**: `{NETLIST}`, {prov['input']['content_hash']} (matches `synthesize-envelope.json`); mapped at `tt_025C_1v80`. Measured revision: `git_revision` in the record-meta above. Not re-synthesized here.
 - **Run configuration**: `./scripts/setup-env.sh`, then `./verification/sta/crypto_rot_top/run.sh --record`. `klt sta` (request `verification/sta/crypto_rot_top/sta-request.json`, DEF-free `verilog` mode) gives the summary table; `paths.tcl` (plain openroad, same netlist, liberty and clock) gives the paths, and the record is refused if its worst slack differs from `klt sta`'s.
 - **Constraints**: one `create_clock` of 20 ns on `clk`. **No input delay and no output delay on any port**, so no path from an input port or to an output port is timed, including input-to-output combinational paths. Affected inputs: `rst_n`, `cyc_i`, `stb_i`, `we_i`, `adr_i`, `dat_i`, `root_key`, `root_key_valid`, `trng_clk`, `trng_out_data`, `trng_out_valid`, `trng_gated`, `trng_startup_done`, `trng_alarm`. Affected outputs: `dat_o`, `ack_o`, `err_o`, `irq_o`, `trng_rst_n`, `trng_out_ready`, `trng_bus_addr`, `trng_bus_we`, `trng_bus_re`, `trng_bus_wdata`. No false paths, multicycle paths, uncertainty or derate.
@@ -210,7 +217,7 @@ One worst path per endpoint. Module labels are instance paths: {legend}. "Crosse
 - **Liberty per corner**:
 {libs}
 - **Links**: `verification/sta/crypto_rot_top/`, `spec/target-spec.md` section 7, #489, #492 (the slow-corner fix), #50 (routed verification).
-- **Timestamp / author**: {{timestamp}}, Loom builder agent (issue #489).
+- **Timestamp / author**: {{timestamp}}, Loom builder agent.
 """
 
 
