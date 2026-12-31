@@ -9,8 +9,15 @@ triage role. Entries are grouped by date, newest first.
 
 ## Entries
 
+### 2026-12-31
+
+- **PR #511**: P-13: add netlist equivalence proofs for hmac_sha256, ctr_drbg, drbg_top and trng_if
+- **Issue #510** (closed): P-13: add netlist equivalence proofs for hmac_sha256, ctr_drbg, drbg_top and trng_if
+
 ### 2026-12-30
 
+- **PR #508**: Share the AES and HMAC models across formal harnesses
+- **Issue #499** (closed): Keep one copy each of the AES and HMAC formal stand-ins across keyladder, bus_fault and engine_release
 - **PR #507**: Share SymbiYosys result parsing and negative-control checks
 - **PR #506**: Read the setup pin when installing klayout-tools in signoff
 - **PR #505**: Refresh the P-10 zeroize proof on the merged RTL and netlist
