@@ -9,16 +9,16 @@ PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_c
 PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_core --control
 ```
 
-| Proof | Gold | Gate | What it covers or assumes |
-| --- | --- | --- | --- |
-| `sha256_core` | `rtl/sha256/sha256_core.v` | module `sha256_core` | the module |
-| `aes_core` | `rtl/aes/aes_core.v` | module `aes_core` | the module |
-| `keyladder` | `keyladder.v`, `hmac_sha256.v`, `sha256_core.v` | module `keyladder` with its submodules | nothing cut: includes `hmac_sha256` and `sha256_core` as instantiated |
-| `bus_logic` | `rtl/crypto_rot_top.v` | module `crypto_rot_top` | `u_aes`, `u_hmac`, `u_kdf`, `u_drbg` cut with `opaque_cut`: the same module is **assumed** on both sides |
-| `hmac_sha256` | `hmac_sha256.v`, `sha256_core.v` | module `hmac_sha256` with `sha256_core` | nothing cut |
-| `ctr_drbg` | `rtl/drbg/ctr_drbg.v` | specialized `ctr_drbg` | the module; the AES engine is outside it, its signals are ports |
-| `trng_if` | `rtl/trng_if/trng_if.v` | specialized `trng_if` | the module |
-| `drbg_top` | `drbg_top.v`, `ctr_drbg.v`, `trng_if.v`, `aes_core.v` | specialized `drbg_top` with its submodules | nothing cut |
+| Proof | Gold | Gate | What it covers or assumes | Recorded outcome (netlist) |
+| --- | --- | --- | --- | --- |
+| `sha256_core` | `rtl/sha256/sha256_core.v` | module `sha256_core` | the module | inconclusive (`089296e5`) |
+| `aes_core` | `rtl/aes/aes_core.v` | module `aes_core` | the module | inconclusive (`089296e5`) |
+| `keyladder` | `keyladder.v`, `hmac_sha256.v`, `sha256_core.v` | module `keyladder` with its submodules | nothing cut: includes `hmac_sha256` and `sha256_core` as instantiated | inconclusive (`089296e5`) |
+| `bus_logic` | `rtl/crypto_rot_top.v` | module `crypto_rot_top` | `u_aes`, `u_hmac`, `u_kdf`, `u_drbg` cut with `opaque_cut`: the same module is **assumed** on both sides | inconclusive (`089296e5`) |
+| `hmac_sha256` | `hmac_sha256.v`, `sha256_core.v` | module `hmac_sha256` with `sha256_core` | nothing cut | inconclusive (`51ec42d2`) |
+| `ctr_drbg` | `rtl/drbg/ctr_drbg.v` | specialized `ctr_drbg` | the module; the AES engine is outside it, its signals are ports | inconclusive (`51ec42d2`) |
+| `trng_if` | `rtl/trng_if/trng_if.v` | specialized `trng_if` | the module | equivalent (`51ec42d2`); control inconclusive |
+| `drbg_top` | `drbg_top.v`, `ctr_drbg.v`, `trng_if.v`, `aes_core.v` | specialized `drbg_top` with its submodules | nothing cut | inconclusive (`51ec42d2`) |
 
 For `bus_logic` the gate file is the `crypto_rot_top` module alone, with the
 `drbg_top` instance's synthesis-generated module name respelled as
@@ -57,5 +57,7 @@ records the inputs captured before launch (`input_hash_source`). A cut `klt`
 refuses as unsupported is `inconclusive`; any other run without a report is
 `error` and exits 1. `verification/test_netlist_equiv_prove.py` covers these.
 
-Verdicts are recorded under `verification/records/netlist-equiv/`. Nothing
+Verdicts are recorded under `verification/records/netlist-equiv/`. The outcomes
+in the table are those of record `20261231-083529-8f8b4c9`; the routed netlist
+comparison is outstanding. Nothing
 here is a security or side-channel claim.
