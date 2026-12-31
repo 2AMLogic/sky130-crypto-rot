@@ -4,7 +4,7 @@ This snapshot records GitHub labels at the time shown below. The Guide regenerat
 the region between the markers. For project milestones, see the [roadmap](docs/roadmap.md).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-30T21:57:11Z (snapshot; compare against live labels)_
+_Generated: 2026-12-31T18:00:35Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -39,13 +39,13 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#499**: Keep one copy each of the AES and HMAC formal stand-ins across keyladder, bus_fault and engine_release
+_None._
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#508**: Share the AES and HMAC models across formal harnesses
+_None._
 
 ## Approved (Awaiting Merge)
 
@@ -76,9 +76,9 @@ _None._
 | Very important | 1 |
 | Important | 0 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
+| In Progress (`loom:building`) | 0 |
 | Held, no other bucket | 7 |
-| PRs awaiting review | 1 |
+| PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 2 |
 | Architect / Hermit proposals | 0 |
