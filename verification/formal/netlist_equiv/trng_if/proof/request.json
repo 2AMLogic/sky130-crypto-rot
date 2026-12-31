@@ -1,0 +1,25 @@
+{
+  "gold": {
+    "sources": [
+      "../../../../../rtl/trng_if/trng_if.v"
+    ],
+    "top": "trng_if"
+  },
+  "gate": {
+    "sources": [
+      "netlist_plain.v"
+    ],
+    "top": "trng_if"
+  },
+  "pdk": {
+    "cell_library": "sky130_fd_sc_hd",
+    "corner": "tt_025C_1v80"
+  },
+  "engine": "yosys-sequential",
+  "timeout_s": 1800,
+  "induction_depth": 2,
+  "reset": {
+    "input": "rst_n",
+    "active_level": 0
+  }
+}

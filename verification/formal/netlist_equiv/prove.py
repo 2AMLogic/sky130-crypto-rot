@@ -4,7 +4,8 @@
 One proof per invocation:  prove.py <proof> [--control] [--timeout-s N]
                                           [--induction-depth K]
 
-  proof     sha256_core | aes_core | keyladder | bus_logic
+  proof     sha256_core | aes_core | keyladder | bus_logic |
+            hmac_sha256 | ctr_drbg | trng_if | drbg_top
   --control run the negative control instead: the same proof on a copy of the
             same netlist with one gate of the judged module changed
   --out F   write the result summary (JSON) to F
@@ -23,7 +24,7 @@ A run that ends without a report records the inputs as captured before launch.
 `input_hash_source` says which.
 `PDK_ROOT` must name the pinned sky130 install. `KLT` overrides the klt
 command (default: the released klayout-tools==0.10.15 through uvx); `YOSYS`
-the yosys that names the drbg_top specialization (default: `yosys`).
+the yosys that names the specializations under u_drbg (default: `yosys`).
 """
 
 import argparse
@@ -47,16 +48,23 @@ KLT = os.environ.get("KLT", "uvx --from klayout-tools==0.10.15 klt")
 # The paramod name synthesis gave drbg_top; the parameters are read from the
 # RTL instance and checked against that name.
 DRBG_PARAMOD = re.compile(r"\\\$paramod\$[0-9a-f]+\\drbg_top ")
-DRBG_RTL = "rtl/drbg/drbg_top.v"
+# The modules synthesis specialized, drbg_top first, with their sources.
+SPECIALIZED = {
+    "drbg_top": "rtl/drbg/drbg_top.v",
+    "ctr_drbg": "rtl/drbg/ctr_drbg.v",
+    "trng_if": "rtl/trng_if/trng_if.v",
+}
 CUT = {"u_aes": "aes_core", "u_hmac": "hmac_sha256",
        "u_kdf": "keyladder", "u_drbg": "drbg_top"}
+
+RST_N = {"input": "rst_n", "active_level": 0}
 
 PROOFS = {
     "sha256_core": {
         "top": "sha256_core",
         "rtl": ["rtl/sha256/sha256_core.v"],
         "fsm": "sha256_core.fsm",
-        "reset": True,
+        "reset": RST_N,
     },
     "aes_core": {
         "top": "aes_core",
@@ -67,13 +75,41 @@ PROOFS = {
         "rtl": ["rtl/keyladder/keyladder.v", "rtl/hmac/hmac_sha256.v",
                 "rtl/sha256/sha256_core.v"],
         "fsm": "keyladder.fsm",
-        "reset": True,
+        "reset": RST_N,
     },
     "bus_logic": {
         "top": "crypto_rot_top",
         "rtl": ["rtl/crypto_rot_top.v"],
-        "reset": True,
+        "reset": RST_N,
         "cut": True,
+    },
+    "hmac_sha256": {
+        "top": "hmac_sha256",
+        "rtl": ["rtl/hmac/hmac_sha256.v", "rtl/sha256/sha256_core.v"],
+        "fsm": "hmac_sha256.fsm",
+        "reset": RST_N,
+    },
+    "ctr_drbg": {
+        "top": "ctr_drbg",
+        "rtl": ["rtl/drbg/ctr_drbg.v"],
+        "fsm": "ctr_drbg.fsm",
+        # No rst_n: the owner asserts zeroize after power-up.
+        "reset": {"input": "zeroize", "active_level": 1},
+        "specialized": True,
+    },
+    "trng_if": {
+        "top": "trng_if",
+        "rtl": ["rtl/trng_if/trng_if.v"],
+        "reset": RST_N,
+        "specialized": True,
+    },
+    "drbg_top": {
+        "top": "drbg_top",
+        "rtl": ["rtl/drbg/drbg_top.v", "rtl/drbg/ctr_drbg.v",
+                "rtl/trng_if/trng_if.v", "rtl/aes/aes_core.v"],
+        "fsm": "drbg_top.fsm",
+        "reset": RST_N,
+        "specialized": True,
     },
 }
 
@@ -83,7 +119,7 @@ def digest(data):
 
 
 def module_span(text, name):
-    start = re.search(r"^module %s\(" % re.escape(name), text, re.M).start()
+    start = re.search(r"^module %s ?\(" % re.escape(name), text, re.M).start()
     end = re.compile(r"^endmodule\n", re.M).search(text, start).end()
     return start, end
 
@@ -102,20 +138,48 @@ def instance_params(params):
     return "#(%s)" % ", ".join(".%s(%s)" % p for p in params)
 
 
+def elaborate(top, work, wrapper=None):
+    """The modules yosys keeps under `top`, as its JSON netlist lists them."""
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        sources = [ROOT / s for s in SPECIALIZED.values()]
+        if wrapper:
+            path = Path(tmp) / "wrapper.v"
+            path.write_text(wrapper)
+            sources.append(path)
+        out = Path(tmp) / "design.json"
+        script = "".join('read_verilog "%s"; ' % s for s in sources)
+        subprocess.run(
+            [os.environ.get("YOSYS", "yosys"), "-Q", "-T", "-p",
+             script + 'hierarchy -top %s; proc; write_json "%s"' % (top, out)],
+            check=True, capture_output=True, text=True)
+        return json.loads(out.read_text())["modules"]
+
+
+def u_drbg_modules(params, work):
+    """{module: (yosys name, parameter values)} under drbg_top #(params)."""
+    listing = elaborate(
+        "wrapper", work,
+        "module wrapper; drbg_top %s u(); endmodule\n" % instance_params(params))
+    found = {}
+    for module in SPECIALIZED:
+        names = [n for n in listing
+                 if re.fullmatch(r"\$paramod\$[0-9a-f]+\\%s" % module, n)]
+        if len(names) != 1:
+            sys.exit("yosys did not name one %s specialization" % module)
+        found[module] = (names[0],
+                         listing[names[0]].get("parameter_default_values"))
+    return found
+
+
+def specializations(params, work):
+    """{module: the name yosys gives it} under drbg_top #(params)."""
+    return {module: "\\%s " % name
+            for module, (name, _) in u_drbg_modules(params, work).items()}
+
+
 def drbg_paramod(params, work):
     """The name yosys gives drbg_top specialized with `params`."""
-    with tempfile.TemporaryDirectory(dir=work) as tmp:
-        wrapper = Path(tmp) / "wrapper.v"
-        wrapper.write_text("module wrapper; drbg_top %s u(); endmodule\n"
-                           % instance_params(params))
-        script = 'read_verilog "%s"; read_verilog "%s"; hierarchy -top wrapper; ls' % (
-            ROOT / DRBG_RTL, wrapper)
-        run = subprocess.run([os.environ.get("YOSYS", "yosys"), "-Q", "-T", "-p", script],
-                             check=True, capture_output=True, text=True)
-    names = set(re.findall(r"\$paramod\$[0-9a-f]+\\drbg_top\b", run.stdout))
-    if len(names) != 1:
-        sys.exit("yosys did not name one drbg_top specialization")
-    return "\\%s " % names.pop()
+    return specializations(params, work)["drbg_top"]
 
 
 def check_drbg_specialization(text, expected):
@@ -127,6 +191,43 @@ def check_drbg_specialization(text, expected):
                  % (found, expected.strip()))
     if not re.search("^module %s\\(" % re.escape(expected), text, re.M):
         sys.exit("netlist does not define %s" % expected.strip())
+
+
+def check_child_specializations(text, names):
+    """Reject a netlist whose drbg_top children are not the expected ones."""
+    start, end = module_span(text, names["drbg_top"])
+    body = text[start:end]
+    for module, name in names.items():
+        if module == "drbg_top":
+            continue
+        pattern = r"\\\$paramod\$[0-9a-f]+\\%s " % module
+        if re.findall("^  (%s)" % pattern, body, re.M) != [name]:
+            sys.exit("netlist %s instance does not match the RTL parameters (%s)"
+                     % (module, name.strip()))
+        if re.findall("^module (%s)\\(" % pattern, text, re.M) != [name]:
+            sys.exit("netlist does not define only %s" % name.strip())
+
+
+def check_gold_parameters(params, work):
+    """klt elaborates a gold top with its defaults; they must be u_drbg's.
+
+    Both sides are the values yosys elaborates, so a default or an override
+    written as an expression is compared by what it evaluates to.
+    """
+    for module, (_, used) in u_drbg_modules(params, work).items():
+        gold = elaborate(module, work)[module].get("parameter_default_values")
+        if not gold or gold != used:
+            values = [{k: int(v, 2) for k, v in (side or {}).items()}
+                      for side in (gold, used)]
+            sys.exit("%s parameter defaults %s are not the u_drbg instance's %s"
+                     % (module, *values))
+
+
+def plain_names(text, names):
+    """The netlist with each specialized module respelled by its RTL name."""
+    for module, name in names.items():
+        text = text.replace(name, module + " ")
+    return text
 
 
 def stubs(text, params):
@@ -159,24 +260,30 @@ def bus_logic_gate(text, params):
 
 
 def mutate(text, module):
-    """Turn one NAND2 that drives a flip-flop D pin of `module` into a NOR2."""
+    """Change one two-input gate that drives a flip-flop D pin of `module`.
+
+    The first such NAND2 becomes a NOR2; a module with none has its first such
+    NOR2 become a NAND2.
+    """
     start, end = module_span(text, module)
     body = text[start:end]
     d_nets = {n.strip() for n in re.findall(r"^    \.D\(([^()]*)\),?$", body, re.M)}
-    cell = re.compile(r"^  sky130_fd_sc_hd__nand2_1 (\S+) \(\n(.*?)\n  \);$",
-                      re.M | re.S)
-    for match in cell.finditer(body):
-        out = re.search(r"\.Y\(([^()]*)\)", match.group(2))
-        if out and out.group(1).strip() in d_nets:
-            old = match.group(0)
-            new = old.replace("__nand2_1 ", "__nor2_1 ", 1)
-            mutated = text[:start] + body[:match.start()] + new + body[match.end():] + text[end:]
-            return mutated, {
-                "module": module, "instance": match.group(1),
-                "from": "sky130_fd_sc_hd__nand2_1", "to": "sky130_fd_sc_hd__nor2_1",
-                "drives": out.group(1).strip(),
-            }
-    sys.exit("no NAND2 driving a D pin in %s" % module)
+    for kind, other in (("nand2", "nor2"), ("nor2", "nand2")):
+        cell = re.compile(r"^  sky130_fd_sc_hd__%s_1 (\S+) \(\n(.*?)\n  \);$" % kind,
+                          re.M | re.S)
+        for match in cell.finditer(body):
+            out = re.search(r"\.Y\(([^()]*)\)", match.group(2))
+            if out and out.group(1).strip() in d_nets:
+                old = match.group(0)
+                new = old.replace("__%s_1 " % kind, "__%s_1 " % other, 1)
+                mutated = text[:start] + body[:match.start()] + new + body[match.end():] + text[end:]
+                return mutated, {
+                    "module": module, "instance": match.group(1),
+                    "from": "sky130_fd_sc_hd__%s_1" % kind,
+                    "to": "sky130_fd_sc_hd__%s_1" % other,
+                    "drives": out.group(1).strip(),
+                }
+    sys.exit("no NAND2 or NOR2 driving a D pin in %s" % module)
 
 
 def unsupported_cut(stderr):
@@ -238,9 +345,22 @@ def prove(args, spec, work):
     rtl = {s: (ROOT / s).read_bytes() for s in spec["rtl"]}
     change = None
     gate = NETLIST
-    if args.control:
+    if args.control and not spec.get("specialized"):
         text, change = mutate(text, spec["top"])
         gate = work / "netlist_mutant.v"
+        gate.write_text(text)
+    if spec.get("specialized"):
+        top_rtl = (ROOT / "rtl/crypto_rot_top.v").read_text()
+        params = drbg_params(top_rtl)
+        check_gold_parameters(params, work)
+        names = specializations(params, work)
+        check_drbg_specialization(text, names["drbg_top"])
+        check_child_specializations(text, names)
+        gate = work / ("netlist_mutant.v" if args.control else "netlist_plain.v")
+        # Respelled first, so that the control can find the module by name.
+        text = plain_names(text, names)
+        if args.control:
+            text, change = mutate(text, spec["top"])
         gate.write_text(text)
     if spec.get("cut"):
         params = drbg_params(rtl["rtl/crypto_rot_top.v"].decode())
@@ -259,7 +379,7 @@ def prove(args, spec, work):
         "induction_depth": args.induction_depth,
     }
     if spec.get("reset"):
-        request["reset"] = {"input": "rst_n", "active_level": 0}
+        request["reset"] = spec["reset"]
     if spec.get("fsm"):
         request["fsm_encoding"] = rel(HERE / spec["fsm"])
     if spec.get("cut"):
@@ -289,10 +409,10 @@ def prove(args, spec, work):
         rtl_sha256, klt_gate_sha256 = klt_input_hashes(report, spec)
         # A derived gate file was made from the RTL parameters and netlist
         # captured above; it says nothing if klt then read something else.
-        if spec.get("cut") and (
+        if (spec.get("cut") or spec.get("specialized")) and (
                 klt_gate_sha256 != gate_sha256
                 or rtl_sha256 != {s: digest(b) for s, b in rtl.items()}):
-            sys.exit("an input changed after the bus proof was prepared")
+            sys.exit("an input changed after the gate file was derived")
         gate_sha256 = klt_gate_sha256
         verdict, reason = status, None
     else:

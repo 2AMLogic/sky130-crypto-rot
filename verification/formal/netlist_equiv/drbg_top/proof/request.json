@@ -1,0 +1,29 @@
+{
+  "gold": {
+    "sources": [
+      "../../../../../rtl/drbg/drbg_top.v",
+      "../../../../../rtl/drbg/ctr_drbg.v",
+      "../../../../../rtl/trng_if/trng_if.v",
+      "../../../../../rtl/aes/aes_core.v"
+    ],
+    "top": "drbg_top"
+  },
+  "gate": {
+    "sources": [
+      "netlist_plain.v"
+    ],
+    "top": "drbg_top"
+  },
+  "pdk": {
+    "cell_library": "sky130_fd_sc_hd",
+    "corner": "tt_025C_1v80"
+  },
+  "engine": "yosys-sequential",
+  "timeout_s": 1800,
+  "induction_depth": 2,
+  "reset": {
+    "input": "rst_n",
+    "active_level": 0
+  },
+  "fsm_encoding": "../../drbg_top.fsm"
+}

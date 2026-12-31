@@ -9,12 +9,16 @@ PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_c
 PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_core --control
 ```
 
-| Proof | Gold | Gate | What it covers or assumes |
-| --- | --- | --- | --- |
-| `sha256_core` | `rtl/sha256/sha256_core.v` | module `sha256_core` | the module |
-| `aes_core` | `rtl/aes/aes_core.v` | module `aes_core` | the module |
-| `keyladder` | `keyladder.v`, `hmac_sha256.v`, `sha256_core.v` | module `keyladder` with its submodules | nothing cut: includes `hmac_sha256` and `sha256_core` as instantiated |
-| `bus_logic` | `rtl/crypto_rot_top.v` | module `crypto_rot_top` | `u_aes`, `u_hmac`, `u_kdf`, `u_drbg` cut with `opaque_cut`: the same module is **assumed** on both sides |
+| Proof | Gold | Gate | What it covers or assumes | Recorded outcome (netlist) |
+| --- | --- | --- | --- | --- |
+| `sha256_core` | `rtl/sha256/sha256_core.v` | module `sha256_core` | the module | inconclusive (`089296e5`) |
+| `aes_core` | `rtl/aes/aes_core.v` | module `aes_core` | the module | inconclusive (`089296e5`) |
+| `keyladder` | `keyladder.v`, `hmac_sha256.v`, `sha256_core.v` | module `keyladder` with its submodules | nothing cut: includes `hmac_sha256` and `sha256_core` as instantiated | inconclusive (`089296e5`) |
+| `bus_logic` | `rtl/crypto_rot_top.v` | module `crypto_rot_top` | `u_aes`, `u_hmac`, `u_kdf`, `u_drbg` cut with `opaque_cut`: the same module is **assumed** on both sides | inconclusive (`089296e5`) |
+| `hmac_sha256` | `hmac_sha256.v`, `sha256_core.v` | module `hmac_sha256` with `sha256_core` | nothing cut | inconclusive (`51ec42d2`) |
+| `ctr_drbg` | `rtl/drbg/ctr_drbg.v` | specialized `ctr_drbg` | the module; the AES engine is outside it, its signals are ports | inconclusive (`51ec42d2`) |
+| `trng_if` | `rtl/trng_if/trng_if.v` | specialized `trng_if` | the module | equivalent (`51ec42d2`); control inconclusive |
+| `drbg_top` | `drbg_top.v`, `ctr_drbg.v`, `trng_if.v`, `aes_core.v` | specialized `drbg_top` with its submodules | nothing cut | inconclusive (`51ec42d2`) |
 
 For `bus_logic` the gate file is the `crypto_rot_top` module alone, with the
 `drbg_top` instance's synthesis-generated module name respelled as
@@ -25,14 +29,30 @@ The parameters are read from the RTL's `u_drbg` instance, and the driver
 stops unless yosys gives `drbg_top` with those parameters the same module name
 as the netlist's instance.
 
-The two `.fsm` files are the encoding `synth -encfile` chooses for
-`sha256_core.state` (binary to one-hot), with the signal spelled as the
-flattened design names it (`prf.core.state` under `keyladder`). They were
-taken from `synth -top crypto_rot_top -run begin:fine -encfile <file>` on the
-sources of the netlist's synthesis request.
+Synthesis names the three modules under `u_drbg` after their parameters. For
+`ctr_drbg`, `trng_if` and `drbg_top` the gate file is the committed netlist with
+those three module names respelled as the RTL's (`netlist_plain.v`, sha256 in
+the result). The driver stops unless yosys, elaborating `drbg_top` with the
+`u_drbg` instance's parameters, gives the same three names as the netlist's, and
+unless each gold module that `klt` elaborates with its defaults has the same
+parameter values, as yosys elaborates them, as its instance under `u_drbg`.
+
+`sha256_core`, `keyladder`, `bus_logic`, `hmac_sha256`, `trng_if` and
+`drbg_top` start the bounded search from `rst_n`. `ctr_drbg` has no reset and
+starts it from `zeroize`, which its owner asserts after power-up.
+
+The `.fsm` files are the encoding `synth -encfile` chooses for the two
+registers it re-encodes, `sha256_core.state` and `ctr_drbg.op_q` (binary to
+one-hot), with each signal spelled as the flattened design of that proof names
+it: `state` under `sha256_core`, `core.state` under `hmac_sha256`,
+`prf.core.state` under `keyladder`, `op_q` under `ctr_drbg`, `u_drbg.op_q` under
+`drbg_top`. `trng_if` and `aes_core` have none. They were taken from
+`synth -top crypto_rot_top -run begin:fine -encfile <file>` on the sources of
+the netlist's synthesis request.
 
 `--control` changes one gate of the judged module (the first NAND2 that drives
-a flip-flop D pin becomes a NOR2) and runs the same proof. It is only evidence
+a flip-flop D pin becomes a NOR2; in a module with none, as `trng_if`, the first
+such NOR2 becomes a NAND2) and runs the same proof. It is only evidence
 for a module whose unchanged proof reports `equivalent`.
 
 Runs of the same proof are serialized by a lock on the request directory. The
@@ -41,5 +61,7 @@ records the inputs captured before launch (`input_hash_source`). A cut `klt`
 refuses as unsupported is `inconclusive`; any other run without a report is
 `error` and exits 1. `verification/test_netlist_equiv_prove.py` covers these.
 
-Verdicts are recorded under `verification/records/netlist-equiv/`. Nothing
+Verdicts are recorded under `verification/records/netlist-equiv/`. The outcomes
+in the table are those of record `20261231-094301-d4c1b79`; the routed netlist
+comparison is outstanding. Nothing
 here is a security or side-channel claim.

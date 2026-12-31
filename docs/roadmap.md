@@ -51,12 +51,12 @@ milestone are still ahead.
     bounds through 12 frames. ABC PDR proved that 5,423 bits clear within one edge of `zr`
     and 1,920 within two. The same-cycle negative control failed as expected in frame 4.
     [P-10 RTL and netlist proof record](../verification/records/zeroize-formal/records/20261230-155627-c96008c.md).
-  - P-13 (netlist-to-RTL equivalence) remains open. The comparisons on the netlist before
-    the #478 merge (`089296e5`) were inconclusive for `sha256_core`, `aes_core`,
-    `keyladder` (with `hmac_sha256` and
-    `sha256_core`) and the bus-facing logic of `crypto_rot_top`. `hmac_sha256` on its own,
-    `ctr_drbg`, `drbg_top`, `trng_if` and the routed netlist have no run (decision record 0014).
-    [Equivalence record](../verification/records/netlist-equiv/records/20261230-045305-b4643fa.md).
+  - P-13 (netlist-to-RTL equivalence) remains open. On the committed netlist (`51ec42d28a68`)
+    `trng_if` is equivalent; `hmac_sha256`, `ctr_drbg` and `drbg_top` are inconclusive. The
+    comparisons of `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and `sha256_core`)
+    and the bus-facing logic of `crypto_rot_top` were inconclusive on the earlier netlist
+    (`089296e5`). The routed netlist has no comparison (decision record 0016).
+    [Equivalence record](../verification/records/netlist-equiv/records/20261231-094301-d4c1b79.md).
   - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
     three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
     (`verification/records/bus-fault-formal/`, #444).
@@ -136,10 +136,10 @@ The remaining items depend on results from those checks.
   proof (#445). Its netlist proof remains open; the back-to-back START case (#462) is closed.
   The P-1 bus proof also allows `dat_o` to differ on idle cycles that select a result window
   in the read mux. The reads-only requirement in #488 remains open.
-- **P-13, sequential equivalence of netlist to RTL.** Open: the per-module runs are inconclusive
-  (netlist registers with no RTL counterpart, time limits, and a refused submodule cut at the
+- **P-13, sequential equivalence of netlist to RTL.** Open: of the per-module runs only `trng_if` is
+  equivalent; the others are inconclusive (netlist registers with no RTL counterpart, time limits, and a refused submodule cut at the
   top). Until it closes, the properties are re-run on each netlist rather than carried (spec,
-  P-13; decision record 0014). After routing this includes the post-route netlist.
+  P-13; decision records 0014 and 0016). After routing this includes the post-route netlist.
 - **P-1 on the netlist.** With the idle-cycle exception, the two-trace proof closes by induction
   on RTL with abstract engines. Can the mapped netlist proof close by induction or reach a depth
   that covers one 478-cycle derivation (spec, Open questions 1 and 3)?
