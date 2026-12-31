@@ -57,12 +57,14 @@ SPECIALIZED = {
 CUT = {"u_aes": "aes_core", "u_hmac": "hmac_sha256",
        "u_kdf": "keyladder", "u_drbg": "drbg_top"}
 
+RST_N = {"input": "rst_n", "active_level": 0}
+
 PROOFS = {
     "sha256_core": {
         "top": "sha256_core",
         "rtl": ["rtl/sha256/sha256_core.v"],
         "fsm": "sha256_core.fsm",
-        "reset": True,
+        "reset": RST_N,
     },
     "aes_core": {
         "top": "aes_core",
@@ -73,30 +75,32 @@ PROOFS = {
         "rtl": ["rtl/keyladder/keyladder.v", "rtl/hmac/hmac_sha256.v",
                 "rtl/sha256/sha256_core.v"],
         "fsm": "keyladder.fsm",
-        "reset": True,
+        "reset": RST_N,
     },
     "bus_logic": {
         "top": "crypto_rot_top",
         "rtl": ["rtl/crypto_rot_top.v"],
-        "reset": True,
+        "reset": RST_N,
         "cut": True,
     },
     "hmac_sha256": {
         "top": "hmac_sha256",
         "rtl": ["rtl/hmac/hmac_sha256.v", "rtl/sha256/sha256_core.v"],
         "fsm": "hmac_sha256.fsm",
-        "reset": True,
+        "reset": RST_N,
     },
     "ctr_drbg": {
         "top": "ctr_drbg",
         "rtl": ["rtl/drbg/ctr_drbg.v"],
         "fsm": "ctr_drbg.fsm",
+        # No rst_n: the owner asserts zeroize after power-up.
+        "reset": {"input": "zeroize", "active_level": 1},
         "specialized": True,
     },
     "trng_if": {
         "top": "trng_if",
         "rtl": ["rtl/trng_if/trng_if.v"],
-        "reset": True,
+        "reset": RST_N,
         "specialized": True,
     },
     "drbg_top": {
@@ -104,7 +108,7 @@ PROOFS = {
         "rtl": ["rtl/drbg/drbg_top.v", "rtl/drbg/ctr_drbg.v",
                 "rtl/trng_if/trng_if.v", "rtl/aes/aes_core.v"],
         "fsm": "drbg_top.fsm",
-        "reset": True,
+        "reset": RST_N,
         "specialized": True,
     },
 }
@@ -134,27 +138,43 @@ def instance_params(params):
     return "#(%s)" % ", ".join(".%s(%s)" % p for p in params)
 
 
-def specializations(params, work):
-    """{module: the name yosys gives it} under drbg_top #(params)."""
+def elaborate(top, work, wrapper=None):
+    """The modules yosys keeps under `top`, as its JSON netlist lists them."""
     with tempfile.TemporaryDirectory(dir=work) as tmp:
-        wrapper = Path(tmp) / "wrapper.v"
-        wrapper.write_text("module wrapper; drbg_top %s u(); endmodule\n"
-                           % instance_params(params))
-        sources = [ROOT / s for s in SPECIALIZED.values()] + [wrapper]
+        sources = [ROOT / s for s in SPECIALIZED.values()]
+        if wrapper:
+            path = Path(tmp) / "wrapper.v"
+            path.write_text(wrapper)
+            sources.append(path)
+        out = Path(tmp) / "design.json"
         script = "".join('read_verilog "%s"; ' % s for s in sources)
-        run = subprocess.run(
+        subprocess.run(
             [os.environ.get("YOSYS", "yosys"), "-Q", "-T", "-p",
-             script + "hierarchy -top wrapper; ls"],
+             script + 'hierarchy -top %s; proc; write_json "%s"' % (top, out)],
             check=True, capture_output=True, text=True)
-    # `ls` lists what survived; the log above it also names discarded modules.
-    listing = run.stdout.rsplit(" modules:", 1)[-1]
+        return json.loads(out.read_text())["modules"]
+
+
+def u_drbg_modules(params, work):
+    """{module: (yosys name, parameter values)} under drbg_top #(params)."""
+    listing = elaborate(
+        "wrapper", work,
+        "module wrapper; drbg_top %s u(); endmodule\n" % instance_params(params))
     found = {}
     for module in SPECIALIZED:
-        names = set(re.findall(r"\$paramod\$[0-9a-f]+\\%s\b" % module, listing))
+        names = [n for n in listing
+                 if re.fullmatch(r"\$paramod\$[0-9a-f]+\\%s" % module, n)]
         if len(names) != 1:
             sys.exit("yosys did not name one %s specialization" % module)
-        found[module] = "\\%s " % names.pop()
+        found[module] = (names[0],
+                         listing[names[0]].get("parameter_default_values"))
     return found
+
+
+def specializations(params, work):
+    """{module: the name yosys gives it} under drbg_top #(params)."""
+    return {module: "\\%s " % name
+            for module, (name, _) in u_drbg_modules(params, work).items()}
 
 
 def drbg_paramod(params, work):
@@ -188,14 +208,19 @@ def check_child_specializations(text, names):
             sys.exit("netlist does not define only %s" % name.strip())
 
 
-def check_gold_defaults(params, sources):
-    """klt elaborates a gold top with its defaults; they must be u_drbg's."""
-    instance = dict(params)
-    for module, source in sources.items():
-        defaults = re.findall(r"^\s*parameter\s+(\w+)\s*=\s*(\d+)", source, re.M)
-        if not defaults or any(instance.get(k) != v for k, v in defaults):
-            sys.exit("%s parameter defaults %s are not the u_drbg instance's"
-                     % (module, defaults))
+def check_gold_parameters(params, work):
+    """klt elaborates a gold top with its defaults; they must be u_drbg's.
+
+    Both sides are the values yosys elaborates, so a default or an override
+    written as an expression is compared by what it evaluates to.
+    """
+    for module, (_, used) in u_drbg_modules(params, work).items():
+        gold = elaborate(module, work)[module].get("parameter_default_values")
+        if not gold or gold != used:
+            values = [{k: int(v, 2) for k, v in (side or {}).items()}
+                      for side in (gold, used)]
+            sys.exit("%s parameter defaults %s are not the u_drbg instance's %s"
+                     % (module, *values))
 
 
 def plain_names(text, names):
@@ -327,14 +352,13 @@ def prove(args, spec, work):
     if spec.get("specialized"):
         top_rtl = (ROOT / "rtl/crypto_rot_top.v").read_text()
         params = drbg_params(top_rtl)
-        check_gold_defaults(params, {m: (ROOT / s).read_text()
-                                     for m, s in SPECIALIZED.items()})
+        check_gold_parameters(params, work)
         names = specializations(params, work)
         check_drbg_specialization(text, names["drbg_top"])
         check_child_specializations(text, names)
         gate = work / ("netlist_mutant.v" if args.control else "netlist_plain.v")
         # Respelled first, so that the control can find the module by name.
-        text = plain_names(NETLIST.read_text(), names)
+        text = plain_names(text, names)
         if args.control:
             text, change = mutate(text, spec["top"])
         gate.write_text(text)
@@ -355,7 +379,7 @@ def prove(args, spec, work):
         "induction_depth": args.induction_depth,
     }
     if spec.get("reset"):
-        request["reset"] = {"input": "rst_n", "active_level": 0}
+        request["reset"] = spec["reset"]
     if spec.get("fsm"):
         request["fsm_encoding"] = rel(HERE / spec["fsm"])
     if spec.get("cut"):

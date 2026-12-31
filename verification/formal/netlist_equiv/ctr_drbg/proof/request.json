@@ -18,5 +18,9 @@
   "engine": "yosys-sequential",
   "timeout_s": 1800,
   "induction_depth": 2,
+  "reset": {
+    "input": "zeroize",
+    "active_level": 1
+  },
   "fsm_encoding": "../../ctr_drbg.fsm"
 }

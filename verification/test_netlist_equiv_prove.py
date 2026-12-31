@@ -24,6 +24,8 @@ _spec.loader.exec_module(prove)
 REFUSAL = ("request.opaque_cut 'u_aes': on gold, a macro output reaches a procedural "
            "'if' or 'case' condition, which the two-state proof cannot model")
 PARAMS = [("INST_WORDS", "16"), ("RESEED_WORDS", "8"), ("RESEED_INTERVAL", "65536")]
+needs_yosys = pytest.mark.skipif(
+    shutil.which(os.environ.get("YOSYS", "yosys")) is None, reason="yosys not installed")
 
 
 def run_driver(monkeypatch, tmp_path, argv, returncode=0, stdout="", stderr="",
@@ -146,22 +148,24 @@ def test_netlist_specialization_mismatch_is_rejected():
         prove.check_drbg_specialization(text, "\\$paramod$%s\\drbg_top " % ("0" * 40))
 
 
-@pytest.mark.skipif(shutil.which(os.environ.get("YOSYS", "yosys")) is None,
-                    reason="yosys not installed")
+@needs_yosys
 def test_yosys_name_tells_the_parameters_apart(tmp_path):
     assert prove.drbg_paramod(PARAMS, tmp_path) == _netlist_paramod()
     other = PARAMS[:2] + [("RESEED_INTERVAL", "65537")]
     assert prove.drbg_paramod(other, tmp_path) != _netlist_paramod()
 
 
+RST_N = {"input": "rst_n", "active_level": 0}
+ZEROIZE = {"input": "zeroize", "active_level": 1}
+
 NEW_PROOFS = {
     # proof: (RTL sources, FSM encoding, reset input, specialized gate)
     "hmac_sha256": (["hmac/hmac_sha256", "sha256/sha256_core"],
-                    "hmac_sha256.fsm", True, False),
-    "ctr_drbg": (["drbg/ctr_drbg"], "ctr_drbg.fsm", False, True),
-    "trng_if": (["trng_if/trng_if"], None, True, True),
+                    "hmac_sha256.fsm", RST_N, False),
+    "ctr_drbg": (["drbg/ctr_drbg"], "ctr_drbg.fsm", ZEROIZE, True),
+    "trng_if": (["trng_if/trng_if"], None, RST_N, True),
     "drbg_top": (["drbg/drbg_top", "drbg/ctr_drbg", "trng_if/trng_if",
-                  "aes/aes_core"], "drbg_top.fsm", True, True),
+                  "aes/aes_core"], "drbg_top.fsm", RST_N, True),
 }
 
 
@@ -170,6 +174,12 @@ def _netlist_names():
     text = prove.NETLIST.read_text()
     return {m: re.search(r"\\\$paramod\$[0-9a-f]+\\%s " % m, text).group(0)
             for m in prove.SPECIALIZED}
+
+
+def fake_elaboration(monkeypatch, names):
+    """Stand in for the two yosys-backed steps, so no yosys is needed."""
+    monkeypatch.setattr(prove, "specializations", lambda params, work: names)
+    monkeypatch.setattr(prove, "check_gold_parameters", lambda params, work: None)
 
 
 def test_cli_has_all_eight_proofs_each_with_a_request():
@@ -186,7 +196,7 @@ def test_new_request_and_gate_selection(monkeypatch, tmp_path, proof):
     gate = prove.NETLIST.read_text()
     if specialized:
         names = _netlist_names()
-        monkeypatch.setattr(prove, "specializations", lambda params, work: names)
+        fake_elaboration(monkeypatch, names)
         gate = prove.plain_names(gate, names)
     report = {"status": "equivalent", "diagnostics": [], "provenance": {"input": {
         "source_hashes": {
@@ -209,7 +219,7 @@ def test_new_request_and_gate_selection(monkeypatch, tmp_path, proof):
     assert resolve(used) == (work / "netlist_plain.v" if specialized
                              else prove.NETLIST).resolve()
     assert re.search(r"^module %s ?\(" % proof, resolve(used).read_text(), re.M)
-    assert ("reset" in request) == reset
+    assert request.get("reset") == reset
     assert request.get("fsm_encoding") == (
         os.path.relpath(tmp_path / fsm, work) if fsm else None)
     assert "opaque_cut" not in request
@@ -217,6 +227,7 @@ def test_new_request_and_gate_selection(monkeypatch, tmp_path, proof):
     committed = json.loads((DRIVER.parent / proof / "proof/request.json").read_text())
     for side in ("gold", "gate"):
         assert committed[side]["top"] == proof
+    assert committed.get("reset") == reset
     assert committed["gold"]["sources"] == [
         os.path.relpath(prove.ROOT / s, DRIVER.parent / proof / "proof")
         for s in sources]
@@ -224,7 +235,7 @@ def test_new_request_and_gate_selection(monkeypatch, tmp_path, proof):
 
 @pytest.mark.parametrize("proof", ["ctr_drbg", "trng_if", "drbg_top"])
 def test_specialized_gate_file_must_be_what_klt_read(monkeypatch, tmp_path, proof):
-    monkeypatch.setattr(prove, "specializations", lambda params, work: _netlist_names())
+    fake_elaboration(monkeypatch, _netlist_names())
     count = len(prove.PROOFS[proof]["rtl"])
     report = {"status": "equivalent", "diagnostics": [], "provenance": {"input": {
         "source_hashes": {"gold": [{"sha256": "a" * 64}] * count,
@@ -243,11 +254,69 @@ def test_child_specialization_mismatch_is_rejected():
             prove.check_child_specializations(text, other)
 
 
-def test_gold_defaults_must_be_the_instance_parameters():
-    sources = {m: (prove.ROOT / s).read_text() for m, s in prove.SPECIALIZED.items()}
-    prove.check_gold_defaults(PARAMS, sources)
+@needs_yosys
+def test_gold_parameters_must_be_the_instance_parameters(tmp_path):
+    prove.check_gold_parameters(PARAMS, tmp_path)
     with pytest.raises(SystemExit, match="parameter defaults"):
-        prove.check_gold_defaults([("INST_WORDS", "12"), *PARAMS[1:]], sources)
+        prove.check_gold_parameters([("INST_WORDS", "12"), *PARAMS[1:]], tmp_path)
+
+
+@needs_yosys
+@pytest.mark.parametrize("source, old, new", [
+    # An expression default whose leading digits are the instance's value.
+    ("trng_if/trng_if", r"(parameter RESEED_WORDS\s*=\s*8)", r"\1 + 1"),
+    ("drbg/ctr_drbg", r"(parameter RESEED_WORDS\s*=\s*8)", r"\1 + 1"),
+    # An override of the child that is not what drbg_top was given.
+    ("drbg/drbg_top", r"(trng_if #\(.*\.RESEED_WORDS\(RESEED_WORDS)", r"\1 + 1"),
+])
+def test_gold_parameter_mismatch_is_seen_through_expressions(monkeypatch, tmp_path,
+                                                             source, old, new):
+    for path in prove.SPECIALIZED.values():
+        copy = tmp_path / path
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        text = (prove.ROOT / path).read_text()
+        if path == "rtl/%s.v" % source:
+            text, count = re.subn(old, new, text)
+            assert count == 1
+        copy.write_text(text)
+    monkeypatch.setattr(prove, "ROOT", tmp_path)
+    with pytest.raises(SystemExit, match="parameter defaults"):
+        prove.check_gold_parameters(PARAMS, tmp_path)
+
+
+def test_netlist_replaced_during_preparation_is_not_proven(monkeypatch, tmp_path):
+    original = prove.NETLIST.read_text()
+    names = _netlist_names()
+    gate = prove.plain_names(original, names)
+    fake_elaboration(monkeypatch, names)
+    for path in ("rtl/crypto_rot_top.v", "rtl/trng_if/trng_if.v"):
+        copy = tmp_path / path
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes((prove.ROOT / path).read_bytes())
+    monkeypatch.setattr(prove, "ROOT", tmp_path)
+    netlist = tmp_path / "netlist.v"
+    netlist.write_text(original)
+
+    def replace(params, work):
+        netlist.write_text(original + "// replaced\n")
+        return names
+
+    monkeypatch.setattr(prove, "specializations", replace)
+    monkeypatch.setattr(prove, "NETLIST", netlist)
+    report = {"status": "equivalent", "diagnostics": [], "provenance": {"input": {
+        "source_hashes": {
+            "gold": [{"sha256": hashlib.sha256(
+                (prove.ROOT / "rtl/trng_if/trng_if.v").read_bytes()).hexdigest()}],
+            "gate": [{"sha256": hashlib.sha256(gate.encode()).hexdigest()}]}}}}
+    real = subprocess.run
+    monkeypatch.setattr(prove.subprocess, "run", lambda cmd, *a, **k: (
+        subprocess.CompletedProcess(cmd, 0, "rev\n", "") if cmd[0] == "git"
+        else real(cmd, *a, **k)))
+    _, summary = run_driver(monkeypatch, tmp_path, ["trng_if"],
+                            stdout=json.dumps(report))
+    # The gate file and the netlist hash both come from the validated snapshot.
+    assert (tmp_path / "trng_if/proof/netlist_plain.v").read_text() == gate
+    assert summary["netlist"]["sha256"] == hashlib.sha256(original.encode()).hexdigest()
 
 
 def test_control_falls_back_to_a_nor2_where_no_nand2_drives_a_flop():
@@ -259,7 +328,6 @@ def test_control_falls_back_to_a_nor2_where_no_nand2_drives_a_flop():
     assert prove.mutate(text, "sha256_core")[1]["from"] == "sky130_fd_sc_hd__nand2_1"
 
 
-@pytest.mark.skipif(shutil.which(os.environ.get("YOSYS", "yosys")) is None,
-                    reason="yosys not installed")
+@needs_yosys
 def test_yosys_names_every_specialization_under_u_drbg(tmp_path):
     assert prove.specializations(PARAMS, tmp_path) == _netlist_names()
