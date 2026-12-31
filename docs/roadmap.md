@@ -56,7 +56,7 @@ milestone are still ahead.
     comparisons of `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and `sha256_core`)
     and the bus-facing logic of `crypto_rot_top` were inconclusive on the earlier netlist
     (`089296e5`). The routed netlist has no comparison (decision record 0016).
-    [Equivalence record](../verification/records/netlist-equiv/records/20261231-083529-8f8b4c9.md).
+    [Equivalence record](../verification/records/netlist-equiv/records/20261231-094301-d4c1b79.md).
   - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
     three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
     (`verification/records/bus-fault-formal/`, #444).

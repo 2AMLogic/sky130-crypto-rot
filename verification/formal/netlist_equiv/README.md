@@ -34,8 +34,12 @@ Synthesis names the three modules under `u_drbg` after their parameters. For
 those three module names respelled as the RTL's (`netlist_plain.v`, sha256 in
 the result). The driver stops unless yosys, elaborating `drbg_top` with the
 `u_drbg` instance's parameters, gives the same three names as the netlist's, and
-unless the RTL defaults that `klt` elaborates on the gold side equal those
-parameters.
+unless each gold module that `klt` elaborates with its defaults has the same
+parameter values, as yosys elaborates them, as its instance under `u_drbg`.
+
+`sha256_core`, `keyladder`, `bus_logic`, `hmac_sha256`, `trng_if` and
+`drbg_top` start the bounded search from `rst_n`. `ctr_drbg` has no reset and
+starts it from `zeroize`, which its owner asserts after power-up.
 
 The `.fsm` files are the encoding `synth -encfile` chooses for the two
 registers it re-encodes, `sha256_core.state` and `ctr_drbg.op_q` (binary to
@@ -58,6 +62,6 @@ refuses as unsupported is `inconclusive`; any other run without a report is
 `error` and exits 1. `verification/test_netlist_equiv_prove.py` covers these.
 
 Verdicts are recorded under `verification/records/netlist-equiv/`. The outcomes
-in the table are those of record `20261231-083529-8f8b4c9`; the routed netlist
+in the table are those of record `20261231-094301-d4c1b79`; the routed netlist
 comparison is outstanding. Nothing
 here is a security or side-channel claim.

@@ -7,7 +7,7 @@ Status: Accepted. Date: 2026-12-31. Issue #510. Updates the text of P-13 in
 
 0014 recorded that `hmac_sha256`, `ctr_drbg`, `drbg_top` and `trng_if` had no
 comparison on their own. All four have now been run on the pre-layout netlist
-`51ec42d28a68` (record `verification/records/netlist-equiv/records/20261231-083529-8f8b4c9.md`).
+`51ec42d28a68` (record `verification/records/netlist-equiv/records/20261231-094301-d4c1b79.md`).
 
 ## Decision
 
