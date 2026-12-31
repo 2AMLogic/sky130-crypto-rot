@@ -15,6 +15,10 @@ PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_c
 | `aes_core` | `rtl/aes/aes_core.v` | module `aes_core` | the module |
 | `keyladder` | `keyladder.v`, `hmac_sha256.v`, `sha256_core.v` | module `keyladder` with its submodules | nothing cut: includes `hmac_sha256` and `sha256_core` as instantiated |
 | `bus_logic` | `rtl/crypto_rot_top.v` | module `crypto_rot_top` | `u_aes`, `u_hmac`, `u_kdf`, `u_drbg` cut with `opaque_cut`: the same module is **assumed** on both sides |
+| `hmac_sha256` | `hmac_sha256.v`, `sha256_core.v` | module `hmac_sha256` with `sha256_core` | nothing cut |
+| `ctr_drbg` | `rtl/drbg/ctr_drbg.v` | specialized `ctr_drbg` | the module; the AES engine is outside it, its signals are ports |
+| `trng_if` | `rtl/trng_if/trng_if.v` | specialized `trng_if` | the module |
+| `drbg_top` | `drbg_top.v`, `ctr_drbg.v`, `trng_if.v`, `aes_core.v` | specialized `drbg_top` with its submodules | nothing cut |
 
 For `bus_logic` the gate file is the `crypto_rot_top` module alone, with the
 `drbg_top` instance's synthesis-generated module name respelled as
@@ -25,14 +29,26 @@ The parameters are read from the RTL's `u_drbg` instance, and the driver
 stops unless yosys gives `drbg_top` with those parameters the same module name
 as the netlist's instance.
 
-The two `.fsm` files are the encoding `synth -encfile` chooses for
-`sha256_core.state` (binary to one-hot), with the signal spelled as the
-flattened design names it (`prf.core.state` under `keyladder`). They were
-taken from `synth -top crypto_rot_top -run begin:fine -encfile <file>` on the
-sources of the netlist's synthesis request.
+Synthesis names the three modules under `u_drbg` after their parameters. For
+`ctr_drbg`, `trng_if` and `drbg_top` the gate file is the committed netlist with
+those three module names respelled as the RTL's (`netlist_plain.v`, sha256 in
+the result). The driver stops unless yosys, elaborating `drbg_top` with the
+`u_drbg` instance's parameters, gives the same three names as the netlist's, and
+unless the RTL defaults that `klt` elaborates on the gold side equal those
+parameters.
+
+The `.fsm` files are the encoding `synth -encfile` chooses for the two
+registers it re-encodes, `sha256_core.state` and `ctr_drbg.op_q` (binary to
+one-hot), with each signal spelled as the flattened design of that proof names
+it: `state` under `sha256_core`, `core.state` under `hmac_sha256`,
+`prf.core.state` under `keyladder`, `op_q` under `ctr_drbg`, `u_drbg.op_q` under
+`drbg_top`. `trng_if` and `aes_core` have none. They were taken from
+`synth -top crypto_rot_top -run begin:fine -encfile <file>` on the sources of
+the netlist's synthesis request.
 
 `--control` changes one gate of the judged module (the first NAND2 that drives
-a flip-flop D pin becomes a NOR2) and runs the same proof. It is only evidence
+a flip-flop D pin becomes a NOR2; in a module with none, as `trng_if`, the first
+such NOR2 becomes a NAND2) and runs the same proof. It is only evidence
 for a module whose unchanged proof reports `equivalent`.
 
 Runs of the same proof are serialized by a lock on the request directory. The

@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -151,3 +152,114 @@ def test_yosys_name_tells_the_parameters_apart(tmp_path):
     assert prove.drbg_paramod(PARAMS, tmp_path) == _netlist_paramod()
     other = PARAMS[:2] + [("RESEED_INTERVAL", "65537")]
     assert prove.drbg_paramod(other, tmp_path) != _netlist_paramod()
+
+
+NEW_PROOFS = {
+    # proof: (RTL sources, FSM encoding, reset input, specialized gate)
+    "hmac_sha256": (["hmac/hmac_sha256", "sha256/sha256_core"],
+                    "hmac_sha256.fsm", True, False),
+    "ctr_drbg": (["drbg/ctr_drbg"], "ctr_drbg.fsm", False, True),
+    "trng_if": (["trng_if/trng_if"], None, True, True),
+    "drbg_top": (["drbg/drbg_top", "drbg/ctr_drbg", "trng_if/trng_if",
+                  "aes/aes_core"], "drbg_top.fsm", True, True),
+}
+
+
+def _netlist_names():
+    """The specializations as the committed netlist spells them."""
+    text = prove.NETLIST.read_text()
+    return {m: re.search(r"\\\$paramod\$[0-9a-f]+\\%s " % m, text).group(0)
+            for m in prove.SPECIALIZED}
+
+
+def test_cli_has_all_eight_proofs_each_with_a_request():
+    assert set(prove.PROOFS) == {"sha256_core", "aes_core", "keyladder",
+                                 "bus_logic", *NEW_PROOFS}
+    for name in prove.PROOFS:
+        assert (DRIVER.parent / name / "proof/request.json").is_file(), name
+
+
+@pytest.mark.parametrize("proof", NEW_PROOFS)
+def test_new_request_and_gate_selection(monkeypatch, tmp_path, proof):
+    sources, fsm, reset, specialized = NEW_PROOFS[proof]
+    sources = ["rtl/%s.v" % s for s in sources]
+    gate = prove.NETLIST.read_text()
+    if specialized:
+        names = _netlist_names()
+        monkeypatch.setattr(prove, "specializations", lambda params, work: names)
+        gate = prove.plain_names(gate, names)
+    report = {"status": "equivalent", "diagnostics": [], "provenance": {"input": {
+        "source_hashes": {
+            "gold": [{"sha256": hashlib.sha256((prove.ROOT / s).read_bytes()).hexdigest()}
+                     for s in sources],
+            "gate": [{"sha256": hashlib.sha256(gate.encode()).hexdigest()}]}}}}
+    status, summary = run_driver(monkeypatch, tmp_path, [proof],
+                                 stdout=json.dumps(report))
+    assert (status, summary["verdict"]) == (0, "equivalent")
+    assert summary["netlist"]["sha256"] == hashlib.sha256(
+        prove.NETLIST.read_bytes()).hexdigest()
+
+    work = tmp_path / proof / "proof"
+    request = json.loads((work / "request.json").read_text())
+    resolve = lambda path: (work / path).resolve()
+    assert [resolve(p) for p in request["gold"]["sources"]] == [
+        prove.ROOT / s for s in sources]
+    assert request["gold"]["top"] == request["gate"]["top"] == proof
+    (used,) = request["gate"]["sources"]
+    assert resolve(used) == (work / "netlist_plain.v" if specialized
+                             else prove.NETLIST).resolve()
+    assert re.search(r"^module %s ?\(" % proof, resolve(used).read_text(), re.M)
+    assert ("reset" in request) == reset
+    assert request.get("fsm_encoding") == (
+        os.path.relpath(tmp_path / fsm, work) if fsm else None)
+    assert "opaque_cut" not in request
+
+    committed = json.loads((DRIVER.parent / proof / "proof/request.json").read_text())
+    for side in ("gold", "gate"):
+        assert committed[side]["top"] == proof
+    assert committed["gold"]["sources"] == [
+        os.path.relpath(prove.ROOT / s, DRIVER.parent / proof / "proof")
+        for s in sources]
+
+
+@pytest.mark.parametrize("proof", ["ctr_drbg", "trng_if", "drbg_top"])
+def test_specialized_gate_file_must_be_what_klt_read(monkeypatch, tmp_path, proof):
+    monkeypatch.setattr(prove, "specializations", lambda params, work: _netlist_names())
+    count = len(prove.PROOFS[proof]["rtl"])
+    report = {"status": "equivalent", "diagnostics": [], "provenance": {"input": {
+        "source_hashes": {"gold": [{"sha256": "a" * 64}] * count,
+                          "gate": [{"sha256": "b" * 64}]}}}}
+    with pytest.raises(SystemExit, match="input changed"):
+        run_driver(monkeypatch, tmp_path, [proof], stdout=json.dumps(report))
+
+
+def test_child_specialization_mismatch_is_rejected():
+    text = prove.NETLIST.read_text()
+    names = _netlist_names()
+    prove.check_child_specializations(text, names)
+    for module in ("ctr_drbg", "trng_if"):
+        other = dict(names, **{module: "\\$paramod$%s\\%s " % ("0" * 40, module)})
+        with pytest.raises(SystemExit, match="do not match|does not match"):
+            prove.check_child_specializations(text, other)
+
+
+def test_gold_defaults_must_be_the_instance_parameters():
+    sources = {m: (prove.ROOT / s).read_text() for m, s in prove.SPECIALIZED.items()}
+    prove.check_gold_defaults(PARAMS, sources)
+    with pytest.raises(SystemExit, match="parameter defaults"):
+        prove.check_gold_defaults([("INST_WORDS", "12"), *PARAMS[1:]], sources)
+
+
+def test_control_falls_back_to_a_nor2_where_no_nand2_drives_a_flop():
+    text = prove.plain_names(prove.NETLIST.read_text(), _netlist_names())
+    mutated, change = prove.mutate(text, "trng_if")
+    assert (change["from"], change["to"]) == (
+        "sky130_fd_sc_hd__nor2_1", "sky130_fd_sc_hd__nand2_1")
+    assert mutated != text
+    assert prove.mutate(text, "sha256_core")[1]["from"] == "sky130_fd_sc_hd__nand2_1"
+
+
+@pytest.mark.skipif(shutil.which(os.environ.get("YOSYS", "yosys")) is None,
+                    reason="yosys not installed")
+def test_yosys_names_every_specialization_under_u_drbg(tmp_path):
+    assert prove.specializations(PARAMS, tmp_path) == _netlist_names()

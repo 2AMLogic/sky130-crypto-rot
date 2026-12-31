@@ -1,0 +1,4 @@
+.fsm hmac_sha256 core.state
+.map 00 --1
+.map 10 -1-
+.map 01 1--
