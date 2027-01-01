@@ -54,7 +54,7 @@ cd "${REPO_ROOT}" || exit 1
 # every klt version literal in manifests/README.md and README.md must equal
 # KLT_VERSION (see KLT_LITERAL_FILES in that checker).
 # Keep assignments in plain NAME="value" form so it can parse them.
-KLT_VERSION="0.10.9"
+KLT_VERSION="0.10.18"
 CIEL_VERSION="2.6.1"
 COCOTB_VERSION="2.1.0"
 CIEL_PDK_FAMILY="sky130"

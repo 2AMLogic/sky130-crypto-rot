@@ -65,7 +65,7 @@ stops with a pointer.
 
 | Component | Pinned to | Resolved via |
 |---|---|---|
-| `klayout-tools` (`klt`) | PyPI [`klayout-tools==0.10.9`](https://pypi.org/project/klayout-tools/0.10.9/) (tag [`v0.10.9`](https://github.com/2AMLogic/klayout-tools/releases/tag/v0.10.9), commit `af4268097dde`) | `pip install "klayout-tools==0.10.9"` (what `scripts/setup-env.sh` runs) |
+| `klayout-tools` (`klt`) | PyPI [`klayout-tools==0.10.18`](https://pypi.org/project/klayout-tools/0.10.18/) (tag [`v0.10.18`](https://github.com/2AMLogic/klayout-tools/releases/tag/v0.10.18), commit `1878a840167d`) | `pip install "klayout-tools==0.10.18"` (what `scripts/setup-env.sh` runs) |
 | Yosys + its embedded ABC | PyPI `yowasp-yosys==0.68.0.0.post1208`, verified by content: `yowasp_yosys/yosys.wasm` = `sha256:e37a7e65e3fa4efbbd64a9c1b0e906be16cdc6c4d5273109d17537f78449f38c` | `pip install "yowasp-yosys==0.68.0.0.post1208"` into `.venv`, then `.venv/bin/yosys -> yowasp-yosys`; the provision **fails** if the digest does not match |
 | SymbiYosys (`sby`), `yosys-smtbmc`, `yosys-witness` | shipped inside the same `yowasp-yosys==0.68.0.0.post1208` wheel (entry points `yowasp-sby`, `yowasp-yosys-smtbmc`, `yowasp-yosys-witness`); pinned by the same `yosys.wasm` digest; there is no standalone `sby` on PyPI | linked as `.venv/bin/sby`, `.venv/bin/yosys-smtbmc`, `.venv/bin/yosys-witness` by `scripts/setup-env.sh` |
 | `z3` (SMT solver for `sby`) | PyPI `z3-solver==5.3.2.0`, verified by content: `.venv/bin/z3` = `sha256:c45e787b5d1a3d94079d1e83b98e23bbc884ccaf542ea38c3814f31ac2f79197` | `pip install "z3-solver==5.3.2.0"` into `.venv` (the wheel ships a native `z3` binary); the provision **fails** if the digest does not match |
@@ -100,11 +100,45 @@ fired with the timing mode above; pinning it to a container digest or a
 built revision remains its own future decision, not part of that issue.
 
 `klt sta` does **not** need place-and-route on the pinned `klayout-tools`
-0.10.9: its DEF-free `verilog` mode times a structural netlist against
+0.10.18: its DEF-free `verilog` mode times a structural netlist against
 liberty plus a clock constraint alone and labels the result
 `geometry_source: "netlist_estimate"`. Pre-layout setup timing (issue #178)
 uses that mode; routed-DEF timing still needs place-and-route and remains
 out of scope (#50).
+
+## klt re-pin (2027-01-01)
+
+- `klt` moved from PyPI `klayout-tools==0.10.9` to PyPI
+  `klayout-tools==0.10.18` (issue #47). 0.10.16 or later is the first pin
+  whose `klt place-and-route --backend batch` can name the fleet's
+  `heavylong` image profile (`request.batch.image_profile`,
+  klayout-tools#11988): 32-vCPU workers and a 28800 s whole-job ceiling,
+  where the default `heavy` profile stops a job at 7200 s. The full route of
+  this block did not finish under `heavy` (job `klt-par-1116356a6181`,
+  2026-12-29, `batch_job_timeout` at 6900 s), so
+  `flow/pnr/crypto_rot_top/run.sh` now asks for `heavylong`.
+- The release changes what `klt synthesize` produces, so the committed
+  crypto_rot_top netlist changed again: 90117 instances and 631020.20 um^2
+  of cell area (`60a1083eaef9`), where 0.10.9 gave 89973 and 627854.66 um^2
+  (`51ec42d28a68`) from the same RTL; the sequential area is the same
+  171115.36 um^2 in both. The generated script differs in several places
+  (`read_verilog -nowb`, an explicit `proc` and `keep` pass before `synth`,
+  `synth -encfile`, and `-dont_use` on `dfflibmap`), and ABC no longer maps
+  the sky130 delay cells (`dlygate*`, `dlymetal*`, `clkdlybuf*`), which are
+  kept for hold repair in place-and-route (klayout-tools#12063). The delay
+  cells are not the whole difference: neither netlist contains one, and a
+  0.10.18 run with the 0.10.9 exclusion list restored
+  (`constraints.dont_use_mode: "replace"`) gave a third netlist
+  (`2b27b486b9ec`, 90117 instances, 630784.97 um^2), not the 0.10.9 one.
+  So the request is left as it was and the new default is taken. The
+  netlist, `synthesize-envelope.json` and `flow-log.ys` were regenerated
+  under 0.10.18, and `check-fresh.sh` passes: a second clean run is
+  byte-identical. The liberty deck hash the response records is unchanged.
+- Records that name the 0.10.9 netlist (`51ec42d28a68`) are append-only
+  evidence about that artifact and are not regenerated here. Until they are
+  re-run, the netlist-level proofs (P-2, P-10, P-12, P-14), the P-13
+  equivalence comparison and the whole-block pre-layout timing record do
+  **not** cover the committed netlist.
 
 ## klt re-pin (2026-12-23)
 
