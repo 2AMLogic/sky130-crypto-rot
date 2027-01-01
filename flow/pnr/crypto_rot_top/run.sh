@@ -26,6 +26,14 @@
 #   ./flow/pnr/crypto_rot_top/run.sh --record --attach
 #                                                  # collect a --submit-only job: wait, stage,
 #                                                  # record, exactly as --record would have
+#   ./flow/pnr/crypto_rot_top/run.sh --status      # one status read of the submitted job:
+#                                                  # no guard, no launch, nothing collected
+#   ROUTE_JOB_ID=<id> ROUTE_REQUEST_SHA256=<digest> \
+#     ./flow/pnr/crypto_rot_top/run.sh --record --attach
+#                                                  # collect a job submitted from ANOTHER
+#                                                  # checkout (--submit-only prints both
+#                                                  # values); ROUTE_JOB_ID alone is enough
+#                                                  # for --status
 #   ./flow/pnr/crypto_rot_top/run.sh --record --local-full-route
 #                                                  # deliberate manual opt-in: the full route
 #                                                  # on THIS host. Not on any automated path;
@@ -71,21 +79,39 @@ PDK_ROOT="${PDK_ROOT:-${HOME}/.ciel}"
 BATCH_REQUEST="${NETLIST_DIR}/route-batch-request.json"
 BATCH_STAGE_DIR="${NETLIST_DIR}/.klt/place-and-route"
 BATCH_MANIFEST="${BATCH_STAGE_DIR}/par-submit.json"
-# The fleet job timeout. The heavy image profile -- the only one klt
-# place-and-route accepts -- stops a job at its own ceiling
-# (BATCH_HEAVY_MAX_JOB_SECONDS, 7200 s in 2am's infra/aws/batch-fleet.env,
-# read 2026-12-23) whatever the request asks, so the request stays just under
-# it: klt's own timeout then fires first and the job ends as a clean
-# batch_job_timeout with its logs collected, instead of being shot by the
-# fleet watchdog. The thread count is the committed request's ("max": every
-# vCPU of the fleet worker); the two single-threaded local route attempts
-# that sized the old 10 h figure (issue #47) are not what a threaded fleet
-# run costs. A route that outlives the ceiling needs a fleet-side change,
-# not a larger number here.
-ROUTE_JOB_TIMEOUT_S="${ROUTE_JOB_TIMEOUT_S:-6900}"
+# The fleet image profile and the job timeout measured against it. klt
+# place-and-route accepts two profiles, both on the fleet's OpenROAD image:
+# "heavy" (klt's default: 16-vCPU workers, a 7200 s whole-job ceiling,
+# BATCH_HEAVY_MAX_JOB_SECONDS) and "heavylong" (32-vCPU workers, 28800 s,
+# BATCH_HEAVYLONG_MAX_JOB_SECONDS) -- both ceilings as 2am's
+# infra/aws/batch-fleet.env stated them on 2027-01-01. The route of this
+# block did not finish under heavy: job klt-par-1116356a6181 (2026-12-29,
+# 16 vCPU) ended batch_job_timeout at 6900 s. So the derived request names
+# heavylong, which needs klayout-tools 0.10.16 or later
+# (2AMLogic/klayout-tools#11988); an older klt is refused by the capability
+# probe below rather than left to run under the 2 h ceiling. The worker
+# stops a job at the lower of this timeout and the profile's ceiling, so the
+# timeout stays just under the ceiling: klt's own limit then fires first and
+# the job ends as a clean batch_job_timeout with the stage files it had
+# written collected, inside the fleet's stale-job margin. The thread count
+# is the committed request's ("max": every vCPU of the fleet worker).
+# Whether 8 h is enough is unmeasured; a route that outlives it needs a
+# fleet-side change or a cheaper flow, not a larger number here.
+ROUTE_IMAGE_PROFILE="${ROUTE_IMAGE_PROFILE:-heavylong}"
+ROUTE_JOB_TIMEOUT_S="${ROUTE_JOB_TIMEOUT_S:-28500}"
 # The fleet is vCPU-budgeted; a launch into a full fleet is refused with
 # batch_no_capacity, so every batch launch waits for capacity (2am#6872).
 CAPACITY_WAIT_S="${CAPACITY_WAIT_S:-600}"
+# A job submitted from ANOTHER checkout. The route can outlive the session
+# that launched it by hours, and klt's submit manifest -- the only handle
+# --attach takes -- is gitignored scratch of the launching checkout, which a
+# later session on another host does not have. --submit-only therefore
+# prints the two values that are not derivable here: the job id, and the
+# digest of the flow-defining request the job was submitted from. With both
+# set and no manifest present, --attach rebuilds the manifest (see
+# _rebuild_manifest); --status needs only the id.
+ROUTE_JOB_ID="${ROUTE_JOB_ID:-}"
+ROUTE_REQUEST_SHA256="${ROUTE_REQUEST_SHA256:-}"
 # OpenROAD threads for the two LOCAL modes. The committed request says
 # "max", which is right for a fleet worker that owns its vCPUs and wrong for
 # a shared dispatch host, so the local driver bounds its own load here.
@@ -93,7 +119,7 @@ LOCAL_THREADS="${LOCAL_THREADS:-2}"
 
 fail() { echo "pnr: $*" >&2; exit 1; }
 
-THROUGH_CTS=0; RECORD=0; LOCAL_FULL_ROUTE=0; SUBMIT_ONLY=0; ATTACH=0
+THROUGH_CTS=0; RECORD=0; LOCAL_FULL_ROUTE=0; SUBMIT_ONLY=0; ATTACH=0; STATUS=0
 for arg in "$@"; do
   case "${arg}" in
     --through-cts) THROUGH_CTS=1 ;;
@@ -101,14 +127,21 @@ for arg in "$@"; do
     --local-full-route) LOCAL_FULL_ROUTE=1 ;;
     --submit-only) SUBMIT_ONLY=1 ;;
     --attach) ATTACH=1 ;;
+    --status) STATUS=1 ;;
     *) echo "unknown option: ${arg}" >&2; exit 2 ;;
   esac
 done
-if [ "$((THROUGH_CTS + RECORD))" -eq 0 ]; then
+if [ "${STATUS}" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "error: --status reads the submitted job's state and does nothing" >&2
+  echo "  else; it takes no other option." >&2
+  exit 2
+fi
+if [ "$((THROUGH_CTS + RECORD + STATUS))" -eq 0 ]; then
   echo "error: pick a mode: --through-cts (the stage bound, with or without" >&2
-  echo "  --record) or --record (the full-route contract; add" >&2
+  echo "  --record), --record (the full-route contract; add" >&2
   echo "  --submit-only / --attach to split it across sessions, or" >&2
-  echo "  --local-full-route only for a deliberate manual local route)." >&2
+  echo "  --local-full-route only for a deliberate manual local route), or" >&2
+  echo "  --status (read the submitted fleet job's state)." >&2
   exit 2
 fi
 if [ "${THROUGH_CTS}" = 1 ] && [ "$((LOCAL_FULL_ROUTE + SUBMIT_ONLY + ATTACH))" -ne 0 ]; then
@@ -191,18 +224,113 @@ PY
 }
 
 # _batch_capable -- exit 0 only if the INSTALLED klt accepts an explicit
-# single-unit `--backend batch` place-and-route dispatch. A version number
-# does not answer this (a pin bump by itself establishes nothing -- issue
-# #295 curation), so the installed tree is probed directly:
-# place_and_route_batch.resolve_backend is the exact gate
-# `klt place-and-route --backend batch` passes through before any OpenROAD
-# starts, and refused single-unit batch dispatch before klt 0.10.0
-# (upstream 2AMLogic/klayout-tools#5799).
+# single-unit `--backend batch` place-and-route dispatch on the image
+# profile this driver asks for. A version number does not answer this (a pin
+# bump by itself establishes nothing -- issue #295 curation), so the
+# installed tree is probed directly: place_and_route_batch.resolve_backend
+# is the exact gate `klt place-and-route --backend batch` passes through
+# before any OpenROAD starts, and refused single-unit batch dispatch before
+# klt 0.10.0 (upstream 2AMLogic/klayout-tools#5799); PAR_IMAGE_PROFILES is
+# the list request.batch.image_profile is validated against, and gained
+# "heavylong" in klt 0.10.16 (upstream 2AMLogic/klayout-tools#11988). A klt
+# without that list fails the import, which is the same refusal.
 _batch_capable() {
-  "${REPO_ROOT}/.venv/bin/python3" - > /dev/null 2> "${OUT}/batch-probe.txt" <<'PY'
+  ROUTE_IMAGE_PROFILE="${ROUTE_IMAGE_PROFILE}" \
+    "${REPO_ROOT}/.venv/bin/python3" - > /dev/null 2> "${OUT}/batch-probe.txt" <<'PY'
+import os
+
 from klayout_tools import place_and_route_batch
+from klayout_tools.place_and_route_batch_job import PAR_IMAGE_PROFILES
 
 place_and_route_batch.resolve_backend("batch", {}, units=1)
+profile = os.environ["ROUTE_IMAGE_PROFILE"]
+if profile not in PAR_IMAGE_PROFILES:
+    raise SystemExit(f"image profile {profile!r} is not one this klt accepts "
+                     f"for place-and-route (it accepts {PAR_IMAGE_PROFILES})")
+PY
+}
+
+# _job_status <job id> <output file> -- one status read of a fleet job by id
+# (klt place-and-route --job-status). It launches, collects and stages
+# nothing, and needs no netlist: the committed request only tells klt which
+# fleet to ask. The payload names the fleet's bucket, so it stays in build
+# scratch and the callers print a summary without it.
+_job_status() {
+  ( cd "${REPO_ROOT}" && klt place-and-route "${REQUEST}" --pdk sky130A \
+      --pdk-root "${PDK_ROOT}" --backend batch --job-status "$1" --format json ) > "$2"
+}
+
+# _submitted_job_id -- the job this checkout knows about: the one its submit
+# manifest records, else ROUTE_JOB_ID. Naming a different job than the
+# manifest's is refused rather than resolved silently either way.
+_submitted_job_id() {
+  python3 - "${REPO_ROOT}/${BATCH_MANIFEST}" "${BATCH_MANIFEST}" "${ROUTE_JOB_ID}" <<'PY'
+import json, os, sys
+manifest, shown, named = sys.argv[1:4]
+recorded = json.load(open(manifest)).get("job_id") if os.path.isfile(manifest) else None
+if recorded and named and recorded != named:
+    raise SystemExit(f"pnr: ROUTE_JOB_ID names {named}, but {shown} records "
+                     f"{recorded}: unset ROUTE_JOB_ID, or delete that manifest "
+                     "once its job is done")
+if not (recorded or named):
+    raise SystemExit(f"pnr: no submitted job is known here: no manifest at {shown} "
+                     "and ROUTE_JOB_ID is not set; launch one with "
+                     "./flow/pnr/crypto_rot_top/run.sh --record --submit-only")
+print(recorded or named)
+PY
+}
+
+# _rebuild_manifest -- write the submit manifest of a job launched from
+# another checkout, so `klt place-and-route --attach` can collect it here.
+# Only what klt's documented manifest requires is written: the job id and
+# the request digest are the submitting session's (ROUTE_JOB_ID,
+# ROUTE_REQUEST_SHA256), the bucket, region and jobs prefix come from the
+# job's own status read, and the profile and timeout are this driver's. The
+# digest is deliberately NOT recomputed from this checkout's request: klt
+# compares it with the request --attach is given and refuses on a mismatch
+# (par_manifest_mismatch), which is what keeps a job that routed another
+# request from being collected as this one's. The deck hashes are left out;
+# klt then resolves them from the PDK at --pdk-root, as for an older
+# manifest. The launch time is left out too: klt does not read it back, and
+# the status read states when the job started, not when it was launched.
+_rebuild_manifest() {
+  _job_status "${ROUTE_JOB_ID}" "${OUT}/job-status.json"
+  python3 - "${OUT}/job-status.json" "${REPO_ROOT}/${BATCH_MANIFEST}" \
+      "${ROUTE_JOB_ID}" "${ROUTE_REQUEST_SHA256}" "${ROUTE_IMAGE_PROFILE}" \
+      "${ROUTE_JOB_TIMEOUT_S}" "$(basename "${BATCH_REQUEST}")" "${BATCH_MANIFEST}" <<'PY'
+import json, os, re, sys
+status_path, manifest, job_id, digest, profile, timeout, request, shown = sys.argv[1:9]
+if not re.fullmatch(r"[0-9a-f]{64}", digest):
+    raise SystemExit("pnr: ROUTE_REQUEST_SHA256 must be the 64 hex digits "
+                     "--submit-only printed as request_sha256")
+st = json.load(open(status_path))
+if not st.get("known_state", True):
+    raise SystemExit(f"pnr: the fleet does not know a job {job_id} "
+                     f"(state {st.get('state')!r}); nothing to collect")
+bucket, uri = st.get("bucket"), st.get("job_uri")
+head, tail = f"s3://{bucket}/", f"/{job_id}"
+if not (bucket and isinstance(uri, str) and uri.startswith(head)
+        and uri.endswith(tail) and len(uri) > len(head) + len(tail)):
+    raise SystemExit(f"pnr: the status read of {job_id} does not name where "
+                     "the job lives (bucket and job_uri); cannot rebuild its manifest")
+doc = {
+    "schema_version": 1,
+    "job_id": job_id,
+    "bucket": bucket,
+    "region": st["region"],
+    "jobs_prefix": uri[len(head):-len(tail)],
+    "request": request,
+    "request_sha256": digest,
+    "image_profile": profile,
+    "job_timeout_s": float(timeout),
+    "hdl_toplevel": "crypto_rot_top",
+    "target_stage": "route",
+}
+os.makedirs(os.path.dirname(manifest), exist_ok=True)
+with open(manifest, "w") as fh:
+    json.dump(doc, fh, indent=2, sort_keys=True)
+print(f"rebuilt {shown} for job {job_id} (state {st.get('state')}), "
+      "submitted from another checkout")
 PY
 }
 
@@ -316,6 +444,33 @@ else:
 PY
 }
 
+if [ "${STATUS}" = 1 ]; then
+  JOB_ID="$(_submitted_job_id)"
+  echo "== fleet job ${JOB_ID}: one status read (klt place-and-route --job-status) =="
+  _job_status "${JOB_ID}" "${OUT}/job-status.json"
+  python3 - "${OUT}/job-status.json" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+inst = st.get("instance") or {}
+print(f"state: {st.get('state')} ({st.get('detail') or 'no detail'}), "
+      f"terminal: {st.get('terminal')}")
+# The fleet writes this status at state changes, not continuously: for a
+# running job "last written" is when it started executing, and only a
+# finished job has an elapsed time worth printing.
+print(f"  started {st.get('started_at')}, status last written {st.get('updated_at')}")
+if st.get("terminal"):
+    print(f"  ran {st.get('elapsed_seconds')} s, exit code {st.get('exit_code')}")
+print(f"  worker {inst.get('instance_type')}, {inst.get('vcpus')} vCPU")
+if st.get("terminal"):
+    print("the job has ended; collect it with: "
+          "./flow/pnr/crypto_rot_top/run.sh --record --attach")
+else:
+    print("the job has not ended; --record --attach would wait for it. "
+          "Do not submit another.")
+PY
+  exit 0
+fi
+
 if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 0 ]; then
   # Every batch path (blocking, --submit-only, --attach) is the full-route
   # contract. The capability refusal comes BEFORE the freshness guard:
@@ -323,16 +478,27 @@ if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 
   # of synthesis first.
   if ! _batch_capable; then
     {
-      echo "  installed klt refuses single-unit batch place-and-route:"
+      echo "  installed klt refuses single-unit batch place-and-route on the ${ROUTE_IMAGE_PROFILE} profile:"
       sed -e 's/^/    /' "${OUT}/batch-probe.txt" 2>/dev/null || true
     } >&2
-    fail "the full detailed route (issue #47) cannot be dispatched from this host: an explicit single-unit --backend batch place-and-route is refused by the installed klt pin (it needs klayout-tools 0.10.0 or later, 2AMLogic/klayout-tools#5799; a 0.10.0 client lands on an image without OpenROAD, so 0.10.1 or later). No local route is started by default. Deliberate manual run in a window that fits: ./flow/pnr/crypto_rot_top/run.sh --record --local-full-route"
+    fail "the full detailed route (issue #47) cannot be dispatched from this host: an explicit single-unit --backend batch place-and-route on the ${ROUTE_IMAGE_PROFILE} image profile is refused by the installed klt pin (single-unit batch needs klayout-tools 0.10.0 or later, 2AMLogic/klayout-tools#5799; a 0.10.0 client lands on an image without OpenROAD, so 0.10.1 or later; the heavylong profile needs 0.10.16 or later, 2AMLogic/klayout-tools#11988). No local route is started by default. Deliberate manual run in a window that fits: ./flow/pnr/crypto_rot_top/run.sh --record --local-full-route"
   fi
 fi
 if [ "${ATTACH}" = 1 ]; then
-  # Before the two-minute guard: nothing to collect is a usage error.
-  [ -f "${REPO_ROOT}/${BATCH_MANIFEST}" ] \
-    || fail "no --submit-only manifest at ${BATCH_MANIFEST}; launch first: ./flow/pnr/crypto_rot_top/run.sh --record --submit-only"
+  # Before the two-minute guard: nothing to collect is a usage error, and a
+  # job named from another checkout gets its manifest rebuilt (one status
+  # read) before any synthesis is spent.
+  if [ -f "${REPO_ROOT}/${BATCH_MANIFEST}" ]; then
+    _submitted_job_id > /dev/null   # a ROUTE_JOB_ID naming another job is refused
+  elif [ -n "${ROUTE_JOB_ID}" ] && [ -n "${ROUTE_REQUEST_SHA256}" ]; then
+    _rebuild_manifest
+  else
+    fail "no --submit-only manifest at ${BATCH_MANIFEST}; launch first: ./flow/pnr/crypto_rot_top/run.sh --record --submit-only -- or, for a job submitted from another checkout, set ROUTE_JOB_ID and ROUTE_REQUEST_SHA256 to the two values its --submit-only printed"
+  fi
+elif [ "${SUBMIT_ONLY}" = 1 ] && [ -n "${ROUTE_JOB_ID}" ]; then
+  # ROUTE_JOB_ID names a job that is already out there; launching a second
+  # one beside it is never what was meant.
+  fail "ROUTE_JOB_ID names a submitted job (${ROUTE_JOB_ID}): collect it with --record --attach, or unset it to launch a new one"
 elif [ "${SUBMIT_ONLY}" = 1 ] && [ -f "${REPO_ROOT}/${BATCH_MANIFEST}" ]; then
   # A second launch would overwrite the manifest of a job that may still be
   # running, leaving it to hold a fleet slot nobody collects.
@@ -360,17 +526,17 @@ elif [ "${LOCAL_FULL_ROUTE}" = 1 ]; then
 else
   MODE_REQUEST="${REPO_ROOT}/${BATCH_REQUEST}"; MODE_STAGE="route"; MODE_BACKEND="batch"
   _derive_request "${MODE_REQUEST}" \
-    "batch={\"job_timeout_s\": ${ROUTE_JOB_TIMEOUT_S}}"
+    "batch={\"image_profile\": \"${ROUTE_IMAGE_PROFILE}\", \"job_timeout_s\": ${ROUTE_JOB_TIMEOUT_S}}"
   if [ "${ATTACH}" = 1 ]; then
     MODE_ARGS=(--attach "${REPO_ROOT}/${BATCH_MANIFEST}")
     echo "== full route: collecting the submitted fleet job (klt place-and-route --attach) =="
   elif [ "${SUBMIT_ONLY}" = 1 ]; then
     MODE_ARGS=(--submit-only --wait-for-capacity "${CAPACITY_WAIT_S}")
     MODE_OUTPUT="submit.json"
-    echo "== full route: launching one fleet job (klt place-and-route --backend batch --submit-only, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
+    echo "== full route: launching one fleet job (klt place-and-route --backend batch --submit-only, profile ${ROUTE_IMAGE_PROFILE}, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
   else
     MODE_ARGS=(--wait-for-capacity "${CAPACITY_WAIT_S}")
-    echo "== full route (klt place-and-route --backend batch, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
+    echo "== full route (klt place-and-route --backend batch, profile ${ROUTE_IMAGE_PROFILE}, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
   fi
 fi
 ( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" "${KLT_ARGS[@]}" \
@@ -381,7 +547,10 @@ import json, sys
 s = json.load(open(sys.argv[1]))
 print(f"submitted: job {s['job_id']}, target stage {s['target_stage']}, "
       f"launched {s.get('launched_at')}; it keeps running after this session.")
+print("read its state with: ./flow/pnr/crypto_rot_top/run.sh --status")
 print("collect it with: ./flow/pnr/crypto_rot_top/run.sh --record --attach")
+print("from another checkout (no manifest there), put this in front of either:")
+print(f"  ROUTE_JOB_ID={s['job_id']} ROUTE_REQUEST_SHA256={s.get('request_sha256')}")
 PY
   exit 0
 fi

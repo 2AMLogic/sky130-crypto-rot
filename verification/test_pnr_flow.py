@@ -32,13 +32,27 @@ _KLT_STUB = """#!%(python)s
 # (a JSON object) is merged over that answer, so a refusal case -- an error
 # status, a run that stopped at another stage, incomplete power delivery --
 # is one environment variable away. --submit-only answers with the manifest
-# a launch leaves behind; STUB_FLEET_EXTERNAL=1 makes a full route answer the
+# a launch leaves behind; --job-status answers one status read of the named
+# job (STUB_JOB_STATE sets its state) and touches nothing, the netlist
+# included; STUB_FLEET_EXTERNAL=1 makes a full route answer the
 # way a fleet runner does -- artifacts installed under .klt/place-and-route/,
 # every path {"path": null, "scope": "external"} (the runner has no git
 # checkout).
 import hashlib, json, os, sys
 with open(os.environ["STUB_LOG"], "a") as fh:
     fh.write("klt " + " ".join(sys.argv[1:]) + "\\n")
+if "--job-status" in sys.argv[1:]:
+    job = sys.argv[sys.argv.index("--job-status") + 1]
+    state = os.environ.get("STUB_JOB_STATE", "running")
+    json.dump({"schema_version": 1, "job_id": job, "bucket": "stub-bucket",
+               "region": "stub-region-1", "job_uri": "s3://stub-bucket/stub/jobs/" + job,
+               "state": state, "terminal": state != "running",
+               "known_state": state != "pending", "detail": "stub",
+               "started_at": "2026-12-23T00:00:10Z", "updated_at": "2026-12-23T00:00:20Z",
+               "elapsed_seconds": 10, "exit_code": "",
+               "instance": {"instance_type": "stub.8xlarge", "vcpus": "32"}},
+              sys.stdout, indent=2)
+    raise SystemExit(0)
 req_path = next(a for a in sys.argv[1:] if not a.startswith("-") and a.endswith(".json"))
 base = os.path.dirname(os.path.abspath(req_path))
 req = json.load(open(req_path))
@@ -58,6 +72,7 @@ if "--submit-only" in sys.argv[1:]:
         json.dump({"schema_version": 1, "job_id": "klt-par-stub"}, fh)
     json.dump({"schema_version": 1, "status": "submitted", "job_id": "klt-par-stub",
                "target_stage": stage, "launched_at": "2026-12-23T00:00:00Z",
+               "request_sha256": "ab" * 32,
                "manifest_path": manifest}, sys.stdout, indent=2)
     raise SystemExit(0)
 resp = {
@@ -182,16 +197,21 @@ def _pnr_repo(tmp_path, *, probe_rc=0, fresh_rc=0):
 
 
 def _pnr_run(repo, tmp_path, *args, response_patch=None, python_log=None,
-             fleet_external=False):
+             fleet_external=False, extra_env=None):
     """Run the real run.sh from OUTSIDE the repo root, as an operator would.
 
     `response_patch` is merged over the klt stub's answer (a refusal case);
     `python_log` names a file that receives one line per real Python
     invocation run.sh makes; `fleet_external` makes a full route answer the
     way a fleet runner does (paths `external`, artifacts under the install
-    directory).
+    directory); `extra_env` is added last (the ROUTE_* knobs, the stub's
+    job state). The ROUTE_* knobs of the calling shell never leak in.
     """
     env = dict(os.environ, STUB_LOG=str(tmp_path / "calls.log"), STUB_REPO=str(repo))
+    for knob in ("ROUTE_JOB_ID", "ROUTE_REQUEST_SHA256", "ROUTE_IMAGE_PROFILE",
+                 "ROUTE_JOB_TIMEOUT_S", "CAPACITY_WAIT_S"):
+        env.pop(knob, None)
+    env.update(extra_env or {})
     if response_patch is not None:
         env["STUB_RESPONSE_PATCH"] = json.dumps(response_patch)
     if python_log is not None:
@@ -347,6 +367,8 @@ def test_full_route_refuses_without_single_unit_batch(tmp_path):
     assert "--local-full-route" in done.stderr, "the refusal names the opt-in"
     assert "0.10.1 or later" in done.stderr, "and the pin that ends it"
     assert "klayout-tools#5799" in done.stderr
+    assert "heavylong" in done.stderr, "the profile the probe asked about"
+    assert "0.10.16 or later" in done.stderr and "klayout-tools#11988" in done.stderr
     assert not [l for l in _pnr_log(tmp_path) if l.startswith("klt ")], \
         "no local route call, no batch dispatch"
     assert not _pnr_out(repo, "pnr.json").exists(), "no record evidence either"
@@ -366,8 +388,9 @@ def test_full_route_batches_once_the_pin_supports_it(tmp_path):
         "a full fleet is waited for, not reported as a failure"
     req = json.loads(_batch_request(repo).read_text())
     assert req["target_stage"] == "route"
-    assert req["batch"]["job_timeout_s"] == 6900, \
-        "under the heavy profile's 7200 s ceiling, so klt's own timeout fires first"
+    assert req["batch"] == {"image_profile": "heavylong", "job_timeout_s": 28500}, \
+        "the long profile by name (klt's default is the 7200 s heavy one), and a " \
+        "timeout under its 28800 s ceiling, so klt's own limit fires first"
     # the batch backend uploads the request's directory and refuses a netlist
     # outside it: the derived request sits beside the committed netlist and
     # names that file
@@ -413,6 +436,8 @@ def test_submit_only_launches_and_attach_collects(tmp_path):
     done = _pnr_run(repo, tmp_path, "--record", "--submit-only")
     assert done.returncode == 0, done.stderr
     assert "job klt-par-stub" in done.stdout
+    assert f"ROUTE_JOB_ID=klt-par-stub ROUTE_REQUEST_SHA256={'ab' * 32}" in done.stdout, \
+        "the two values another checkout needs to collect this job"
     klt_line = next(l for l in _pnr_log(tmp_path) if l.startswith("klt "))
     assert "--backend batch --submit-only --wait-for-capacity 600" in klt_line
     assert _batch_manifest(repo).exists()
@@ -444,6 +469,140 @@ def test_attach_without_a_submitted_job_is_a_usage_error(tmp_path):
     assert done.returncode != 0
     assert "--record --submit-only" in done.stderr
     assert _pnr_log(tmp_path) == [], "refused before the guard runs"
+
+
+def test_the_batch_profile_and_timeout_are_overridable_together(tmp_path):
+    """The shorter profile stays reachable for a run that fits it: both knobs
+    are the environment's, and the derived request carries exactly them."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    done = _pnr_run(repo, tmp_path, "--record", extra_env={
+        "ROUTE_IMAGE_PROFILE": "heavy", "ROUTE_JOB_TIMEOUT_S": "6900"})
+    assert done.returncode == 0, done.stderr
+    req = json.loads(_batch_request(repo).read_text())
+    assert req["batch"] == {"image_profile": "heavy", "job_timeout_s": 6900}
+
+
+def test_status_reads_the_submitted_job_and_nothing_else(tmp_path):
+    """--status is one status read of the job the manifest records: no
+    freshness guard (no synthesis), no launch, nothing collected or staged,
+    and the fleet's bucket stays out of what it prints."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    assert _pnr_run(repo, tmp_path, "--record", "--submit-only").returncode == 0
+    (tmp_path / "calls.log").unlink()
+    done = _pnr_run(repo, tmp_path, "--status")
+    assert done.returncode == 0, done.stderr
+    log = _pnr_log(tmp_path)
+    assert len(log) == 1 and "--backend batch --job-status klt-par-stub" in log[0], log
+    assert " layout/place-and-route.json " in log[0], "the committed request, no derived one"
+    assert "state: running" in done.stdout and "terminal: False" in done.stdout
+    assert "Do not submit another" in done.stdout
+    assert "stub-bucket" not in done.stdout + done.stderr
+    assert not (repo / "layout/crypto_rot_top.gds").exists()
+    assert not _pnr_out(repo, "pnr.json").exists()
+
+    done = _pnr_run(repo, tmp_path, "--status", extra_env={"STUB_JOB_STATE": "done"})
+    assert done.returncode == 0, done.stderr
+    assert "terminal: True" in done.stdout and "--record --attach" in done.stdout
+
+
+def test_status_takes_a_job_id_when_this_checkout_submitted_none(tmp_path):
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    done = _pnr_run(repo, tmp_path, "--status")
+    assert done.returncode != 0
+    assert "ROUTE_JOB_ID" in done.stderr and "--record --submit-only" in done.stderr
+    assert _pnr_log(tmp_path) == [], "nothing to ask the fleet about"
+
+    done = _pnr_run(repo, tmp_path, "--status", extra_env={"ROUTE_JOB_ID": "klt-par-far"})
+    assert done.returncode == 0, done.stderr
+    assert "--job-status klt-par-far" in _pnr_log(tmp_path)[0]
+    assert not _batch_manifest(repo).exists(), "a status read writes no manifest"
+
+
+def test_status_combines_with_no_other_mode(tmp_path):
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    for extra in ("--record", "--through-cts", "--attach"):
+        done = _pnr_run(repo, tmp_path, "--status", extra)
+        assert done.returncode == 2, extra
+        assert "--status" in done.stderr
+    assert _pnr_log(tmp_path) == []
+
+
+def test_attach_collects_a_job_submitted_from_another_checkout(tmp_path):
+    """The route outlives the session that launched it, and the manifest
+    --attach needs is gitignored scratch of that session's checkout. With
+    the job id and the request digest the submit printed, a checkout that
+    has no manifest rebuilds one -- the bucket, region and jobs prefix from
+    the job's own status read, the digest exactly as given -- and then
+    collects as usual."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    handle = {"ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32}
+    done = _pnr_run(repo, tmp_path, "--record", "--attach", extra_env=handle)
+    assert done.returncode == 0, done.stderr
+    manifest = json.loads(_batch_manifest(repo).read_text())
+    assert manifest == {
+        "schema_version": 1, "job_id": "klt-par-far",
+        "bucket": "stub-bucket", "region": "stub-region-1", "jobs_prefix": "stub/jobs",
+        "request": "route-batch-request.json", "request_sha256": "cd" * 32,
+        "image_profile": "heavylong", "job_timeout_s": 28500.0,
+        "hdl_toplevel": "crypto_rot_top", "target_stage": "route",
+    }
+    log = _pnr_log(tmp_path)
+    assert "--job-status klt-par-far" in log[0], "the status read comes first"
+    assert log[1] == "freshness-guard-ran", "and before any synthesis is spent"
+    assert f"--backend batch --attach {_batch_manifest(repo)}" in log[2]
+    assert (repo / "layout/crypto_rot_top.gds").exists()
+    assert "stub-bucket" not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("handle, needle", [
+    ({"ROUTE_JOB_ID": "klt-par-far"}, "ROUTE_REQUEST_SHA256"),
+    ({"ROUTE_REQUEST_SHA256": "cd" * 32}, "ROUTE_JOB_ID"),
+])
+def test_attach_needs_both_halves_of_the_handle(tmp_path, handle, needle):
+    """Half a handle is a usage error: the digest is what lets klt refuse a
+    job that routed another request, so it is never made up here."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    done = _pnr_run(repo, tmp_path, "--record", "--attach", extra_env=handle)
+    assert done.returncode != 0
+    assert needle in done.stderr
+    assert _pnr_log(tmp_path) == [], "no status read, no guard"
+    assert not _batch_manifest(repo).exists()
+
+
+def test_attach_refuses_a_malformed_digest_or_an_unknown_job(tmp_path):
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    done = _pnr_run(repo, tmp_path, "--record", "--attach", extra_env={
+        "ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "not-a-digest"})
+    assert done.returncode != 0 and "64 hex digits" in done.stderr
+    assert not _batch_manifest(repo).exists()
+
+    done = _pnr_run(repo, tmp_path, "--record", "--attach", extra_env={
+        "ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32,
+        "STUB_JOB_STATE": "pending"})
+    assert done.returncode != 0 and "does not know a job klt-par-far" in done.stderr
+    assert not _batch_manifest(repo).exists()
+    assert "freshness-guard-ran" not in _pnr_log(tmp_path)
+
+
+def test_a_named_job_is_never_mixed_with_this_checkouts_own(tmp_path):
+    """With a manifest on record, ROUTE_JOB_ID naming a different job is
+    refused on every path that would act on one of the two; naming a job at
+    all refuses a new launch."""
+    repo = _pnr_repo(tmp_path, probe_rc=0)
+    done = _pnr_run(repo, tmp_path, "--record", "--submit-only",
+                    extra_env={"ROUTE_JOB_ID": "klt-par-far"})
+    assert done.returncode != 0 and "--record --attach" in done.stderr
+    assert _pnr_log(tmp_path) == [], "no second job beside the named one"
+
+    assert _pnr_run(repo, tmp_path, "--record", "--submit-only").returncode == 0
+    (tmp_path / "calls.log").unlink()
+    for mode in (("--status",), ("--record", "--attach")):
+        done = _pnr_run(repo, tmp_path, *mode, extra_env={
+            "ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32})
+        assert done.returncode != 0, mode
+        assert "klt-par-far" in done.stderr and "klt-par-stub" in done.stderr
+    assert _pnr_log(tmp_path) == []
+    assert json.loads(_batch_manifest(repo).read_text())["job_id"] == "klt-par-stub"
 
 
 def test_local_modes_bound_their_threads_and_the_fleet_does_not(tmp_path):
