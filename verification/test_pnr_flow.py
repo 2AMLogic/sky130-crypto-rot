@@ -425,6 +425,10 @@ def test_a_fleet_report_with_external_paths_stages_from_the_install_dir(tmp_path
         assert f"{field}: external in the fleet report" in done.stdout
 
 
+_BATCH_LAUNCHES = (("--record",), ("--record", "--submit-only"))
+_FAR_JOB = {"ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32}
+
+
 def test_submit_only_launches_and_attach_collects(tmp_path):
     """The full-route contract split across sessions: --submit-only launches
     the job, records its manifest and stages and records nothing; a second
@@ -445,9 +449,10 @@ def test_submit_only_launches_and_attach_collects(tmp_path):
     assert not _pnr_out(repo, "pnr.json").exists()
 
     (tmp_path / "calls.log").unlink(missing_ok=True)
-    done = _pnr_run(repo, tmp_path, "--record", "--submit-only")
-    assert done.returncode != 0
-    assert "already on record" in done.stderr
+    for mode in _BATCH_LAUNCHES:
+        done = _pnr_run(repo, tmp_path, *mode)
+        assert done.returncode != 0, mode
+        assert "already on record" in done.stderr
     assert _pnr_log(tmp_path) == [], "refused before the guard spends any synthesis"
 
     (tmp_path / "calls.log").unlink(missing_ok=True)
@@ -535,8 +540,7 @@ def test_attach_collects_a_job_submitted_from_another_checkout(tmp_path):
     the job's own status read, the digest exactly as given -- and then
     collects as usual."""
     repo = _pnr_repo(tmp_path, probe_rc=0)
-    handle = {"ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32}
-    done = _pnr_run(repo, tmp_path, "--record", "--attach", extra_env=handle)
+    done = _pnr_run(repo, tmp_path, "--record", "--attach", extra_env=_FAR_JOB)
     assert done.returncode == 0, done.stderr
     manifest = json.loads(_batch_manifest(repo).read_text())
     assert manifest == {
@@ -584,21 +588,25 @@ def test_attach_refuses_a_malformed_digest_or_an_unknown_job(tmp_path):
     assert "freshness-guard-ran" not in _pnr_log(tmp_path)
 
 
-def test_a_named_job_is_never_mixed_with_this_checkouts_own(tmp_path):
-    """With a manifest on record, ROUTE_JOB_ID naming a different job is
-    refused on every path that would act on one of the two; naming a job at
-    all refuses a new launch."""
-    repo = _pnr_repo(tmp_path, probe_rc=0)
-    done = _pnr_run(repo, tmp_path, "--record", "--submit-only",
-                    extra_env={"ROUTE_JOB_ID": "klt-par-far"})
-    assert done.returncode != 0 and "--record --attach" in done.stderr
-    assert _pnr_log(tmp_path) == [], "no second job beside the named one"
+@pytest.mark.parametrize("mode", _BATCH_LAUNCHES, ids=["blocking", "submit-only"])
+@pytest.mark.parametrize("handle", [{"ROUTE_JOB_ID": "klt-par-far"}, _FAR_JOB],
+                         ids=["id-only", "id-and-digest"])
+def test_a_named_job_prevents_a_second_batch_launch(tmp_path, mode, handle):
+    """Forgetting --attach must never start another job, even in a fresh checkout."""
+    repo = _pnr_repo(tmp_path)
+    done = _pnr_run(repo, tmp_path, *mode, extra_env=handle)
+    assert done.returncode != 0
+    assert "ROUTE_JOB_ID" in done.stderr and "--record --attach" in done.stderr
+    assert _pnr_log(tmp_path) == [], "no synthesis or fleet dispatch"
 
+
+def test_a_named_job_is_never_mixed_with_this_checkouts_own(tmp_path):
+    """Status and attach refuse a job id that conflicts with the manifest."""
+    repo = _pnr_repo(tmp_path)
     assert _pnr_run(repo, tmp_path, "--record", "--submit-only").returncode == 0
     (tmp_path / "calls.log").unlink()
     for mode in (("--status",), ("--record", "--attach")):
-        done = _pnr_run(repo, tmp_path, *mode, extra_env={
-            "ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32})
+        done = _pnr_run(repo, tmp_path, *mode, extra_env=_FAR_JOB)
         assert done.returncode != 0, mode
         assert "klt-par-far" in done.stderr and "klt-par-stub" in done.stderr
     assert _pnr_log(tmp_path) == []
@@ -608,11 +616,11 @@ def test_a_named_job_is_never_mixed_with_this_checkouts_own(tmp_path):
 def test_local_modes_bound_their_threads_and_the_fleet_does_not(tmp_path):
     """The committed request asks for every vCPU ("max"), right for a fleet
     worker and wrong for a shared host: both local modes override it with
-    the driver's LOCAL_THREADS (default 2)."""
+    the driver's LOCAL_THREADS (default 2) and can run with a fleet job named."""
     repo = _pnr_repo(tmp_path, probe_rc=0)
     for mode in (("--through-cts",), ("--record", "--local-full-route")):
         (tmp_path / "calls.log").unlink(missing_ok=True)
-        done = _pnr_run(repo, tmp_path, *mode)
+        done = _pnr_run(repo, tmp_path, *mode, extra_env=_FAR_JOB)
         assert done.returncode == 0, done.stderr
         klt_line = next(l for l in _pnr_log(tmp_path) if l.startswith("klt "))
         assert "--backend local --threads 2" in klt_line, mode
@@ -807,9 +815,6 @@ def test_a_missing_routed_artifact_stages_none_of_the_four_outputs(
     assert done.stderr.splitlines()[-1] == diagnostic
     staged = [name for name in _STAGED_OUTPUTS if (repo / "layout" / name).exists()]
     assert staged == [], f"a refused route stages nothing, not {staged}"
-
-
-_FAR_JOB = {"ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32}
 
 
 @pytest.mark.parametrize("mode, handle", [

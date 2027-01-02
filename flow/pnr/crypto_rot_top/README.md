@@ -63,9 +63,10 @@ batch the mode refuses and names the gap — no local route starts by default;
 
 `--submit-only` / `--attach` split the same contract across sessions, for a
 route that can outlive the one that launched it: the manifest klt writes
-under `.klt/place-and-route/` is the only state the two share. A second
-`--submit-only` is refused while that manifest stands (its job may still
-hold a fleet slot). `--status` reads the submitted job's state once (`klt
+under `.klt/place-and-route/` is the only state the two share. While that
+manifest exists or `ROUTE_JOB_ID` is set, the driver refuses both new fleet
+launches (`--record` and `--record --submit-only`). The submitted job may
+still hold a fleet slot. `--status` reads the submitted job's state once (`klt
 place-and-route --job-status`): no freshness guard, no launch, nothing
 collected. Use it before `--attach`, which waits for a job that is still
 running.

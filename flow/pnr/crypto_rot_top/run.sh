@@ -490,6 +490,16 @@ PY
 fi
 
 if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 0 ]; then
+  # Both bare --record and --record --submit-only launch a fleet job.
+  # A job named here or saved in this checkout may still hold a fleet slot.
+  if [ "${ATTACH}" = 0 ]; then
+    if [ -n "${ROUTE_JOB_ID}" ]; then
+      fail "ROUTE_JOB_ID names a submitted job (${ROUTE_JOB_ID}): collect it with --record --attach, or unset it to launch a new one"
+    elif [ -f "${REPO_ROOT}/${BATCH_MANIFEST}" ]; then
+      fail "a submitted job is already on record (${BATCH_MANIFEST}): collect it with --record --attach, or delete that manifest once its job is done"
+    fi
+  fi
+
   # Every batch path (blocking, --submit-only, --attach) is the full-route
   # contract. The capability refusal comes BEFORE the freshness guard:
   # refusing is a usage decision, not a run, and must not spend two minutes
@@ -513,14 +523,6 @@ if [ "${ATTACH}" = 1 ]; then
   else
     fail "no --submit-only manifest at ${BATCH_MANIFEST}; launch first: ./flow/pnr/crypto_rot_top/run.sh --record --submit-only -- or, for a job submitted from another checkout, set ROUTE_JOB_ID and ROUTE_REQUEST_SHA256 to the two values its --submit-only printed"
   fi
-elif [ "${SUBMIT_ONLY}" = 1 ] && [ -n "${ROUTE_JOB_ID}" ]; then
-  # ROUTE_JOB_ID names a job that is already out there; launching a second
-  # one beside it is never what was meant.
-  fail "ROUTE_JOB_ID names a submitted job (${ROUTE_JOB_ID}): collect it with --record --attach, or unset it to launch a new one"
-elif [ "${SUBMIT_ONLY}" = 1 ] && [ -f "${REPO_ROOT}/${BATCH_MANIFEST}" ]; then
-  # A second launch would overwrite the manifest of a job that may still be
-  # running, leaving it to hold a fleet slot nobody collects.
-  fail "a submitted job is already on record (${BATCH_MANIFEST}): collect it with --record --attach, or delete that manifest once its job is done"
 fi
 
 # The modes share one guard, dispatch and response check (issue #424: each
