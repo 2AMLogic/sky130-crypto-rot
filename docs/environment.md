@@ -72,7 +72,7 @@ stops with a pointer.
 | `sky130A` PDK | `open_pdks` commit `f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, library `sky130_fd_sc_hd` | `pip install ciel==2.6.1`, then `ciel enable --pdk-root ~/.ciel --pdk-family sky130 -l sky130_fd_pr -l sky130_fd_sc_hd f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`; fails if the tree's `SOURCES` names another revision |
 | `ciel` | 2.6.1 | `pip install ciel==2.6.1` into `.venv` |
 | `cocotb` | 2.1.0 | `pip install cocotb==2.1.0` into `.venv` |
-| Python | <= 3.13 (cocotb 2.x refuses to build on 3.14+) | `scripts/setup-env.sh` picks the newest of `python3.13` ... `python3.10`, `python3` on `$PATH` |
+| Python | 3.11 to 3.13 (cocotb 2.x refuses to build on 3.14+; klayout-tools 0.10.16 and later need 3.11 or later) | `scripts/setup-env.sh` picks the newest of `python3.13` ... `python3.11`, `python3` on `$PATH` |
 
 `scripts/setup-env.sh`'s pin block and this table must change together.
 `verification/check_pins.py` (run by `npm run lint`) fails when a value in the
@@ -134,11 +134,20 @@ out of scope (#50).
   netlist, `synthesize-envelope.json` and `flow-log.ys` were regenerated
   under 0.10.18, and `check-fresh.sh` passes: a second clean run is
   byte-identical. The liberty deck hash the response records is unchanged.
-- Records that name the 0.10.9 netlist (`51ec42d28a68`) are append-only
-  evidence about that artifact and are not regenerated here. Until they are
-  re-run, the netlist-level proofs (P-2, P-10, P-12, P-14), the P-13
-  equivalence comparison and the whole-block pre-layout timing record do
-  **not** cover the committed netlist.
+- Records that name the 0.10.9 netlist (`51ec42d28a68`) or an earlier one
+  are append-only evidence about that artifact and are not regenerated here.
+  P-2, P-12, P-14 and the P-10 clear-term check were re-run on the committed
+  netlist on 2027-01-02
+  (`verification/records/crypto-rot-top-netlist-formal/records/20270102-001640-dc6a1de.md`).
+  The P-10 netlist proof (`zeroize-formal`), the P-13 equivalence comparison
+  (`netlist-equiv`), `root-withdrawal-formal` and the whole-block pre-layout
+  timing record were not, and do **not** cover the committed netlist until
+  they are (#515).
+- 0.10.16 and later need Python 3.11 or later, where 0.10.9 still installed
+  on 3.10. `scripts/setup-env.sh` no longer accepts a 3.10 interpreter, and
+  the `signoff` workflow, the one job that still used 3.10, moved to 3.13
+  like every `ci.yml` job. On 3.10 that job failed at `pip install` with no
+  matching release of the pin.
 
 ## klt re-pin (2026-12-23)
 

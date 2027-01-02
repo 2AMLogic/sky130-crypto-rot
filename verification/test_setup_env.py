@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -231,3 +232,60 @@ def test_netlist_freshness_job_keeps_the_full_provisioner():
     freshness = _job("netlist-freshness")
     assert "actions/cache@v4" in freshness
     assert re.search(r"^\s*run: \./scripts/setup-env\.sh\s*$", freshness, re.M)
+
+
+PYTHON_VERSION = re.compile(r'^\s*python-version:\s*"([0-9.]+)"\s*$', re.M)
+
+
+def _select_interpreter(tmp_path: Path, version: str):
+    """Run setup-env.sh's interpreter choice alone, with one fake `python3`
+    that reports `version` as the only interpreter on PATH."""
+    text = SCRIPT.read_text()
+    start = text.index('PYTHON_BIN=""\n')
+    end = text.index("\n", text.index('echo "python3: ', start)) + 1
+    (tmp_path / "select.sh").write_text(text[start:end])
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "python3"
+    fake.write_text(f'#!/bin/sh\nif [ "$1" = --version ]; then echo "Python {version}.0"; '
+                    f'else echo "{version}"; fi\n')
+    fake.chmod(0o755)
+    return subprocess.run(
+        [shutil.which("bash"), str(tmp_path / "select.sh")],
+        env={"PATH": str(bin_dir), "COCOTB_VERSION": "C", "KLT_VERSION": "K"},
+        capture_output=True, text=True,
+    )
+
+
+@pytest.mark.parametrize("version, accepted", [
+    ("3.10", False), ("3.11", True), ("3.13", True), ("3.14", False), ("unknown", False),
+])
+def test_the_interpreter_choice_is_bounded_by_both_pins(tmp_path, version, accepted):
+    """cocotb refuses to build above 3.13 and the pinned klayout-tools needs
+    3.11 or later. An interpreter outside that range is refused here, with
+    both reasons, rather than by pip in the next step."""
+    proc = _select_interpreter(tmp_path, version)
+    assert proc.stderr == ""
+    if accepted:
+        assert proc.returncode == 0, proc.stdout
+        assert proc.stdout.startswith(f"python3: Python {version}.0 (")
+    else:
+        assert proc.returncode == 1, proc.stdout
+        assert proc.stdout.startswith("FATAL: no Python 3.11 to 3.13 interpreter found")
+        assert "klayout-tools K" in proc.stdout and "cocotb C" in proc.stdout
+
+
+@pytest.mark.parametrize("workflow", ["ci.yml", "signoff.yml"])
+def test_every_workflow_interpreter_is_one_the_provisioner_accepts(tmp_path, workflow):
+    """A job that installs the pinned klt on an interpreter the pin no longer
+    supports fails at `pip install`, before any check runs: the signoff job
+    did on Python 3.10 once the pin needed 3.11. Every interpreter a
+    workflow names is one setup-env.sh's own choice accepts."""
+    text = (REPO / ".github" / "workflows" / workflow).read_text()
+    versions = sorted(set(PYTHON_VERSION.findall(text)))
+    assert versions, f"{workflow} names no python-version"
+    for index, version in enumerate(versions):
+        scratch = tmp_path / str(index)
+        scratch.mkdir()
+        proc = _select_interpreter(scratch, version)
+        assert proc.returncode == 0, f"{workflow} uses Python {version}: {proc.stdout}"

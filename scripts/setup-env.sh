@@ -115,9 +115,11 @@ echo "== 1/4 python venv =="
 # cocotb 2.x refuses to build on Python > 3.13 with a
 # RuntimeError, not a graceful skip -- pick a compatible interpreter up
 # front so that failure surfaces here, as an actionable message, rather
-# than as a pip build-backend traceback in step 2.
+# than as a pip build-backend traceback in step 2. The lower bound is
+# klayout-tools': 0.10.16 and later need Python 3.11 or later, and pip
+# answers an older interpreter with "No matching distribution found".
 PYTHON_BIN=""
-for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+for candidate in python3.13 python3.12 python3.11 python3; do
   found="$(command -v "${candidate}" || true)"
   if [ -z "${found}" ]; then
     continue
@@ -125,22 +127,24 @@ for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
   ver="$("${found}" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null)"
   major="${ver%%.*}"
   minor="${ver##*.}"
-  if [ "${major}" = "3" ] && [ "${minor}" -le 13 ] 2>/dev/null; then
+  if [ "${major}" = "3" ] && [ "${minor}" -ge 11 ] 2>/dev/null \
+      && [ "${minor}" -le 13 ] 2>/dev/null; then
     PYTHON_BIN="${found}"
     break
   fi
 done
 
 if [ -z "${PYTHON_BIN}" ]; then
-  echo "FATAL: no Python <= 3.13 interpreter found on \$PATH."
+  echo "FATAL: no Python 3.11 to 3.13 interpreter found on \$PATH."
   echo "  cocotb ${COCOTB_VERSION} (pinned here)"
-  echo "  refuses to build on Python 3.14+."
+  echo "  refuses to build on Python 3.14+, and klayout-tools ${KLT_VERSION}"
+  echo "  (pinned here) needs Python 3.11 or later."
   echo "  -> install a compatible interpreter, e.g.:"
   echo "       brew install python@3.13   (macOS/Homebrew)"
   echo "       uv python install 3.13     (if 'uv' is available)"
   echo "       apt-get install python3.13 (Debian/Ubuntu with deadsnakes/backports)"
   echo "     then re-run this script; it prefers python3.13 > 3.12 > 3.11 >"
-  echo "     3.10 > plain python3 automatically once one exists on \$PATH."
+  echo "     plain python3 automatically once one exists on \$PATH."
   exit 1
 fi
 echo "python3: $(${PYTHON_BIN} --version 2>&1) (${PYTHON_BIN})"
