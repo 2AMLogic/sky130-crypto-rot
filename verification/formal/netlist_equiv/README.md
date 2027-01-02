@@ -2,23 +2,27 @@
 
 `klt equiv`, engine `yosys-sequential`, RTL as gold and
 `verification/rtl/crypto_rot_top/netlist/crypto_rot_top_synth.v` (pre-layout,
-hierarchical) as gate. One proof per invocation:
+hierarchical) as gate. The [latest record](../../records/netlist-equiv/records/20270102-041254-fc9524b.md)
+covers all eight scopes on netlist `60a1083eaef9`. Select the pinned client
+explicitly because the driver defaults to klt 0.10.15. These examples use
+native Yosys on `PATH` for the comparison.
 
 ```sh
-PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_core
-PDK_ROOT=$HOME/.ciel python3 verification/formal/netlist_equiv/prove.py sha256_core --control
+export PDK_ROOT="${PDK_ROOT:-$HOME/.ciel}" KLT="$PWD/.venv/bin/klt"
+.venv/bin/python verification/formal/netlist_equiv/prove.py trng_if --induction-depth 2 --timeout-s 1800
+.venv/bin/python verification/formal/netlist_equiv/prove.py trng_if --control --induction-depth 2 --timeout-s 1800
 ```
 
-| Proof | Gold | Gate | What it covers or assumes | Recorded outcome (netlist) |
+| Proof | Gold | Gate | What it covers or assumes | Outcome on `60a1083eaef9` |
 | --- | --- | --- | --- | --- |
-| `sha256_core` | `rtl/sha256/sha256_core.v` | module `sha256_core` | the module | inconclusive (`089296e5`) |
-| `aes_core` | `rtl/aes/aes_core.v` | module `aes_core` | the module | inconclusive (`089296e5`) |
-| `keyladder` | `keyladder.v`, `hmac_sha256.v`, `sha256_core.v` | module `keyladder` with its submodules | nothing cut: includes `hmac_sha256` and `sha256_core` as instantiated | inconclusive (`089296e5`) |
-| `bus_logic` | `rtl/crypto_rot_top.v` | module `crypto_rot_top` | `u_aes`, `u_hmac`, `u_kdf`, `u_drbg` cut with `opaque_cut`: the same module is **assumed** on both sides | inconclusive (`089296e5`) |
-| `hmac_sha256` | `hmac_sha256.v`, `sha256_core.v` | module `hmac_sha256` with `sha256_core` | nothing cut | inconclusive (`51ec42d2`) |
-| `ctr_drbg` | `rtl/drbg/ctr_drbg.v` | specialized `ctr_drbg` | the module; the AES engine is outside it, its signals are ports | inconclusive (`51ec42d2`) |
-| `trng_if` | `rtl/trng_if/trng_if.v` | specialized `trng_if` | the module | equivalent (`51ec42d2`); control inconclusive |
-| `drbg_top` | `drbg_top.v`, `ctr_drbg.v`, `trng_if.v`, `aes_core.v` | specialized `drbg_top` with its submodules | nothing cut | inconclusive (`51ec42d2`) |
+| `sha256_core` | `rtl/sha256/sha256_core.v` | module `sha256_core` | the module | inconclusive (stage 1 timeout) |
+| `aes_core` | `rtl/aes/aes_core.v` | module `aes_core` | the module | inconclusive (128 cells unproven) |
+| `keyladder` | `keyladder.v`, `hmac_sha256.v`, `sha256_core.v` | module `keyladder` with its submodules | includes `hmac_sha256` and `sha256_core` as instantiated | inconclusive (stage 1 timeout) |
+| `bus_logic` | `rtl/crypto_rot_top.v` | module `crypto_rot_top` | requested `opaque_cut` for `u_aes`, `u_hmac`, `u_kdf` and `u_drbg`, assuming identical modules on both sides | inconclusive (cut refused at `u_aes`) |
+| `hmac_sha256` | `hmac_sha256.v`, `sha256_core.v` | module `hmac_sha256` with `sha256_core` | nothing cut | inconclusive (stage 1 timeout) |
+| `ctr_drbg` | `rtl/drbg/ctr_drbg.v` | specialized `ctr_drbg` | the module with external AES signals at its ports | inconclusive (395 cells unproven) |
+| `trng_if` | `rtl/trng_if/trng_if.v` | specialized `trng_if` | the module | equivalent (control inconclusive) |
+| `drbg_top` | `drbg_top.v`, `ctr_drbg.v`, `trng_if.v`, `aes_core.v` | specialized `drbg_top` with its submodules | nothing cut | inconclusive (stage 1 timeout) |
 
 For `bus_logic` the gate file is the `crypto_rot_top` module alone, with the
 `drbg_top` instance's synthesis-generated module name respelled as
@@ -61,7 +65,6 @@ records the inputs captured before launch (`input_hash_source`). A cut `klt`
 refuses as unsupported is `inconclusive`; any other run without a report is
 `error` and exits 1. `verification/test_netlist_equiv_prove.py` covers these.
 
-Verdicts are recorded under `verification/records/netlist-equiv/`. The outcomes
-in the table are those of record `20261231-094301-d4c1b79`; the routed netlist
-comparison is outstanding. Nothing
-here is a security or side-channel claim.
+The record gives the per-scope diagnostics and reproduction commands. P-13
+remains open. The routed netlist comparison is outstanding. Nothing here
+is a security or side-channel claim.
