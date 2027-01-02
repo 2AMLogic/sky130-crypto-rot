@@ -1,7 +1,7 @@
 """Tests for verification/formal/netlist_equiv/prove.py, the P-13 driver.
 
-klt is replaced by a fake, so no proof runs here. The one test that needs the
-real naming of a specialized module is skipped where yosys is not installed.
+klt is replaced by a fake, so no proof runs here. Tests that elaborate RTL
+to check specialization names and parameter values skip when yosys is absent.
 """
 
 import hashlib
@@ -153,6 +153,26 @@ def test_yosys_name_tells_the_parameters_apart(tmp_path):
     assert prove.drbg_paramod(PARAMS, tmp_path) == _netlist_paramod()
     other = PARAMS[:2] + [("RESEED_INTERVAL", "65537")]
     assert prove.drbg_paramod(other, tmp_path) != _netlist_paramod()
+
+
+@pytest.mark.parametrize("mount", [None, "/src=/src"])
+def test_elaboration_paths_follow_the_yowasp_mounts(monkeypatch, tmp_path, mount):
+    """Relative under YoWASP's default mounts, absolute under explicit ones."""
+    if mount is None:
+        monkeypatch.delenv("YOWASP_MOUNT", raising=False)
+    else:
+        monkeypatch.setenv("YOWASP_MOUNT", mount)
+    paths = []
+
+    def fake(cmd, *args, **kwargs):
+        paths.extend(re.findall(r'"([^"]+)"', cmd[-1]))
+        Path(paths[-1]).write_text('{"modules": {}}')
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(prove.subprocess, "run", fake)
+    assert prove.elaborate("wrapper", tmp_path, "module wrapper; endmodule\n") == {}
+    assert len(paths) == len(prove.SPECIALIZED) + 2  # RTL, wrapper, JSON output
+    assert {os.path.isabs(p) for p in paths} == {mount is not None}
 
 
 RST_N = {"input": "rst_n", "active_level": 0}
