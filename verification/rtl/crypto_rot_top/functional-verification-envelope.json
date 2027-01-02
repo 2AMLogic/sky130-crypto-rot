@@ -1,10 +1,10 @@
 {
   "schema": "sky130-crypto-rot.fv-report-envelope/1",
   "report": "functional-verification-report.json",
-  "report_sha256": "sha256:801ab43f474bc69984236c2dfe5386a997adfd78f1d5419e0cc09d7199b4e5dd",
-  "raw_report_sha256": "sha256:801ab43f474bc69984236c2dfe5386a997adfd78f1d5419e0cc09d7199b4e5dd",
+  "report_sha256": "sha256:5ae2af51c2dd87efe02532859897f992ea01ba404dd7c1e2fa6967d4d6ab06f5",
+  "raw_report_sha256": "sha256:5ae2af51c2dd87efe02532859897f992ea01ba404dd7c1e2fa6967d4d6ab06f5",
   "normalized_fields": [],
-  "klt_version": "0.10.9",
+  "klt_version": "0.10.18",
   "engine_version": "13.0",
   "cocotb_version": "2.1.0",
   "inputs": [

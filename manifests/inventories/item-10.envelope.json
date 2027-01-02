@@ -38,7 +38,7 @@
         "role": "hygiene",
         "path": "README.md",
         "passed": true,
-        "content_hash": "sha256:71b373be6602a864b1bd3daaf6ca7c37e07a2d92c11e3ca0645d62acecb83532"
+        "content_hash": "sha256:adf4a8f65330206a127308eca513b3536d0b5afc708bd6991aa8d87b0bbed768"
       },
       {
         "check": "command",
@@ -86,9 +86,9 @@
     "description": "T1 item 10 (repo hygiene): README, LICENSE and both CI workflows exist, and the commands CI/ci.yml runs exit 0. Format and known-answer correctness only; no security claim."
   },
   "provenance": {
-    "klt_version": "0.10.9",
-    "klt_git_commit": "af4268097dde4c1abbd3bc862dd3fa95b6c5e952",
-    "klt_reinstall_spec": "klayout-tools==0.10.9",
+    "klt_version": "0.10.18",
+    "klt_git_commit": "1878a840167d2727683d3b3834e67fe2f7e2b288",
+    "klt_reinstall_spec": "klayout-tools==0.10.18",
     "klayout_version": "0.30.14",
     "pdk": null,
     "deck": null,

@@ -4,11 +4,11 @@
   "evidence": {
     "1": {
       "file": "manifests/inventories/item-1.envelope.json",
-      "content_hash": "sha256:ea1b3fb9c91a6664d5f7db03502c8f59be79ffd4b6ba5fd15a43756d5dfd346a"
+      "content_hash": "sha256:94ac06abc22bf8b74afa80272b14cfcca2ec12a755a983a2112ab0d3324a73b4"
     },
     "9": {
       "file": "manifests/inventories/item-9.envelope.json",
-      "content_hash": "sha256:621c939aab23d511fecb1b78b2289b9ede2d91e86ee80b5f70dbe08881c6343c"
+      "content_hash": "sha256:f3c9c4109ba2890ac97d2059c247fc4aaad5061a7ca7e40efa0e9c268b426c62"
     },
     "10": {
       "file": "manifests/inventories/item-10.envelope.json",

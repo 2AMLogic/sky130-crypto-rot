@@ -73,7 +73,17 @@ def test_cold_start_waits_for_both_groups(checkout: Path, failed: str) -> None:
 
 
 def test_attestation_timeout_stops_dispatch(checkout: Path) -> None:
-    """Once klt times out, only already-running benches can finish."""
+    """Once klt times out, nothing more is dispatched and the checkout is free.
+
+    The pinned klt runs a declared command in its own session and stops the
+    whole process group when the timeout fires (klayout-tools#11165; in this
+    repo's pin since 0.10.18). The two benches that were running are stopped
+    with the scheduler: they never complete (the file they wait for is not
+    written here), no control and no later bench is started, and the checkout
+    lock they held is released, so a retry runs at once. Under the previous
+    pin, 0.10.9, this test asserted the opposite: the running benches
+    outlived the scheduler's shell and held the lock until they finished.
+    """
     source = json.loads((ROOT / "manifests/inventories/item-9.json").read_text())
     pinned = source["pins"]["tools"]["klayout-tools"]
     local_klt = ROOT / ".venv/bin/klt"
@@ -108,19 +118,21 @@ def test_attestation_timeout_stops_dispatch(checkout: Path) -> None:
         assert cold_start["error"] == "timeout"
         assert sorted(original_log.read_text().splitlines()) == active
 
-        retry = run_scheduler(checkout, retry_env)
-        assert retry.returncode != 0 and "still running" in retry.stderr
-        assert not retry_log.exists()
+        # The active benches were stopped, not released: nothing wrote the
+        # file they wait for, and left alone they would hold the lock for
+        # 20 s. The only refusal a retry may meet is the lock of a bench that
+        # has been signalled and not yet exited.
+        deadline = time.monotonic() + 5
+        while True:
+            retry = run_scheduler(checkout, retry_env)
+            if retry.returncode == 0:
+                break
+            assert "still running" in retry.stderr and time.monotonic() < deadline, retry.stderr
+            time.sleep(0.05)
+        assert not release.exists()
     finally:
         release.touch()
 
-    # Retry as soon as the two active benches release the checkout.
-    deadline = time.monotonic() + 5
-    while True:
-        retry = run_scheduler(checkout, retry_env)
-        if retry.returncode == 0:
-            break
-        assert "still running" in retry.stderr and time.monotonic() < deadline, retry.stderr
-        time.sleep(0.05)
-    assert sorted(original_log.read_text().splitlines()) == active
+    assert sorted(original_log.read_text().splitlines()) == active, \
+        "the timed-out run dispatched nothing after the timeout"
     assert sorted(retry_log.read_text().splitlines()) == sorted(SHA_CALLS + REMAINING_CALLS)

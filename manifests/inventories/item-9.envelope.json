@@ -852,7 +852,7 @@
           "ciel": "2.6.1",
           "cocotb": "2.1.0",
           "icarus-verilog": "13.0",
-          "klayout-tools": "0.10.9",
+          "klayout-tools": "0.10.18",
           "yowasp-yosys": "0.68.0.0.post1208"
         }
       }
@@ -860,9 +860,9 @@
     "description": "T1 item 9 (testbenches shipped): the model KATs, the reuse check, the SHA-256, AES, DRBG, HMAC, key-ladder, crypto-rot-top and TRNG-interface RTL benches (whose negative controls are derived at run time by flow/common/core_flow.sh from the positive requests listed here, plus one define each, so no corrupted request is a file in the tree) and the RTL half of the P-7/P-8/P-9 formal run that back the results in verification/records/, and the one cold-start command that reproduces them. The per-task verdict of the formal run is made by verification/formal/make_record.py (its EXPECT table), so it is attested here beside run.sh: an edit to an EXPECT row changes whether the attested bench is reported as meeting its expectation, and the envelope must drift with it. Parts of three record sets are not covered and are named in scripts/cold-start-benches.sh: keyladder-formal (the FORMAL key-ladder bench, whose two bounded runs each budget 1500 s), the netlist half of drbg-trng-formal (./verification/formal/run.sh --netlist, the P-7/P-8/P-9 re-proof on the klt synthesize netlists, issue #177, whose six syntheses plus 1500 s per-task solver caps do not fit beside the rest), and smoke-synthesis-sim (retired; its bench is no longer in the tree), while independent-rerun (re-runs of the flows above) has no bench of its own. The cold-start command needs a GitHub credential: the TRNG-interface bench fetches the sibling's RTL at its pinned commit with `gh api`. This list covers the shared bench drivers under flow/common/, not only the per-core files: every verification/rtl/<core>/run.sh sources flow/common/core_flow.sh, so a change to it changes what the listed benches do and must change this attestation too. Correctness and format only; no security claim."
   },
   "provenance": {
-    "klt_version": "0.10.9",
-    "klt_git_commit": "af4268097dde4c1abbd3bc862dd3fa95b6c5e952",
-    "klt_reinstall_spec": "klayout-tools==0.10.9",
+    "klt_version": "0.10.18",
+    "klt_git_commit": "1878a840167d2727683d3b3834e67fe2f7e2b288",
+    "klt_reinstall_spec": "klayout-tools==0.10.18",
     "klayout_version": "0.30.14",
     "pdk": null,
     "deck": null,
@@ -871,7 +871,7 @@
         "path": "manifests/inventories/item-9.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:621c939aab23d511fecb1b78b2289b9ede2d91e86ee80b5f70dbe08881c6343c"
+      "content_hash": "sha256:f3c9c4109ba2890ac97d2059c247fc4aaad5061a7ca7e40efa0e9c268b426c62"
     }
   }
 }

@@ -293,6 +293,9 @@ PY
 # klt then resolves them from the PDK at --pdk-root, as for an older
 # manifest. The launch time is left out too: klt does not read it back, and
 # the status read states when the job started, not when it was launched.
+# This hand-writes a klt-owned file because klt has no attach-by-job-id;
+# 2AMLogic/klayout-tools#12597 asks for one, and this function goes when it
+# lands.
 _rebuild_manifest() {
   _job_status "${ROUTE_JOB_ID}" "${OUT}/job-status.json"
   python3 - "${OUT}/job-status.json" "${REPO_ROOT}/${BATCH_MANIFEST}" \

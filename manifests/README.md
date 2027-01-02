@@ -98,8 +98,10 @@ million-`a`), AES, DRBG, HMAC, key-ladder, crypto-rot-top and TRNG-interface RTL
 benches with their negative controls, and the P-7/P-8/P-9 formal run). The
 SHA-256 million-`a` bench overlaps the other cores. Its negative controls run
 after the main shell has collected the positive result. On an attestation
-timeout, dispatch stops and any benches already running hold the checkout lock
-until they exit. The script's header lists the records outside its coverage:
+timeout the pinned klt stops the script's whole process group
+(klayout-tools#11165, in the pin since 0.10.18): dispatch stops, the benches
+that were running are stopped with it, and the checkout lock they held is
+released. The script's header lists the records outside its coverage:
 
 - `keyladder-formal` — the formal key-ladder bench budgets 1500 seconds for
   each bounded P-1 run. Run it separately.
