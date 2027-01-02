@@ -14,7 +14,7 @@ synthesis, OpenROAD for place-and-route.
 [`crypto_rot_top` simulation record](verification/records/crypto-rot-top-sim/records/20261117-053158-0968656.md)
 reports passing AES and HMAC known-answer tests through the 32-bit register bus,
 along with fault and zeroize checks. The
-[top-level netlist record](verification/records/crypto-rot-top-netlist-formal/records/20261224-083110-bc5ec70.md)
+[top-level netlist record](verification/records/crypto-rot-top-netlist-formal/records/20270102-001640-dc6a1de.md)
 documents the P-12 structural check after synthesis. Routed layout, DRC and LVS
 are the next physical milestones in the [roadmap](docs/roadmap.md).
 
