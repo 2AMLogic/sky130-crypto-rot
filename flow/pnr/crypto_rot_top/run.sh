@@ -280,7 +280,7 @@ print(recorded or named)
 PY
 }
 
-# _rebuild_manifest -- write the submit manifest of a job launched from
+# _rebuild_manifest <temporary path> -- prepare the manifest of a job launched from
 # another checkout, so `klt place-and-route --attach` can collect it here.
 # Only what klt's documented manifest requires is written: the job id and
 # the request digest are the submitting session's (ROUTE_JOB_ID,
@@ -298,11 +298,11 @@ PY
 # lands.
 _rebuild_manifest() {
   _job_status "${ROUTE_JOB_ID}" "${OUT}/job-status.json"
-  python3 - "${OUT}/job-status.json" "${REPO_ROOT}/${BATCH_MANIFEST}" \
+  python3 - "${OUT}/job-status.json" "$1" \
       "${ROUTE_JOB_ID}" "${ROUTE_REQUEST_SHA256}" "${ROUTE_IMAGE_PROFILE}" \
-      "${ROUTE_JOB_TIMEOUT_S}" "$(basename "${BATCH_REQUEST}")" "${BATCH_MANIFEST}" <<'PY'
-import json, os, re, sys
-status_path, manifest, job_id, digest, profile, timeout, request, shown = sys.argv[1:9]
+      "${ROUTE_JOB_TIMEOUT_S}" "$(basename "${BATCH_REQUEST}")" <<'PY'
+import json, re, sys
+status_path, manifest, job_id, digest, profile, timeout, request = sys.argv[1:8]
 if not re.fullmatch(r"[0-9a-f]{64}", digest):
     raise SystemExit("pnr: ROUTE_REQUEST_SHA256 must be the 64 hex digits "
                      "--submit-only printed as request_sha256")
@@ -329,12 +329,26 @@ doc = {
     "hdl_toplevel": "crypto_rot_top",
     "target_stage": "route",
 }
-os.makedirs(os.path.dirname(manifest), exist_ok=True)
 with open(manifest, "w") as fh:
     json.dump(doc, fh, indent=2, sort_keys=True)
-print(f"rebuilt {shown} for job {job_id} (state {st.get('state')}), "
+print(f"prepared a temporary manifest for job {job_id} (state {st.get('state')}), "
       "submitted from another checkout")
 PY
+}
+
+# klt installs over the previous run. Move only the three route outputs
+# aside under the checkout lock, leaving par-submit.json and logs in place.
+# An omitted artifact must be missing when we check the new report.
+_set_aside_batch_outputs() {
+  local path previous=""
+  for path in "${REPO_ROOT}/${BATCH_STAGE_DIR}"/crypto_rot_top.{gds,def,v}; do
+    [ -e "${path}" ] || [ -L "${path}" ] || continue
+    if [ -z "${previous}" ]; then
+      previous="$(mktemp -d "${OUT}/previous-route.XXXXXX")"
+      echo "saving prior fleet outputs in ${previous}"
+    fi
+    mv "${path}" "${previous}/"
+  done
 }
 
 # _check_response <stage> <backend> -- the response contract, refused rather
@@ -357,10 +371,9 @@ PY
 # A local run reports each artifact as a repo-scoped path envelope. A fleet
 # run cannot: the runner has no git checkout, so klt's portable rewrite
 # reports its own outputs as {"path": null, "scope": "external"} even after
-# the artifacts are installed under BATCH_STAGE_DIR. For a batch run an
-# unscoped field therefore falls back to the artifact klt installed there
-# under its documented name (<top>.gds, <top>.def, <top>.v), which is the
-# only place the job's output can be. Staging is not a claim by itself: the
+# the artifacts are installed under BATCH_STAGE_DIR. Only the three paths
+# cleared by _set_aside_batch_outputs can establish fresh batch output,
+# even if the report names a repo-scoped path. Staging alone makes no claim. The
 # record generator binds each staged file by hash or refuses.
 #
 # The run must also have placed the committed netlist's BYTES, checked here
@@ -415,24 +428,19 @@ def repo_file(field):  # the file a {path, scope:"repo"} envelope names, or None
     return path if os.path.isfile(path) else None
 
 def routed_file(field, name, refusal):
-    env = d.get(field)
-    if isinstance(env, dict) and env.get("scope") == "repo" and env.get("path"):
-        # REPO_ROOT/path rather than os.path.join, as the shell reader
-        # resolved it: a repo-scoped path stays under the repo even when
-        # written absolute. A named file that is not there is a refusal,
-        # never a reason to fall back to an older job's output.
-        path = f"{repo}/{env['path']}"
-        if os.path.isfile(path):
-            return path
+    if backend != "batch":
+        return repo_file(field) or fail(refusal)
+    path = os.path.join(stage_dir, name)
+    if not os.path.isfile(path) or os.path.islink(path):
         fail(refusal)
-    if backend == "batch":
-        # the documented install location of a collected fleet job's output
-        path = os.path.join(stage_dir, name)
-        if os.path.isfile(path):
-            print(f"  {field}: external in the fleet report; staged from "
-                  f"{os.path.relpath(path, repo)}")
-            return path
-    fail(refusal)
+    env = d.get(field)
+    if isinstance(env, dict) and env.get("scope") == "repo":
+        if repo_file(field) != path:
+            fail(refusal)
+    else:
+        print(f"  {field}: external in the fleet report; staged from "
+              f"{os.path.relpath(path, repo)}")
+    return path
 
 if stage == "cts":
     # make_record.py reads and validates this DEF itself (_cts_def); here it
@@ -465,8 +473,11 @@ PY
 if [ "${STATUS}" = 1 ]; then
   JOB_ID="$(_submitted_job_id)"
   echo "== fleet job ${JOB_ID}: one status read (klt place-and-route --job-status) =="
-  _job_status "${JOB_ID}" "${OUT}/job-status.json"
-  python3 - "${OUT}/job-status.json" <<'PY'
+  # A read can run while --attach is waiting. Keep its response private.
+  STATUS_FILE="$(mktemp "${OUT}/job-status.XXXXXX")"
+  trap 'rm -f "${STATUS_FILE}"' EXIT
+  _job_status "${JOB_ID}" "${STATUS_FILE}"
+  python3 - "${STATUS_FILE}" <<'PY'
 import json, sys
 st = json.load(open(sys.argv[1]))
 inst = st.get("instance") or {}
@@ -488,6 +499,18 @@ else:
 PY
   exit 0
 fi
+
+# klt's own lock starts after the manifest check and synthesis, and ends
+# before staging. Keep this descriptor open through the entire run. Local
+# modes share freshness.txt, pnr.json and layout/ with fleet collections.
+exec 9>>"${OUT}/run.lock"
+python3 - 9 <<'PY'
+import fcntl, sys
+try:
+    fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit("pnr: another place-and-route run is active in this checkout")
+PY
 
 if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 0 ]; then
   # Both bare --record and --record --submit-only launch a fleet job.
@@ -512,6 +535,7 @@ if [ "${RECORD}" = 1 ] && [ "${THROUGH_CTS}" = 0 ] && [ "${LOCAL_FULL_ROUTE}" = 
     fail "the full detailed route (issue #47) cannot be dispatched from this host: an explicit single-unit --backend batch place-and-route on the ${ROUTE_IMAGE_PROFILE} image profile is refused by the installed klt pin (single-unit batch needs klayout-tools 0.10.0 or later, 2AMLogic/klayout-tools#5799; a 0.10.0 client lands on an image without OpenROAD, so 0.10.1 or later; the heavylong profile needs 0.10.16 or later, 2AMLogic/klayout-tools#11988). No local route is started by default. Deliberate manual run in a window that fits: ./flow/pnr/crypto_rot_top/run.sh --record --local-full-route"
   fi
 fi
+PENDING_MANIFEST=""
 if [ "${ATTACH}" = 1 ]; then
   # Before the two-minute guard: nothing to collect is a usage error, and a
   # job named from another checkout gets its manifest rebuilt (one status
@@ -519,7 +543,12 @@ if [ "${ATTACH}" = 1 ]; then
   if [ -f "${REPO_ROOT}/${BATCH_MANIFEST}" ]; then
     _submitted_job_id > /dev/null   # a ROUTE_JOB_ID naming another job is refused
   elif [ -n "${ROUTE_JOB_ID}" ] && [ -n "${ROUTE_REQUEST_SHA256}" ]; then
-    _rebuild_manifest
+    # klt checks the supplied digest on --attach. A failed attempt must
+    # leave the caller free to retry with a corrected digest.
+    mkdir -p "${REPO_ROOT}/${BATCH_STAGE_DIR}"
+    PENDING_MANIFEST="$(mktemp "${REPO_ROOT}/${BATCH_MANIFEST}.XXXXXX")"
+    trap 'rm -f "${PENDING_MANIFEST}"' EXIT
+    _rebuild_manifest "${PENDING_MANIFEST}"
   else
     fail "no --submit-only manifest at ${BATCH_MANIFEST}; launch first: ./flow/pnr/crypto_rot_top/run.sh --record --submit-only -- or, for a job submitted from another checkout, set ROUTE_JOB_ID and ROUTE_REQUEST_SHA256 to the two values its --submit-only printed"
   fi
@@ -548,7 +577,7 @@ else
   _derive_request "${MODE_REQUEST}" \
     "batch={\"image_profile\": \"${ROUTE_IMAGE_PROFILE}\", \"job_timeout_s\": ${ROUTE_JOB_TIMEOUT_S}}"
   if [ "${ATTACH}" = 1 ]; then
-    MODE_ARGS=(--attach "${REPO_ROOT}/${BATCH_MANIFEST}")
+    MODE_ARGS=(--attach "${PENDING_MANIFEST:-${REPO_ROOT}/${BATCH_MANIFEST}}")
     echo "== full route: collecting the submitted fleet job (klt place-and-route --attach) =="
   elif [ "${SUBMIT_ONLY}" = 1 ]; then
     MODE_ARGS=(--submit-only --wait-for-capacity "${CAPACITY_WAIT_S}")
@@ -558,9 +587,16 @@ else
     MODE_ARGS=(--wait-for-capacity "${CAPACITY_WAIT_S}")
     echo "== full route (klt place-and-route --backend batch, profile ${ROUTE_IMAGE_PROFILE}, job timeout ${ROUTE_JOB_TIMEOUT_S} s) =="
   fi
+  if [ "${SUBMIT_ONLY}" = 0 ]; then
+    _set_aside_batch_outputs
+  fi
 fi
 ( cd "${REPO_ROOT}" && klt place-and-route "${MODE_REQUEST}" "${KLT_ARGS[@]}" \
     --backend "${MODE_BACKEND}" "${MODE_ARGS[@]}" ) > "${OUT}/${MODE_OUTPUT}"
+if [ -n "${PENDING_MANIFEST}" ]; then
+  mv "${PENDING_MANIFEST}" "${REPO_ROOT}/${BATCH_MANIFEST}"
+  trap - EXIT
+fi
 if [ "${SUBMIT_ONLY}" = 1 ]; then
   python3 - "${OUT}/submit.json" <<'PY'
 import json, sys

@@ -56,10 +56,19 @@ is written beside the committed netlist
 gitignored by name) and names that file; klt then installs the job's
 artifacts under that directory's `.klt/place-and-route/`. A fleet runner has
 no git checkout, so the collected response reports its outputs as
-`{"path": null, "scope": "external"}`; the driver stages them from the
-install directory by their klt file names. On a pin without single-unit
-batch the mode refuses and names the gap — no local route starts by default;
-`--local-full-route` is the explicit manual opt-in.
+`{"path": null, "scope": "external"}`. The driver stages them from the
+install directory by their klt file names. Before a blocking run or an
+attach, the driver moves any previous GDS, DEF and Verilog outputs to a
+new `flow/build/pnr/crypto_rot_top/previous-route.*` directory. It leaves
+the submit manifest in place. All three files must appear in the install
+directory again before the driver updates `layout/` or writes a record.
+If the installed klt lacks single-unit batch support, the driver stops and
+explains the requirement. A local route requires `--local-full-route`.
+
+Only one run at a time can use a checkout's build and layout directories.
+The driver takes the checkout lock before checking for a submitted job and
+holds it through dispatch, staging and recording. A competing run exits
+before synthesis. You can still use `--status` while a run waits.
 
 `--submit-only` / `--attach` split the same contract across sessions, for a
 route that can outlive the one that launched it: the manifest klt writes
@@ -82,16 +91,18 @@ ROUTE_JOB_ID=klt-par-... ROUTE_REQUEST_SHA256=<64 hex digits> \
     ./flow/pnr/crypto_rot_top/run.sh --record --attach
 ```
 
-With both set and no manifest present, `--attach` rebuilds the manifest:
-the job id and the request digest as given, the bucket, region and jobs
-prefix from the job's own status read, the profile and timeout from this
-driver. The digest is never recomputed here. klt compares it with the
-request it is handed and refuses a mismatch (`par_manifest_mismatch`), so a
-job that routed a different request or netlist path is not collected as
-this checkout's. That comparison covers the request's fields, not the
-netlist's bytes, so the driver checks those itself: a response whose input
-hash is not the committed netlist's is refused before anything is staged
-under `layout/`, and the record generator refuses it again.
+With both set and no manifest present, `--attach` prepares a temporary
+manifest using the supplied job id and request digest, the bucket, region
+and jobs prefix from the job's own status read, and the profile and timeout
+from this driver. klt compares the supplied digest with the request it is
+handed. The driver saves the manifest as `par-submit.json` only after klt
+succeeds. If klt reports `par_manifest_mismatch`, check the submitter's
+digest and request before retrying in the same checkout.
+
+The digest covers the netlist path. To check the file contents, the driver
+also compares the response's input hash with the committed netlist's hash
+before staging anything under `layout/`. The record generator repeats that
+check.
 
 For both CTS and batch the runner checks with `cmp -s` that the input
 matches the committed netlist byte for byte, then writes the committed

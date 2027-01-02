@@ -10,11 +10,14 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -60,14 +63,14 @@ net = req["netlist"]
 net = net if os.path.isabs(net) else os.path.normpath(os.path.join(base, net))
 h = hashlib.sha256(open(net, "rb").read()).hexdigest()
 stage = req.get("target_stage", "route")
-scratch = os.path.join(base, ".klt", "stub")
+batch = sys.argv[sys.argv.index("--backend") + 1] == "batch"
+scratch = os.path.join(base, ".klt", "place-and-route" if batch else "stub")
 os.makedirs(scratch, exist_ok=True)
 repo = os.environ["STUB_REPO"]
 def envelope(path):
     return {"path": os.path.relpath(path, repo), "scope": "repo"}
 if "--submit-only" in sys.argv[1:]:
-    manifest = os.path.join(base, ".klt", "place-and-route", "par-submit.json")
-    os.makedirs(os.path.dirname(manifest), exist_ok=True)
+    manifest = os.path.join(scratch, "par-submit.json")
     with open(manifest, "w") as fh:
         json.dump({"schema_version": 1, "job_id": "klt-par-stub"}, fh)
     json.dump({"schema_version": 1, "status": "submitted", "job_id": "klt-par-stub",
@@ -75,6 +78,11 @@ if "--submit-only" in sys.argv[1:]:
                "request_sha256": "ab" * 32,
                "manifest_path": manifest}, sys.stdout, indent=2)
     raise SystemExit(0)
+if "--attach" in sys.argv[1:]:
+    submitted = json.load(open(sys.argv[sys.argv.index("--attach") + 1]))
+    expected = os.environ.get("STUB_REQUEST_SHA256")
+    if expected and submitted["request_sha256"] != expected:
+        raise SystemExit("par_manifest_mismatch")
 resp = {
     "status": "ok", "stage_reached": stage, "hdl_toplevel": "crypto_rot_top",
     "engine": "openroad", "engine_version": "stub",
@@ -101,11 +109,13 @@ if stage == "cts":
     resp["unrouted_def_path"] = envelope(cts_def)
 else:
     paths = {}
-    if os.environ.get("STUB_FLEET_EXTERNAL") == "1":
-        scratch = os.path.join(base, ".klt", "place-and-route")
-        os.makedirs(scratch, exist_ok=True)
     for ext in ("def", "gds", "v"):
         paths[ext] = os.path.join(scratch, "crypto_rot_top." + ext)
+        if ext == os.environ.get("STUB_OMIT_ARTIFACT"):
+            continue
+        if ext == "gds" and os.environ.get("STUB_READ_ONLY_GDS"):
+            os.replace(os.environ["STUB_READ_ONLY_GDS"], paths[ext])
+            continue
         with open(paths[ext], "w") as fh:
             fh.write("stub " + ext + "\\n")
     if os.environ.get("STUB_FLEET_EXTERNAL") == "1":
@@ -121,6 +131,9 @@ json.dump(resp, sys.stdout, indent=2)
 
 _FRESH_STUB = """#!/usr/bin/env bash
 echo "freshness-guard-ran" >> %(log)s
+if [ -n "${STUB_RESUME_GUARD:-}" ]; then
+    while [ ! -f "$STUB_RESUME_GUARD" ]; do sleep 0.02; done
+fi
 echo "check-fresh: fresh (stub)"
 exit %(rc)s
 """
@@ -221,7 +234,7 @@ def _pnr_run(repo, tmp_path, *args, response_patch=None, python_log=None,
     env.pop("KLT_SIM_BACKEND", None)
     return subprocess.run(
         ["bash", str(repo / "flow/pnr/crypto_rot_top/run.sh"), *args],
-        capture_output=True, text=True, cwd=tmp_path, env=env)
+        capture_output=True, text=True, cwd=tmp_path, env=env, timeout=20)
 
 
 def _pnr_log(tmp_path):
@@ -429,6 +442,30 @@ _BATCH_LAUNCHES = (("--record",), ("--record", "--submit-only"))
 _FAR_JOB = {"ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32}
 
 
+@pytest.mark.parametrize("mode", _BATCH_LAUNCHES, ids=["blocking", "submit-only"])
+def test_concurrent_submit_cannot_race_the_freshness_guard(tmp_path, mode):
+    """Pause the first launcher after its manifest check, before klt starts."""
+    repo = _pnr_repo(tmp_path)
+    resume = tmp_path / "resume"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(_pnr_run, repo, tmp_path, *mode,
+                            extra_env={"STUB_RESUME_GUARD": str(resume)})
+        try:
+            deadline = time.monotonic() + 10
+            while "freshness-guard-ran" not in _pnr_log(tmp_path):
+                assert not first.done() and time.monotonic() < deadline
+                time.sleep(0.02)
+            second = _pnr_run(repo, tmp_path, "--record", "--submit-only")
+            assert second.returncode != 0 and "active in this checkout" in second.stderr
+            assert _pnr_log(tmp_path) == ["freshness-guard-ran"]
+        finally:
+            resume.touch()
+        done = first.result()
+    assert done.returncode == 0, done.stderr
+    assert len([line for line in _pnr_log(tmp_path) if line.startswith("klt ")]) == 1
+    assert _batch_manifest(repo).exists() == ("--submit-only" in mode)
+
+
 def test_submit_only_launches_and_attach_collects(tmp_path):
     """The full-route contract split across sessions: --submit-only launches
     the job, records its manifest and stages and records nothing; a second
@@ -553,9 +590,27 @@ def test_attach_collects_a_job_submitted_from_another_checkout(tmp_path):
     log = _pnr_log(tmp_path)
     assert "--job-status klt-par-far" in log[0], "the status read comes first"
     assert log[1] == "freshness-guard-ran", "and before any synthesis is spent"
-    assert f"--backend batch --attach {_batch_manifest(repo)}" in log[2]
+    assert f"--backend batch --attach {_batch_manifest(repo)}." in log[2]
+    assert not list(_batch_manifest(repo).parent.glob("par-submit.json.*"))
     assert (repo / "layout/crypto_rot_top.gds").exists()
     assert "stub-bucket" not in done.stdout + done.stderr
+
+
+def test_attach_can_retry_a_wrong_digest_in_the_same_checkout(tmp_path):
+    repo = _pnr_repo(tmp_path)
+    handle = dict(_FAR_JOB, STUB_REQUEST_SHA256=_FAR_JOB["ROUTE_REQUEST_SHA256"])
+    wrong = dict(handle, ROUTE_REQUEST_SHA256="ef" * 32)
+    refused = _pnr_run(repo, tmp_path, "--record", "--attach", extra_env=wrong)
+    assert refused.returncode != 0 and "par_manifest_mismatch" in refused.stderr
+    assert not _batch_manifest(repo).exists()
+    assert not list(_batch_manifest(repo).parent.glob("par-submit.json.*"))
+    assert not (repo / "layout/crypto_rot_top.gds").exists()
+
+    done = _pnr_run(repo, tmp_path, "--record", "--attach", extra_env=handle)
+    assert done.returncode == 0, done.stderr
+    saved = json.loads(_batch_manifest(repo).read_text())
+    assert saved["request_sha256"] == handle["ROUTE_REQUEST_SHA256"]
+    assert (repo / "layout/crypto_rot_top.gds").exists()
 
 
 @pytest.mark.parametrize("handle, needle", [
@@ -778,23 +833,57 @@ _STAGED_OUTPUTS = ("crypto_rot_top.gds", "crypto_rot_top.def", "crypto_rot_top_p
 def test_restaging_full_route_preserves_destination_permissions(tmp_path, mode):
     repo = _pnr_repo(tmp_path)
     source = repo / "read-only.gds"
-    source.write_bytes(b"routed GDS")
-    source.chmod(0o444)
-    patch = {"gds_path": {"scope": "repo", "path": source.name}}
     outputs = [repo / "layout" / name for name in _STAGED_OUTPUTS]
     for output in outputs:
         output.touch()
         output.chmod(0o600)
 
     for _ in range(2):
+        source.write_bytes(b"routed GDS")
+        source.chmod(0o444)
         for output in outputs:
             output.write_bytes(b"previous route")
-        done = _pnr_run(repo, tmp_path, *mode, response_patch=patch)
+        done = _pnr_run(repo, tmp_path, *mode, extra_env={"STUB_READ_ONLY_GDS": str(source)})
         assert done.returncode == 0, done.stderr
         for output in outputs:
             assert stat.S_IMODE(output.stat().st_mode) == 0o600, output
             assert output.read_bytes() != b"previous route", output
-        assert (repo / "layout/crypto_rot_top.gds").read_bytes() == source.read_bytes()
+        assert (repo / "layout/crypto_rot_top.gds").read_bytes() == b"routed GDS"
+
+
+@pytest.mark.parametrize("mode", ["blocking", "attach", "cross-checkout"])
+@pytest.mark.parametrize("ext, diagnostic", [
+    ("gds", "routed GDS"), ("def", "routed DEF"), ("v", "post-route netlist"),
+])
+def test_fleet_collection_cannot_reuse_an_earlier_artifact(tmp_path, mode, ext, diagnostic):
+    """klt installs over existing files, even if a successful job omitted one."""
+    repo = _pnr_repo(tmp_path)
+    manifest = _batch_manifest(repo)
+    if mode == "attach":
+        assert _pnr_run(repo, tmp_path, "--record", "--submit-only").returncode == 0
+        original = manifest.read_bytes()
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    (manifest.parent / f"crypto_rot_top.{ext}").write_bytes(b"previous job")
+    handle = _FAR_JOB if mode == "cross-checkout" else {}
+    args = ("--record",) if mode == "blocking" else ("--record", "--attach")
+    done = _pnr_run(repo, tmp_path, *args, fleet_external=True,
+                    extra_env=dict(handle, STUB_OMIT_ARTIFACT=ext))
+    assert done.returncode == 1 and f"{diagnostic} missing" in done.stderr
+    assert not any((repo / "layout" / name).exists() for name in _STAGED_OUTPUTS)
+    assert not any(line.startswith("make_record ") for line in _pnr_log(tmp_path))
+    saved, = _pnr_out(repo).glob(f"previous-route.*/crypto_rot_top.{ext}")
+    assert saved.read_bytes() == b"previous job"
+    if mode == "attach":
+        assert manifest.read_bytes() == original
+
+
+def test_batch_repo_path_cannot_substitute_an_old_artifact(tmp_path):
+    repo = _pnr_repo(tmp_path)
+    (repo / "old.gds").write_bytes(b"previous job")
+    done = _pnr_run(repo, tmp_path, "--record", extra_env={"STUB_OMIT_ARTIFACT": "gds"},
+                    response_patch={"gds_path": {"scope": "repo", "path": "old.gds"}})
+    assert done.returncode == 1 and "routed GDS missing" in done.stderr
+    assert not any((repo / "layout" / name).exists() for name in _STAGED_OUTPUTS)
 
 
 @pytest.mark.parametrize("mode", [("--record",), ("--record", "--local-full-route")])
@@ -1088,8 +1177,9 @@ def test_the_record_hashes_and_counts_the_cts_def_once(tmp_path, monkeypatch):
         "the netlist digest stays beside the path"
 
 
+@pytest.mark.parametrize("profile", ["heavy", "heavylong", None])
 def test_the_route_record_binds_each_staged_artifact_once(tmp_path, monkeypatch,
-                                                          capsys):
+                                                          capsys, profile):
     """A full route's record hashes each staged artifact once -- metadata
     and prose share the value -- reads the instance count from the routed
     DEF, carries the fleet job's identity, and states that P-12 was not
@@ -1120,6 +1210,7 @@ def test_the_route_record_binds_each_staged_artifact_once(tmp_path, monkeypatch,
         "gds_dbu_um": 0.001, "warnings": [],
         "environment": {"backend": "batch", "threads": 16, "remote": {
             "job_id": "klt-par-stub", "instance_type": "m7i.4xlarge",
+            **({"image_profile": profile} if profile else {}),
             "runner_klt_version": "0.10.0", "state": "done"}},
         "power": {"placed": {"status": "complete", "tapcells": 40,
                              "endcaps": 30, "special_nets": 2, "missing": []}},
@@ -1172,9 +1263,13 @@ def test_the_route_record_binds_each_staged_artifact_once(tmp_path, monkeypatch,
     assert written["meta"]["environment"] == {
         "backend": "batch", "threads": 16,
         "remote": {"job_id": "klt-par-stub", "instance_type": "m7i.4xlarge",
+                   **({"image_profile": profile} if profile else {}),
                    "runner_klt_version": "0.10.0"}}, \
         "the job's identity is carried, its transient state is not"
     body = written["body"]
+    assert re.findall(r"\b(?:heavy|heavylong)\b", body) == ([profile] if profile else [])
+    assert "ceiling" not in body and "7200 s" not in body and "28800 s" not in body
+    assert "were proven on earlier netlists" not in body
     assert "P-12 (no scan, no key readback) was **not** re-run" in body
     assert "deferred to #49" in body
     assert "no regeneration claim" in body
