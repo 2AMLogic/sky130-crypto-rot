@@ -8,7 +8,7 @@ The deliverable it is driving toward now is T1 on the klayout-tools design-evide
 not applicable, and every unmet item depends on the routed `crypto_rot_top` layout
 ([#47](https://github.com/2AMLogic/sky130-crypto-rot/issues/47)).
 
-Status as of 2026-12-28, `main` @ `4706c3a`.
+Pre-layout evidence as of 2027-01-02, `main` @ `fc9524b`.
 
 `WORK_PLAN.md` is the machine-generated view of label state and `WORK_LOG.md` the merge history;
 this file is the plan and its reasons. The verdict of record is
@@ -25,43 +25,49 @@ milestone are still ahead.
 - **Spec ratified for v1**: `spec/target-spec.md`, `spec/trng-interface.md`,
   `spec/key-isolation-properties.md`, decision records 0001-0011 (0009 is the register map).
 - **Top-level RTL.** `rtl/crypto_rot_top.v` integrates the six blocks behind the register bus
-  (#87 closed). All 13 top-level tests passed, including AES and HMAC known-answer vectors,
+  (#87 closed). All 14 top-level tests passed, including AES and HMAC known-answer vectors,
   fault handling and zeroization. [Functional-verification report](../verification/rtl/crypto_rot_top/functional-verification-report.json).
 - **T1 item 5.** PR #298 merged the functional-verification report for #296 (closed).
   CI checks the report's freshness. The run record maps the tests to spec rows and lists
   coverage gaps. Corner STA on the routed design remains open under #50.
   [Run record and coverage table](../verification/records/crypto-rot-top-sim/records/20261230-062429-89b3a08.md).
-- **Top-level netlist.** The klayout-tools 0.10.18 re-pin (2027-01-01, #47) regenerated the
-  committed netlist from the same RTL: SHA-256 prefix `60a1083eaef9`, 90117 instances, where 0.10.9
-  gave `51ec42d28a68` with 89973. A second synthesis reproduced it byte for byte. The P-12 and P-2
-  structural proofs, P-10 clear-term check and P-14 cone check passed on the new netlist.
-  [Netlist proof record](../verification/records/crypto-rot-top-netlist-formal/records/20270102-001640-dc6a1de.md).
-  The other netlist-level records below were written for `51ec42d28a68` or an earlier netlist and
-  have not been re-run on the new one (#515).
+- **Top-level netlist.** With the same RTL, klayout-tools 0.10.9 produced `51ec42d28a68`
+  with 89,973 instances. The 0.10.18 re-pin (#47) produced the committed netlist
+  `60a1083eaef9` with 90,117 instances. The freshness check for #515 reproduced it byte for byte.
+  The [structural checks](../verification/records/crypto-rot-top-netlist-formal/records/20270102-001640-dc6a1de.md)
+  passed for P-12, P-2, the P-10 clear term and the P-14 cone. The top-level checks below
+  use that netlist. The key-ladder slot proofs, DRBG/TRNG proofs and core timing runs
+  synthesize their own netlists with the same tool pin.
 - **Key isolation, per property** (bounds and abstractions are in the records):
-  - P-5, P-6: proven on RTL and on the `keyladder` netlist (`verification/records/keyladder-formal/`).
-  - P-7, P-8, P-9: proven on RTL and on the synthesized netlist at module level, AES abstracted
-    (`verification/records/drbg-trng-formal/`, #177 closed).
+  - **Root withdrawal** (decision record 0015). In START, MSG and WAIT, sampling
+    `root_key_valid` low during a root derivation cleared scratch and context, preserved
+    all four slots and returned `E_ROOT_INVALID` on that edge. The checks passed on RTL
+    and on the ladder in the committed top-level netlist. The control failed in all three
+    states on both models. [Withdrawal record](../verification/records/root-withdrawal-formal/records/20270102-034358-fc9524b.md).
+  - P-5 and P-6. Induction proved the slot mask and lock properties on RTL and on the
+    separately mapped `keyladder` with HMAC abstracted. The P-2 cone check passed on both.
+    [Key-ladder proofs and controls](../verification/records/keyladder-formal/records/20270102-051450-fc9524b.md).
+  - P-7, P-8 and P-9. ABC PDR proved these properties on RTL and on the separately
+    mapped modules with AES abstracted. All reachability and negative controls met their
+    expectations. [DRBG and TRNG interface record](../verification/records/drbg-trng-formal/records/20270102-034858-fc9524b.md).
   - P-1 (#488, open): at the bus, proven on RTL by k-induction with abstract engines, with `dat_o`
     excepted on reads of, and on idle cycles addressing, the three result windows. The narrower
     reads-only exception #488 asks for does not hold (the read mux follows `adr_i` when idle).
     Each tied engine signal is checked on its RTL module except the `trng_if` handshake
     ([record](../verification/records/bus-isolation-formal/records/20261230-044500-5765b85.md)).
-    On the netlist it is bounded at the key-ladder boundary only (depth 10) and not proven at the bus.
+    At the key-ladder boundary, the two-copy checks with real HMAC and SHA-256 reached depth
+    24 on RTL and 10 on the mapped module. The bus-level netlist proof remains open.
     P-3 is not claimed as a separate proof.
   - P-10 (#443). Unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
-    escalation to `zr`. On the previous netlist (`51ec42d28a68`), ABC BMC3 checked both clear
-    bounds through 12 frames. ABC PDR proved that 5,423 bits clear within one edge of `zr`
-    and 1,920 within two. The same-cycle negative control failed as expected in frame 4.
-    [P-10 RTL and netlist proof record](../verification/records/zeroize-formal/records/20261230-155627-c96008c.md).
-    The netlist half has not been re-run on the committed netlist (#515).
-  - P-13 (netlist-to-RTL equivalence) remains open. On the previous netlist (`51ec42d28a68`)
-    `trng_if` is equivalent; `hmac_sha256`, `ctr_drbg` and `drbg_top` are inconclusive. The
-    comparisons of `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and `sha256_core`)
-    and the bus-facing logic of `crypto_rot_top` were inconclusive on the earlier netlist
-    (`089296e5`). Neither the committed netlist (`60a1083eaef9`) nor the routed netlist has a
-    comparison (decision record 0016, #515).
-    [Equivalence record](../verification/records/netlist-equiv/records/20261231-094301-d4c1b79.md).
+    escalation to `zr`. On `60a1083eaef9`, ABC BMC3 checked both clear bounds through 12 frames.
+    ABC PDR proved both bounds without a depth limit. From `zr`, 5,423 bits clear within one
+    edge and 1,920 within two. The same-cycle control failed as expected in frame 4.
+    [P-10 proof and coverage record](../verification/records/zeroize-formal/records/20270102-043808-fc9524b.md).
+  - P-13 (netlist-to-RTL equivalence) remains open. Of the [eight comparisons on `60a1083eaef9`](../verification/records/netlist-equiv/records/20270102-041254-fc9524b.md),
+    only `trng_if` proved equivalent. Its one-gate control was inconclusive.
+    `sha256_core`, `hmac_sha256`, `keyladder` and `drbg_top` timed out. Induction left
+    cells unproven in `aes_core` and `ctr_drbg`, and their bounded searches found no
+    counterexample. The tool refused the bus-logic cut at `u_aes`.
   - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
     three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
     (`verification/records/bus-fault-formal/`, #444).
@@ -75,19 +81,17 @@ milestone are still ahead.
   (`aes-core-sim-synth`, `sha256-core-sim-synth` records, #179 closed).
 - **TRNG interface**: `drbg_top` passes against the sibling's RTL at the `reuse.lock.json` pin
   with no parameter overrides (`verification/records/trng-if-sim/`, #180 closed).
-- **Core timing**, pre-layout, `ss_100C_1v60`, 20 ns clock
-  (`verification/records/core-pre-layout-sta/`): `aes_core` worst setup slack +7.287 ns;
-  `sha256_core` +3.199 ns after the round-adder change of #486 (it was -1.567 ns). It is a
-  measurement, not a spec verdict; every timing row in the spec is still "target, unmeasured".
-  With the DRBG prefix incrementer (#492), the whole block met 20 ns at all six measured
-  pre-layout corners on the previous netlist (`51ec42d28a68`). Its setup margin was +2.850 ns at
-  `ss_100C_1v60` and +1.174 ns at `ss_n40C_1v60`. Both slow corners had slew and capacitance
-  violations. Routed STA is #50.
-  [Whole-block timing record](../verification/records/crypto-rot-top-pre-layout-sta/records/20261230-061844-af050c1.md).
-  The committed netlist (`60a1083eaef9`) has no timing record yet. One run of the same flow on
-  2027-01-02 measured +3.045 ns and +1.491 ns at those two corners with no setup or hold
-  violation at any of the six, but the record generator refused it because the response named no
-  OpenROAD version (#515).
+- **Core timing.** With a 20 ns clock at `ss_100C_1v60`, worst setup slack was +6.980 ns
+  for `aes_core` and +1.450 ns for `sha256_core`. Neither core had a setup violation.
+  [Single-corner pre-layout record](../verification/records/core-pre-layout-sta/records/20270102-033734-fc9524b.md).
+- **Whole-block timing.** At 20 ns, the [six-corner pre-layout run](../verification/records/crypto-rot-top-pre-layout-sta/records/20270102-034816-fc9524b.md)
+  on `60a1083eaef9` had zero setup and hold violations. The smallest margins were +1.491 ns
+  for setup at `ss_n40C_1v60` and +0.187 ns for hold at `ff_n40C_1v95`. At `ss_100C_1v60`,
+  11 pins exceeded the slew limit and one exceeded the capacitance limit. At `ss_n40C_1v60`
+  the counts were 307 and 32. The other four corners had no such violations.
+  Wires were ideal and there were no I/O delays, leaving 42 output ports and 15 flop inputs
+  unconstrained at every corner. The [separate root-valid timing limits](../verification/records/crypto-rot-top-pre-layout-sta/records/20261230-064139-47cc02e.md)
+  apply only to `2e0103b1d07c`. Routed timing and the spec verdict remain open under #50.
 - **Place-and-route flow.** The November 21 run of the committed flow (`layout/place-and-route.json`,
   `flow/pnr/crypto_rot_top/`) used netlist `e16717679e42`. At CTS it recorded 134465 placed
   instances, a 1.8092 mm^2 core at 41.43 % utilization, and power delivery `complete` for that
@@ -149,10 +153,9 @@ The remaining items depend on results from those checks.
   proof (#445). Its netlist proof remains open; the back-to-back START case (#462) is closed.
   The P-1 bus proof also allows `dat_o` to differ on idle cycles that select a result window
   in the read mux. The reads-only requirement in #488 remains open.
-- **P-13, sequential equivalence of netlist to RTL.** Open: of the per-module runs only `trng_if` is
-  equivalent; the others are inconclusive (netlist registers with no RTL counterpart, time limits, and a refused submodule cut at the
-  top). Until it closes, the properties are re-run on each netlist rather than carried (spec,
-  P-13; decision records 0014 and 0016). After routing this includes the post-route netlist.
+- **P-13, sequential equivalence of netlist to RTL.** Seven pre-layout comparisons remain
+  inconclusive and the routed netlist still needs a comparison. Until P-13 closes, P-1 through
+  P-12 need separate checks on each netlist, including after routing (decision records 0014 and 0016).
 - **P-1 on the netlist.** With the idle-cycle exception, the two-trace proof closes by induction
   on RTL with abstract engines. Can the mapped netlist proof close by induction or reach a depth
   that covers one 478-cycle derivation (spec, Open questions 1 and 3)?
