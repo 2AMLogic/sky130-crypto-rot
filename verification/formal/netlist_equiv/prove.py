@@ -147,10 +147,12 @@ def elaborate(top, work, wrapper=None):
             path.write_text(wrapper)
             sources.append(path)
         out = Path(tmp) / "design.json"
-        script = "".join('read_verilog "%s"; ' % s for s in sources)
+        # YoWASP mounts a private /tmp. Relative paths reach the host files
+        # even when the RTL or the elaboration directory is under /tmp.
+        script = "".join('read_verilog "%s"; ' % os.path.relpath(s) for s in sources)
+        script += 'hierarchy -top %s; proc; write_json "%s"' % (top, os.path.relpath(out))
         subprocess.run(
-            [os.environ.get("YOSYS", "yosys"), "-Q", "-T", "-p",
-             script + 'hierarchy -top %s; proc; write_json "%s"' % (top, out)],
+            [os.environ.get("YOSYS", "yosys"), "-Q", "-T", "-p", script],
             check=True, capture_output=True, text=True)
         return json.loads(out.read_text())["modules"]
 

@@ -1,7 +1,7 @@
 """Tests for verification/formal/netlist_equiv/prove.py, the P-13 driver.
 
-klt is replaced by a fake, so no proof runs here. The one test that needs the
-real naming of a specialized module is skipped where yosys is not installed.
+klt is replaced by a fake, so no proof runs here. Tests that elaborate RTL
+to check specialization names and parameter values skip when yosys is absent.
 """
 
 import hashlib
