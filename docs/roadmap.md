@@ -31,10 +31,13 @@ milestone are still ahead.
   CI checks the report's freshness. The run record maps the tests to spec rows and lists
   coverage gaps. Corner STA on the routed design remains open under #50.
   [Run record and coverage table](../verification/records/crypto-rot-top-sim/records/20261230-062429-89b3a08.md).
-- **Top-level netlist.** #492 regenerated the committed netlist with klayout-tools 0.10.9
-  (SHA-256 prefix `51ec42d28a68`, 89973 instances, including the #478 RTL). A second synthesis reproduced it byte
-  for byte. The P-12 and P-2 structural proofs, P-10 clear-term check and P-14 cone check
-  passed on this netlist. [Netlist proof record](../verification/records/crypto-rot-top-netlist-formal/records/20261230-072030-7c16144.md).
+- **Top-level netlist.** The klayout-tools 0.10.18 re-pin (2027-01-01, #47) regenerated the
+  committed netlist from the same RTL: SHA-256 prefix `60a1083eaef9`, 90117 instances, where 0.10.9
+  gave `51ec42d28a68` with 89973. A second synthesis reproduced it byte for byte. The P-12 and P-2
+  structural proofs, P-10 clear-term check and P-14 cone check passed on the new netlist.
+  [Netlist proof record](../verification/records/crypto-rot-top-netlist-formal/records/20270102-001640-dc6a1de.md).
+  The other netlist-level records below were written for `51ec42d28a68` or an earlier netlist and
+  have not been re-run on the new one (#515).
 - **Key isolation, per property** (bounds and abstractions are in the records):
   - P-5, P-6: proven on RTL and on the `keyladder` netlist (`verification/records/keyladder-formal/`).
   - P-7, P-8, P-9: proven on RTL and on the synthesized netlist at module level, AES abstracted
@@ -47,15 +50,17 @@ milestone are still ahead.
     On the netlist it is bounded at the key-ladder boundary only (depth 10) and not proven at the bus.
     P-3 is not claimed as a separate proof.
   - P-10 (#443). Unbounded RTL proofs connect reset, software `ZEROIZE`, TRNG alarm and bus-fault
-    escalation to `zr`. On the committed netlist (`51ec42d28a68`), ABC BMC3 checked both clear
+    escalation to `zr`. On the previous netlist (`51ec42d28a68`), ABC BMC3 checked both clear
     bounds through 12 frames. ABC PDR proved that 5,423 bits clear within one edge of `zr`
     and 1,920 within two. The same-cycle negative control failed as expected in frame 4.
     [P-10 RTL and netlist proof record](../verification/records/zeroize-formal/records/20261230-155627-c96008c.md).
-  - P-13 (netlist-to-RTL equivalence) remains open. On the committed netlist (`51ec42d28a68`)
+    The netlist half has not been re-run on the committed netlist (#515).
+  - P-13 (netlist-to-RTL equivalence) remains open. On the previous netlist (`51ec42d28a68`)
     `trng_if` is equivalent; `hmac_sha256`, `ctr_drbg` and `drbg_top` are inconclusive. The
     comparisons of `sha256_core`, `aes_core`, `keyladder` (with `hmac_sha256` and `sha256_core`)
     and the bus-facing logic of `crypto_rot_top` were inconclusive on the earlier netlist
-    (`089296e5`). The routed netlist has no comparison (decision record 0016).
+    (`089296e5`). Neither the committed netlist (`60a1083eaef9`) nor the routed netlist has a
+    comparison (decision record 0016, #515).
     [Equivalence record](../verification/records/netlist-equiv/records/20261231-094301-d4c1b79.md).
   - P-11: proven on RTL with abstract engines. The RTL changes and decision record 0013 close the
     three findings from #449. Statements 3 and 4 retain RESET and alarm-priority exceptions
@@ -74,16 +79,21 @@ milestone are still ahead.
   (`verification/records/core-pre-layout-sta/`): `aes_core` worst setup slack +7.287 ns;
   `sha256_core` +3.199 ns after the round-adder change of #486 (it was -1.567 ns). It is a
   measurement, not a spec verdict; every timing row in the spec is still "target, unmeasured".
-  With the DRBG prefix incrementer (#492), the whole block meets 20 ns at all six measured
-  pre-layout corners. Its setup margin is +2.850 ns at `ss_100C_1v60` and +1.174 ns at
-  `ss_n40C_1v60`. Both slow corners have slew and capacitance violations. Routed STA is #50.
+  With the DRBG prefix incrementer (#492), the whole block met 20 ns at all six measured
+  pre-layout corners on the previous netlist (`51ec42d28a68`). Its setup margin was +2.850 ns at
+  `ss_100C_1v60` and +1.174 ns at `ss_n40C_1v60`. Both slow corners had slew and capacitance
+  violations. Routed STA is #50.
   [Whole-block timing record](../verification/records/crypto-rot-top-pre-layout-sta/records/20261230-061844-af050c1.md).
+  The committed netlist (`60a1083eaef9`) has no timing record yet. One run of the same flow on
+  2027-01-02 measured +3.045 ns and +1.491 ns at those two corners with no setup or hold
+  violation at any of the six, but the record generator refused it because the response named no
+  OpenROAD version (#515).
 - **Place-and-route flow.** The November 21 run of the committed flow (`layout/place-and-route.json`,
   `flow/pnr/crypto_rot_top/`) used netlist `e16717679e42`. At CTS it recorded 134465 placed
   instances, a 1.8092 mm^2 core at 41.43 % utilization, and power delivery `complete` for that
   stage. The spec's placeholder area budget is 0.50 mm^2 (fallback 0.75 mm^2).
   [Through-CTS record for #295](../verification/records/crypto-rot-top-pnr/records/20261121-095455-1fbbfc0.md).
-- **T1 checklist** (`klt signoff`, klayout-tools 0.9.2): **3 of 11 met, 1 not applicable**
+- **T1 checklist** (`klt signoff`, klayout-tools 0.10.18): **3 of 11 met, 1 not applicable**
   (`manifests/sky130-crypto-rot.signoff.json`, `t1_met_count`).
 
 | Item | Status | Issue |
@@ -108,8 +118,11 @@ been on the evidence machinery (shared readers, one flow driver, the klayout-too
 
 **Route `crypto_rot_top`** (#47 (open), the one `loom:very-important` issue). Done when the
 routed GDS is committed with the flow that produced it, an item-2 attestation pins it, and
-`klt signoff` grades item 2 `met`. The batch runner has klayout-tools 0.10.0. The fleet path
-still needs the repository client upgrade and a completed single-unit batch route.
+`klt signoff` grades item 2 `met`. The repository client is klayout-tools 0.10.18, and the route
+runs as one fleet job on the `heavylong` profile (32 vCPU, 8 h limit); the earlier attempt hit
+the 2 h limit of the default profile. Job `klt-par-b95e4d45e0dc` was launched on 2027-01-01 and
+had not finished when this was written. Whether 8 h is enough is unmeasured. What remains is
+to collect that job, commit the routed artifacts with the route record, and attest item 2.
 
 ## Next
 
@@ -151,14 +164,12 @@ The remaining items depend on results from those checks.
 
 ## Blocked and waiting
 
-- **#47 (layout)** still carries the December 7 tracker hold on open 2AMLogic/2am#9238. On
-  December 15 the fleet deployed the new batch image and verified `klt 0.10.0` on a runner.
-  [Tracker hold](https://github.com/2AMLogic/sky130-crypto-rot/issues/47#issuecomment-7472428555)
-  · [Provisioning receipt](https://github.com/2AMLogic/2am/issues/9238#issuecomment-7722598034).
-  The repository still pins the client to 0.9.2 in `scripts/setup-env.sh`. The fleet route needs
-  a 0.10.0 client, refreshed item-1/9/10 attestations for that pin, and a verified single-unit
-  batch run that produces the routed artifacts. The flow also offers a manual
-  `--local-full-route` (estimated 4.5 to 6 hours). [Flow instructions](../flow/pnr/crypto_rot_top/README.md).
+- **#47 (layout)** waits on its fleet route job, not on a tool or a pin: 2AMLogic/2am#9238 and
+  2AMLogic/klayout-tools#11988 are closed and the client is pinned to 0.10.18. The job can
+  outlast the session that launched it, so a later session reads its state
+  (`./flow/pnr/crypto_rot_top/run.sh --status`) and collects it (`--record --attach`) rather
+  than launching another. The flow also offers a manual `--local-full-route`.
+  [Flow instructions](../flow/pnr/crypto_rot_top/README.md).
 - **#48, #49 and the STA half of #50** can start together after #47. Completing **#53** also
   requires #49's power-connectivity result. **#82 and #83** require both #47 and #50.
 

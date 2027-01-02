@@ -33,9 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # klayout-tools 0.10.16 and later need Python 3.11 or later; on an
+      # older interpreter pip finds no matching release of the pin. 3.13 is
+      # what every ci.yml job uses.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.13"
 
       - name: Install pinned klt
         run: |

@@ -54,7 +54,7 @@ cd "${REPO_ROOT}" || exit 1
 # every klt version literal in manifests/README.md and README.md must equal
 # KLT_VERSION (see KLT_LITERAL_FILES in that checker).
 # Keep assignments in plain NAME="value" form so it can parse them.
-KLT_VERSION="0.10.9"
+KLT_VERSION="0.10.18"
 CIEL_VERSION="2.6.1"
 COCOTB_VERSION="2.1.0"
 CIEL_PDK_FAMILY="sky130"
@@ -112,38 +112,40 @@ done
 status=0
 
 echo "== 1/4 python venv =="
-# cocotb 2.x refuses to build on Python > 3.13 with a
-# RuntimeError, not a graceful skip -- pick a compatible interpreter up
-# front so that failure surfaces here, as an actionable message, rather
-# than as a pip build-backend traceback in step 2.
+# Check the host and any existing venv before pip tries to install
+# klayout-tools (Python >= 3.11) and cocotb (Python <= 3.13).
+supported_python() {
+  local version
+  version="$("$1" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null)" || return 1
+  case "${version}" in
+    3.11|3.12|3.13) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 PYTHON_BIN=""
-for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+for candidate in python3.13 python3.12 python3.11 python3; do
   found="$(command -v "${candidate}" || true)"
-  if [ -z "${found}" ]; then
-    continue
-  fi
-  ver="$("${found}" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null)"
-  major="${ver%%.*}"
-  minor="${ver##*.}"
-  if [ "${major}" = "3" ] && [ "${minor}" -le 13 ] 2>/dev/null; then
+  if [ -n "${found}" ] && supported_python "${found}"; then
     PYTHON_BIN="${found}"
     break
   fi
 done
 
 if [ -z "${PYTHON_BIN}" ]; then
-  echo "FATAL: no Python <= 3.13 interpreter found on \$PATH."
+  echo "FATAL: no Python 3.11 to 3.13 interpreter found on \$PATH."
   echo "  cocotb ${COCOTB_VERSION} (pinned here)"
-  echo "  refuses to build on Python 3.14+."
+  echo "  refuses to build on Python 3.14+, and klayout-tools ${KLT_VERSION}"
+  echo "  (pinned here) needs Python 3.11 or later."
   echo "  -> install a compatible interpreter, e.g.:"
   echo "       brew install python@3.13   (macOS/Homebrew)"
   echo "       uv python install 3.13     (if 'uv' is available)"
   echo "       apt-get install python3.13 (Debian/Ubuntu with deadsnakes/backports)"
   echo "     then re-run this script; it prefers python3.13 > 3.12 > 3.11 >"
-  echo "     3.10 > plain python3 automatically once one exists on \$PATH."
+  echo "     plain python3 automatically once one exists on \$PATH."
   exit 1
 fi
-echo "python3: $(${PYTHON_BIN} --version 2>&1) (${PYTHON_BIN})"
+echo "python3: $("${PYTHON_BIN}" --version 2>&1) (${PYTHON_BIN})"
 
 if [ ! -d "${VENV_DIR}" ]; then
   if ! "${PYTHON_BIN}" -m venv "${VENV_DIR}" >/dev/null 2>&1; then
@@ -172,6 +174,11 @@ VENV_PIP="${VENV_DIR}/bin/pip"
 if [ ! -x "${VENV_PY}" ]; then
   echo "FATAL: ${VENV_PY} not found after venv creation -- venv looks corrupt."
   echo "  -> remove ${VENV_DIR} and re-run this script."
+  exit 1
+fi
+if ! supported_python "${VENV_PY}"; then
+  echo "FATAL: ${VENV_PY} must run Python 3.11 to 3.13 for the pinned tools."
+  echo "  -> move ${VENV_DIR} aside and re-run this script."
   exit 1
 fi
 
