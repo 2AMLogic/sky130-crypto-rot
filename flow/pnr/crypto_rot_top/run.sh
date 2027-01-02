@@ -362,11 +362,19 @@ PY
 # under its documented name (<top>.gds, <top>.def, <top>.v), which is the
 # only place the job's output can be. Staging is not a claim by itself: the
 # record generator binds each staged file by hash or refuses.
+#
+# The run must also have placed the committed netlist's BYTES, checked here
+# before anything is staged. klt's --attach compares the request's fields
+# and the Liberty deck, never the netlist itself, and a job collected from
+# another checkout (ROUTE_JOB_ID) routed whatever that checkout had at the
+# same path. make_record.py refuses such a record as well, but it runs after
+# the copy, which would leave a route of another netlist under layout/.
 _check_response() {
-  python3 - "${OUT}/pnr.json" "$1" "${REPO_ROOT}" "$2" "${REPO_ROOT}/${BATCH_STAGE_DIR}" <<'PY'
-import json, os, subprocess, sys
+  python3 - "${OUT}/pnr.json" "$1" "${REPO_ROOT}" "$2" "${REPO_ROOT}/${BATCH_STAGE_DIR}" \
+    "${REPO_ROOT}/${NETLIST}" <<'PY'
+import hashlib, json, os, subprocess, sys
 
-response, stage, repo, backend, stage_dir = sys.argv[1:6]
+response, stage, repo, backend, stage_dir, netlist = sys.argv[1:7]
 d = json.load(open(response))
 
 def fail(msg):
@@ -389,6 +397,13 @@ print("  power delivery:", placed["status"], "(tapcells", placed.get("tapcells")
       "endcaps", placed.get("endcaps"), "special_nets", placed.get("special_nets"),
       ")")
 print("  warnings:", d["warnings"])
+
+placed_hash = ((d.get("provenance") or {}).get("input") or {}).get("content_hash")
+with open(netlist, "rb") as fh:
+    committed_hash = "sha256:" + hashlib.sha256(fh.read()).hexdigest()
+if placed_hash != committed_hash:
+    fail(f"the run placed a different netlist ({placed_hash}) than the committed "
+         f"one ({committed_hash}); nothing is staged or recorded")
 
 def repo_file(field):  # the file a {path, scope:"repo"} envelope names, or None
     env = d.get(field)

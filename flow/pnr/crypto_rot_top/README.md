@@ -87,8 +87,10 @@ prefix from the job's own status read, the profile and timeout from this
 driver. The digest is never recomputed here. klt compares it with the
 request it is handed and refuses a mismatch (`par_manifest_mismatch`), so a
 job that routed a different request or netlist path is not collected as
-this checkout's. The record generator separately refuses unless the
-response's input hash is the committed netlist's.
+this checkout's. That comparison covers the request's fields, not the
+netlist's bytes, so the driver checks those itself: a response whose input
+hash is not the committed netlist's is refused before anything is staged
+under `layout/`, and the record generator refuses it again.
 
 For both CTS and batch the runner checks with `cmp -s` that the input
 matches the committed netlist byte for byte, then writes the committed

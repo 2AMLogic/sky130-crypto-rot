@@ -693,10 +693,11 @@ def test_one_python_process_reads_the_response_on_every_path(tmp_path, mode, sta
                if call.startswith("python3 ") and "pnr.json" in call]
     stage_dir = repo / "verification/rtl/crypto_rot_top/netlist/.klt/place-and-route"
     assert readers == [f"python3 - {_pnr_out(repo, 'pnr.json')} {stage} {repo} "
-                       f"{backend} {stage_dir}"], \
+                       f"{backend} {stage_dir} {repo / PNR_NETLIST}"], \
         ("exactly one script-on-stdin Python process is handed the response, "
-         f"the expected stage, the repo root, the backend and the batch "
-         f"install directory: {readers}")
+         f"the expected stage, the repo root, the backend, the batch install "
+         f"directory and the committed netlist it compares the response's "
+         f"input hash with: {readers}")
 
 
 @pytest.mark.parametrize("slack, printed", [(None, "None"), (-1.25, "-1.25")])
@@ -806,6 +807,46 @@ def test_a_missing_routed_artifact_stages_none_of_the_four_outputs(
     assert done.stderr.splitlines()[-1] == diagnostic
     staged = [name for name in _STAGED_OUTPUTS if (repo / "layout" / name).exists()]
     assert staged == [], f"a refused route stages nothing, not {staged}"
+
+
+_FAR_JOB = {"ROUTE_JOB_ID": "klt-par-far", "ROUTE_REQUEST_SHA256": "cd" * 32}
+
+
+@pytest.mark.parametrize("mode, handle", [
+    (("--record", "--attach"), _FAR_JOB),
+    (("--record",), None),
+    (("--record", "--local-full-route"), None),
+    (("--through-cts", "--record"), None),
+], ids=["attach from another checkout", "batch route", "local route", "cts"])
+def test_a_run_of_another_netlist_stages_and_records_nothing(tmp_path, mode, handle):
+    """klt's --attach compares the request's fields and the Liberty deck,
+    never the netlist's bytes, and a job collected by id from another
+    checkout routed whatever that checkout had at the same path. The driver
+    therefore compares the response's input hash with the committed netlist
+    before the first copy: a route of another netlist leaves nothing under
+    layout/ and never reaches the record generator."""
+    repo = _pnr_repo(tmp_path)
+    other = "sha256:" + "9" * 64
+    done = _pnr_run(repo, tmp_path, *mode, extra_env=handle,
+                    response_patch={"provenance": {"input": {"content_hash": other}}})
+    assert done.returncode == 1, done.stderr
+    committed = "sha256:" + hashlib.sha256((repo / PNR_NETLIST).read_bytes()).hexdigest()
+    assert done.stderr.splitlines()[-1] == (
+        f"pnr: the run placed a different netlist ({other}) than the committed "
+        f"one ({committed}); nothing is staged or recorded")
+    staged = [name for name in _STAGED_OUTPUTS if (repo / "layout" / name).exists()]
+    assert staged == [], f"a route of another netlist stages nothing, not {staged}"
+    assert not [line for line in _pnr_log(tmp_path) if line.startswith("make_record")]
+
+
+def test_a_response_without_an_input_hash_is_refused(tmp_path):
+    """No input hash is not a pass: a response that does not say which
+    netlist it placed is refused like one that names another."""
+    repo = _pnr_repo(tmp_path)
+    done = _pnr_run(repo, tmp_path, "--record", response_patch={"provenance": {}})
+    assert done.returncode == 1, done.stderr
+    assert "the run placed a different netlist (None)" in done.stderr.splitlines()[-1]
+    assert not (repo / "layout/crypto_rot_top.gds").exists()
 
 
 @pytest.mark.parametrize("unrouted", [
