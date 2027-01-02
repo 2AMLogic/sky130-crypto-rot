@@ -147,10 +147,13 @@ def elaborate(top, work, wrapper=None):
             path.write_text(wrapper)
             sources.append(path)
         out = Path(tmp) / "design.json"
-        # YoWASP mounts a private /tmp. Relative paths reach the host files
-        # even when the RTL or the elaboration directory is under /tmp.
-        script = "".join('read_verilog "%s"; ' % os.path.relpath(s) for s in sources)
-        script += 'hierarchy -top %s; proc; write_json "%s"' % (top, os.path.relpath(out))
+        # YoWASP mounts a private /tmp. By default it also mounts the working
+        # directory and its parents, so relative paths reach host files under
+        # /tmp. An explicit YOWASP_MOUNT replaces those mounts and its mount
+        # points are absolute, so there the paths must stay absolute.
+        name = str if "YOWASP_MOUNT" in os.environ else os.path.relpath
+        script = "".join('read_verilog "%s"; ' % name(s) for s in sources)
+        script += 'hierarchy -top %s; proc; write_json "%s"' % (top, name(out))
         subprocess.run(
             [os.environ.get("YOSYS", "yosys"), "-Q", "-T", "-p", script],
             check=True, capture_output=True, text=True)
