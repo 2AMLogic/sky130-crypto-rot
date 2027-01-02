@@ -53,6 +53,7 @@ WASM_BYTES = bytes(range(256)) * 6000
 PYTHON_SHIM = """\
 #!/bin/sh
 case "$1" in
+  -c)  echo "${{SETUP_TEST_VENV_VERSION:-3.13}}" ;;
   -m)  [ "$2" = klayout_tools.cli ] && echo "klt 0.9.2"; exit 0 ;;
   *yowasp_digest.py)  exec "{python}" -S "$1" ;;
 esac
@@ -127,6 +128,14 @@ def provision(tmp_path: Path, *args: str, corrupt: str | None = None,
         env=env, capture_output=True, text=True,
     )
     return proc, pdk_root, ciel_log
+
+
+def test_existing_venv_must_also_support_pinned_klt(tmp_path, monkeypatch):
+    monkeypatch.setenv("SETUP_TEST_VENV_VERSION", "3.10")
+    proc, _, _ = provision(tmp_path, "--tools-only")
+    assert proc.returncode == 1
+    assert ".venv/bin/python3 must run Python 3.11 to 3.13" in proc.stdout
+    assert "== 2/4" not in proc.stdout
 
 
 def test_tools_only_provisions_the_venv_tools_and_no_pdk(tmp_path):
@@ -241,7 +250,7 @@ def _select_interpreter(tmp_path: Path, version: str):
     """Run setup-env.sh's interpreter choice alone, with one fake `python3`
     that reports `version` as the only interpreter on PATH."""
     text = SCRIPT.read_text()
-    start = text.index('PYTHON_BIN=""\n')
+    start = text.index("supported_python() {")
     end = text.index("\n", text.index('echo "python3: ', start)) + 1
     (tmp_path / "select.sh").write_text(text[start:end])
     bin_dir = tmp_path / "bin"

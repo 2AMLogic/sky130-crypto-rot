@@ -38,6 +38,9 @@ verifies it by content, fetches the pinned `sky130A` PDK via `ciel` into
 reported with an install pointer, never a traceback. It writes only into
 `.venv` and the PDK root (never `~/.local/*` or apt) and is safe to re-run.
 
+If an existing `.venv` uses Python outside the supported range (3.11 to
+3.13), move it aside and rerun the script to create a compatible one.
+
 `./scripts/setup-env.sh --tools-only` stops after the pinned yosys and z3: the
 same venv, the same installs, the same digest checks, and no PDK fetch. It is
 for a caller that never synthesizes -- ci.yml's `verify` job, which runs
