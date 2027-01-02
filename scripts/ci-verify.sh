@@ -13,6 +13,7 @@
 # simulations a core has is the run.sh's business alone -- this script never
 # keeps a second list of them, so a bench added there is run here too (#114,
 # #131). Then the SymbiYosys tasks, whose reach_*/neg_* tasks must fail.
+# Last, the SAT proof of the ctr_drbg increment and its faulted control (#521).
 # Nothing is recorded.
 #
 # Left out, on purpose, and named in verification/README.md:
@@ -47,5 +48,8 @@ echo "== trng_if: stub and real-sibling benches, then negative controls =="
 
 echo "== formal: P-7, P-8, P-9 (reach_*/neg_* must fail) =="
 "${REPO_ROOT}/verification/formal/run.sh"
+
+echo "== formal: ctr_drbg increment, v_inc == V + 1 (the faulted copy must fail) =="
+"${REPO_ROOT}/.venv/bin/python" "${REPO_ROOT}/verification/formal/drbg_increment/prove.py"
 
 echo "ci-verify: all flows met their expectation"
